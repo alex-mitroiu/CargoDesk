@@ -29,10 +29,12 @@ const Toast = ({ t, onDismiss }) => {
   // coloured left edge and HZ's popover shadow, its icon in a tinted circle.
   const hz = T.hz;
 
+  // A repeat of the same message (t.count goes up) starts the toast's time again.
   useEffect(() => {
+    startRef.current = Date.now();
     timerRef.current = setTimeout(onDismiss, t.duration);
     return () => clearTimeout(timerRef.current);
-  }, []);
+  }, [t.count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pause = () => {
     pauseRef.current = true;
@@ -70,6 +72,12 @@ const Toast = ({ t, onDismiss }) => {
       {/* Message */}
       <span style={{ fontSize: 13, color: T.text, flex: 1, lineHeight: 1.5, whiteSpace: "pre-line" }}>
         {t.message}
+        {t.count > 1 && (
+          <span data-testid="toast-repeat" title={`Said ${t.count} times`}
+            style={{ marginLeft: 8, fontFamily: T.mono, fontSize: 10.5, fontWeight: 700, color, padding: "1px 6px", borderRadius: 999, background: TYPE.bg() }}>
+            ×{t.count}
+          </span>
+        )}
       </span>
       {/* Dismiss */}
       <button type="button" onClick={onDismiss}
@@ -79,7 +87,7 @@ const Toast = ({ t, onDismiss }) => {
         ✕
       </button>
       {/* Progress bar */}
-      <div style={{
+      <div key={t.count} style={{
         position: "absolute", bottom: 0, left: 0, height: 2,
         background: color, opacity: 0.45,
         animation: `cd-shrink ${t.duration}ms linear forwards`,
@@ -95,7 +103,13 @@ const ToastContainer = () => {
 
   useEffect(() => {
     return subscribe(t => {
-      setToasts(prev => [...prev.slice(-4), t]); // max 5 at once
+      setToasts(prev => {
+        // The same message again (several requests failing for one reason) adds to the toast already showing
+        // instead of stacking copies of it.
+        const i = prev.findIndex(x => x.type === t.type && x.message === t.message);
+        if (i >= 0) return prev.map((x, j) => (j === i ? { ...x, count: (x.count || 1) + 1 } : x));
+        return [...prev.slice(-4), { ...t, count: 1 }]; // max 5 at once
+      });
     });
   }, []);
 

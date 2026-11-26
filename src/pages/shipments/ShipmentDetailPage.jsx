@@ -34,7 +34,7 @@ import ContainerEventsPanel, { CONTAINER_EVENT_TYPES } from "../../components/sh
 import { AnyIcon, IconClose, IconWarning, IconPackage, IconPencil, IconCheck, IconClipboard,
   IconRefresh, IconShip, IconLock, IconUnlock, IconEye, IconArrowUp, IconArrowDown, IconForbid,
   IconLink, IconAnchor, IconFile, IconFileCertificate, IconDoor, IconFlag,
-  IconMapPin, IconCrane, IconWarehouseDoor } from "../../components/primitives/Icon";
+  IconMapPin, IconCrane, IconWarehouseDoor, IconTime } from "../../components/primitives/Icon";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
 
 
@@ -735,6 +735,10 @@ export const EVENT_CONFIG = {
   SPOT_PENALTY_ACCRUED: { icon: IconWarning, label: "Spot offer fee accrued", color: () => HZ.warn },
   BOOKED_OUT_OF_ORDER: { icon: IconWarning, label: "Booked out of order", color: () => HZ.warn },
   BOOKED_OFF_STEERING: { icon: IconWarning, label: "Booked off the steering", color: () => HZ.warn },
+  // Space holds (TKT-K1RODK): the space taken, the hold ending unsent, and the booking request taking it again.
+  SPACE_HOLD_SET:      { icon: IconTime,    label: "Space held",            color: () => HZ.info },
+  SPACE_HOLD_ENDED:    { icon: IconWarning, label: "Space hold ended",      color: () => HZ.warn },
+  SPACE_HOLD_RETAKEN:  { icon: "＋",        label: "Space taken again",     color: () => HZ.good },
   SCHEDULE_ASSIGNED:   { icon: IconAnchor,  label: "Schedule assigned",   color: () => HZ.good  },
   SCHEDULE_UPDATED:    { icon: IconAnchor,  label: "Schedule updated",    color: () => HZ.info     },
   SCHEDULE_REMOVED:    { icon: IconAnchor,  label: "Schedule removed",    color: () => HZ.crit   },
@@ -820,6 +824,8 @@ const EventRow = ({ ev }) => {
     summary = [m.side, m.serviceType, m.vendorName].filter(Boolean).join("  ·  ");
   } else if (ev.eventType === "BOOKED_OUT_OF_ORDER" || ev.eventType === "BOOKED_OFF_STEERING") {
     summary = steeringSummary(ev.meta || {});
+  } else if (ev.eventType.startsWith("SPACE_HOLD_")) {
+    summary = ev.meta?.note || "";
   } else if (ev.eventType === "COST_LINE_OFFICE_CHANGED") {
     summary = lineOfficeSummary(ev);
   } else {
@@ -931,6 +937,7 @@ export const getEventSummary = ev => {
     return s;
   }
   if (ev.eventType === "BOOKED_OUT_OF_ORDER" || ev.eventType === "BOOKED_OFF_STEERING") return steeringSummary(ev.meta || {});
+  if (ev.eventType.startsWith("SPACE_HOLD_")) return ev.meta?.note || "";
   if (ev.eventType === "COST_LINE_OFFICE_CHANGED") return lineOfficeSummary(ev);
   if (ev.eventType === "SERVICE_ORDERED" || ev.eventType === "SERVICE_REMOVED") {
     const m = ev.meta || {};

@@ -35,7 +35,11 @@ Cypress.Commands.add("fillLogin", (email, password) => {
  * gate is guaranteed to stay dismissed across an SPA hash change in this app today.
  */
 Cypress.Commands.add("dismissStartupGates", () => {
-  const attempt = (triesLeft) => {
+  // Let the app finish loading first (2026-11-17): looked at while "Loading CargoDesk…" still shows, neither gate is
+  // there yet, and the loop below used to stop at once — the licence pop-up then appeared afterwards and covered the
+  // page (seen on a slow machine; a fast one paints the gates within the old 400 ms pause).
+  cy.get("body", { timeout: 60000 }).should($b => { expect($b.text()).not.to.include("Loading CargoDesk"); });
+  const attempt = (triesLeft, lookedAgain = false) => {
     if (triesLeft <= 0) return;
     cy.get("body").then($body => {
       const text = $body.text();
@@ -45,14 +49,18 @@ Cypress.Commands.add("dismissStartupGates", () => {
         attempt(triesLeft - 1);
       } else if (text.includes("License Agreement")) {
         cy.contains("button", "I Accept").click();
-        cy.wait(200);
+        cy.get('[data-testid="license-modal"]', { timeout: 10000 }).should("not.exist");
         attempt(triesLeft - 1);
+      } else if (!lookedAgain) {
+        // Neither showing: look once more, since the office picker waits on its own offices fetch.
+        cy.wait(300);
+        attempt(triesLeft - 1, true);
       }
-      // else: neither present — nothing left to do, stop recursing.
+      // else: still neither present — nothing left to do, stop recursing.
     });
   };
   cy.wait(400); // let the license-accepted state paint and the office-list fetch settle
-  attempt(5);
+  attempt(6);
 });
 
 // Back-compat aliases — same combined dismissal, kept as separate names since existing
@@ -68,7 +76,7 @@ Cypress.Commands.add("loginAs", (email = "claudeagent@localhost", password = "Te
   cy.clearAuthState();
   cy.visit("/");
   cy.fillLogin(email, password);
-  cy.get('input[type="email"]', { timeout: 10000 }).should("not.exist");
+  cy.get('input[type="email"]', { timeout: 30000 }).should("not.exist");
   cy.dismissStartupGates();
 });
 
@@ -89,7 +97,7 @@ Cypress.Commands.add("loginSession", (email = "claudeagent@localhost", password 
     cy.clearAuthState();
     cy.visit("/");
     cy.fillLogin(email, password);
-    cy.get('input[type="email"]', { timeout: 10000 }).should("not.exist");
+    cy.get('input[type="email"]', { timeout: 30000 }).should("not.exist");
     if (acceptLicense) {
       cy.dismissStartupGates();
       // dismissStartupGates() gives up silently after a few tries — cy.session() trusts

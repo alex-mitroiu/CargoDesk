@@ -4,6 +4,7 @@ import { LegRoleChip } from "../../../components/shared/LegRoles";
 import { mainLegIndex } from "../../../utils/mainLeg";
 import { steeringChipOf } from "../../../components/shared/WhereToBook";
 import RouteGlobe from "./RouteGlobe";
+import { holdChip, holdDay } from "../../../utils/spaceHolds";
 
 // ─── Contracts & Schedules, Trade Horizon next (2026-11-06, mockup 402fb5b5) ─────────────────────────
 // The page's presentational pieces. Every style is a function or computed in render, never a module-level
@@ -403,6 +404,39 @@ const spaceWhen = sp => sp.spaceBasis === "week"
   ? <span data-testid="schedules-space-week" style={{ color: HZ.text }}>Week {sp.weekNumber}, {Number(sp.allocatedTEU) || 0} TEU a week</span>
   : <>Valid {fmtDate(sp.effectiveDate)} → {fmtDate(sp.endDate)} · {Number(sp.allocatedTEU) || 0} TEU for the period</>;
 
+// Space holds expire (TKT-K1RODK, plan board 1NxW2Na8KtWLVbvLTSwMSq): this shipment's hold on its space — held until a
+// day unless its booking request goes first, or ended (released back to the pool, or flagged only). GET …/space-hold.
+export const HoldNotice = ({ hold, freeTeu = null, weekNumber = null, onGoToBooking }) => {
+  if (!hold || !["held", "released", "flagged"].includes(hold.state)) return null;
+  const chip = holdChip(hold);
+  const tone = chip?.tone === "bad" ? HZ.crit : chip?.tone === "warn" ? HZ.warn : HZ.cyan;
+  const teu = <b style={{ fontFamily: HZ_MONO }}>{hold.teu} TEU</b>;
+  const endedDay = holdDay(String(hold.endedAt || hold.until || "").slice(0, 10));
+  const where = weekNumber ? ` in week ${weekNumber}` : "";
+  const text = hold.state === "held"
+    ? <>This shipment holds {teu} until <b>{holdDay(hold.until)}</b>. Send its booking request before then to keep it; after that the space goes back to the pool.</>
+    : hold.state === "released"
+      ? <>This shipment's hold ended on <b>{endedDay}</b> and its {teu} went back to the pool. Sending the booking request takes space again{freeTeu != null ? <>: {freeTeu} TEU are free{where} now.</> : "."}</>
+      : <>This shipment's hold ended on <b>{endedDay}</b>. This configuration only flags it, so its {teu} still count. Send its booking request.</>;
+  const rule = hold.rule?.own ? `This configuration's own rule: ${hold.rule.holdDays} days after taking the space, ${hold.rule.cutoffDays} before departure.`
+    : "The usual rule: 5 days after taking the space, 7 before departure.";
+  return (
+    <div data-testid="shipment-schedules-space-hold" data-state={hold.state} style={{ marginTop: 10, padding: "10px 12px", borderRadius: 10,
+      border: `1px solid color-mix(in srgb, ${tone} 45%, ${HZ.border})`, background: `color-mix(in srgb, ${tone} 9%, transparent)`, fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+        {chip && <span data-testid="shipment-schedules-space-hold-chip" style={pillTag(tone, `color-mix(in srgb, ${tone} 16%, transparent)`)}>{chip.text}</span>}
+        <span style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: HZ.textMuted }} title={rule}>{hold.rule?.own ? "own rule" : "5 / 7 days"}</span>
+      </div>
+      <div data-testid="shipment-schedules-space-hold-text" style={{ lineHeight: 1.5 }}>{text}</div>
+      {onGoToBooking && (
+        <div style={{ marginTop: 8 }}>
+          <button type="button" data-testid="shipment-schedules-space-hold-booking" onClick={onGoToBooking} style={pillBtnStyle({ accent: true })}>Go to Carrier Booking</button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // The shipment's own space configuration, when no steering line covers it (with one, the steering block shows it).
 export const SpacePanel = ({ space, shipmentTeu = 0, bookingStatus, carrierCode }) => (
   <div id="shpsched-space-config-section" data-testid="shipment-schedules-space-config-section" style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${HZ.border}`, scrollMarginTop: 90 }}>
@@ -485,7 +519,7 @@ export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDi
 };
 
 export const ContractCard = ({ shipment, contractDetail, commodityLabel, rateSnapshotId, mismatch, pol, pod, canEdit, isDirty, onChange, steeringChip,
-  space = null, spaceMissing = false, steering = null, shipmentTeu = 0, today = todayIso() }) => {
+  space = null, spaceMissing = false, steering = null, shipmentTeu = 0, today = todayIso(), hold = null, onGoToBooking = null }) => {
   const isCentral = shipment.contractType === "Central";
   const detail = isCentral ? contractDetail : null;
   const unlinked = isCentral && shipment.contractRef && !shipment.contractId;
@@ -576,6 +610,8 @@ export const ContractCard = ({ shipment, contractDetail, commodityLabel, rateSna
           {steeringChip}
         </>
       )}
+      <HoldNotice hold={hold} onGoToBooking={onGoToBooking} weekNumber={space?.spaceBasis === "week" ? space.weekNumber : null}
+        freeTeu={space ? Math.max(0, spaceBuckets(space).free) : null} />
 
       <KV testId="shipment-schedules-contract-details" items={[
         ["Rate ID", isCentral ? rateSnapshotId || "" : ""],

@@ -1498,7 +1498,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (pkg.error) return err(res, pkg.error);
     if (!CONTAINER_SIZES.includes(size)) return err(res, `size must be one of: ${CONTAINER_SIZES.join(", ")}`);
     const [shipmentRowForGate] = await query("SELECT * FROM shipments WHERE id=$1", [shipmentId]);
-    if (!shipmentRowForGate) return err(res, "Shipment not found", 404);
+    if (!shipmentRowForGate) return ctx.shipmentNotFound(res, shipmentId); // in the body, so the URL guard can't answer it
     if (await blockIfWrongSide(req, res, shipmentRowForGate, 'export')) return;
     // The shipment comes in the body, not the URL, so the status-lock guard can't see it (TKT-SPXTGR).
     const lockedMsg = await lockedShipmentError(shipmentId);

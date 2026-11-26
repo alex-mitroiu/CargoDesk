@@ -78,6 +78,8 @@ export function buildSpaceRows({ allocations, carriers = [], portInfo = {}, toda
       barLevel: pct >= 100 ? "danger" : pct >= thresh ? (thresh >= 90 ? "danger" : "warning") : "success",
       belowMinimum,
       mqcUrgent: belowMinimum && periodElapsedPct >= 70,
+      // Space holds (TKT-K1RODK): shipments holding space not sent yet, the next hold to end, and those that ended.
+      holds: { held: a.holds?.held || 0, released: a.holds?.released || 0, flagged: a.holds?.flagged || 0, nextEnds: a.holds?.nextEnds || "" },
     };
   });
 }

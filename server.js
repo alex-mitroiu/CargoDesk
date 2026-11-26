@@ -21,6 +21,7 @@ const { createAisListener } = require("./lib/ais-listener");
 const { registerCarrierAdapter, getCarrierAdapter, listRegisteredAdapterKeys } = require("./lib/carrier-integrations/registry");
 const { mainLegIndex } = require("./lib/mainLeg");
 const isoWeek = require("./lib/iso-week");
+const spaceHoldRules = require("./lib/space-holds");
 // The generic DCSA adapter: Booking 2.0, Track & Trace 3.0 and Commercial Schedules (dcsa-bkg-v2), with
 // Shipping Instructions and the transport document 3.0 (dcsa-ebl-v3), VGM 1.0 (dcsa-vgm-v1) and Operational
 // Vessel Schedules 3.0 (dcsa-ovs-v3) and Arrival Notice 1.0 (dcsa-an-v1) under the same key, so one carrier
@@ -2786,6 +2787,15 @@ async function applyOfficeScopedAccessFilter(rows, user, req) {
 // mapShipment produces defaults safely to '' / null via its own `r.field || ...` guards, and this
 // mapped object is never returned to the client — it exists only to run through the same filter
 // GET /api/shipments/:id already trusts, on every shipment-scoped request instead of one route.
+// One answer for a shipment that isn't there (2026-11-17): it was deleted, or the caller can't see it. Both say the same,
+// so a hidden shipment can't be told from a missing one; the code lets the screens step back to the Shipments list.
+function shipmentNotFound(res, id) {
+  return res.status(404).json({
+    error: id ? `Shipment ${id} wasn't found. It may have been deleted, or it isn't visible to your office.`
+      : "This shipment wasn't found. It may have been deleted, or it isn't visible to your office.",
+    code: "SHIPMENT_NOT_FOUND", ...(id && { shipmentId: id }),
+  });
+}
 async function shipmentScopeParamCheck(req, res, next, id) {
   if (typeof id !== "string" || !id.startsWith("SHP-")) return next();
   try {
@@ -2793,9 +2803,9 @@ async function shipmentScopeParamCheck(req, res, next, id) {
       "SELECT id, pol, pod, carrier_code, emo_office_id, imo_office_id, controlling_office_id FROM shipments WHERE id=$1",
       [id]
     );
-    if (!row) return next(); // no such shipment — let the route's own 404 handling fire, unchanged
+    if (!row) return shipmentNotFound(res, id);
     const allowed = await applyShipmentAccessFilter([mapShipment(row)], req.user, req);
-    if (!allowed.length) return err(res, "Not found", 404);
+    if (!allowed.length) return shipmentNotFound(res, id);
     next();
   } catch (e) { next(e); }
 }
@@ -3678,8 +3688,17 @@ const TEU_EXPR = (containersAlias = "containers") => {
   )`;
 };
 
+// Space holds expire (TKT-K1RODK): when a shipment took its space, its hold ending, and taking it again
+// (lib/space-holds.js). Built here, before the badge that reads it; ctx.spaceHolds is the same object.
+const spaceHolds = spaceHoldRules.createSpaceHolds({
+  query, logEvent: (...a) => logEvent(...a), teuExpr: alias => TEU_EXPR(alias),
+  recomputeForAllocation: id => recomputeSpaceBadgesForAllocation(id),
+});
+
 const recomputeSpaceBadge = async shipmentId => {
   try {
+    // Every link, change or clear of a shipment's space comes through here: record when it took the space.
+    await spaceHolds.sync(shipmentId).catch(e => console.warn("Space hold sync failed:", e.message));
     const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [shipmentId]);
     if (!shipment) return;
     let badge = '';
@@ -3707,6 +3726,8 @@ const recomputeSpaceBadge = async shipmentId => {
         // confirmed is measured against the other confirmed bookings only, so a pending booking
         // added later flags itself, not the shipment that already holds confirmed space.
         const [ownBooking] = await query("SELECT status FROM carrier_bookings WHERE shipment_id=$1", [shipmentId]);
+        // A released hold (TKT-K1RODK) holds no space, so it can't exceed any: no badge until its request is sent.
+        const ownReleased = spaceHoldRules.releasedHold(shipment.space_hold_outcome, ownBooking?.status);
         const othersStatus = ownBooking?.status === "Confirmed"
           ? "cb.status = 'Confirmed'"
           : "COALESCE(cb.status, '') NOT IN ('Rejected', 'Cancelled')"; // confirmed + pending (incl. not booked yet)
@@ -3716,7 +3737,7 @@ const recomputeSpaceBadge = async shipmentId => {
           `SELECT s.etd, s.cargo_ready_date, COALESCE(SUM(${TEU_EXPR("c")}),0) AS teu FROM containers c
            JOIN shipments s ON s.id=c.shipment_id
            LEFT JOIN carrier_bookings cb ON cb.shipment_id=s.id
-           WHERE s.allocation_id=$1 AND s.id!=$2 AND ${othersStatus} AND s.status <> 'Cancelled'
+           WHERE s.allocation_id=$1 AND s.id!=$2 AND ${othersStatus} AND s.status <> 'Cancelled' AND ${spaceHoldRules.countsSql("s", "cb")}
            GROUP BY s.id, s.etd, s.cargo_ready_date`,
           [shipment.allocation_id, shipmentId]
         );
@@ -3725,7 +3746,8 @@ const recomputeSpaceBadge = async shipmentId => {
           .filter(o => week === null || isoWeek.mondayOf(isoWeek.spaceDateOf(o.etd, o.cargo_ready_date)) === week)
           .reduce((sum, o) => sum + Number(o.teu), 0);
         const remaining = Math.max(0, alloc.allocated_teu - Number(other_teu));
-        if (Number(shipment_teu) > remaining)  badge = 'exceeded';
+        if (ownReleased) badge = '';
+        else if (Number(shipment_teu) > remaining)  badge = 'exceeded';
         else if (shipment.space_overage_reason) badge = 'warning';
       }
     }
@@ -3785,7 +3807,8 @@ async function revalidateSpaceLoop(shipmentId, actorId = null) {
 const recomputeSpaceBadgesForAllocation = async allocationId => {
   if (!allocationId) return;
   try {
-    const rows = await query("SELECT id FROM shipments WHERE allocation_id=$1", [allocationId]);
+    // …and any shipment that just left it, so its space hold is cleared too (TKT-K1RODK).
+    const rows = await query("SELECT id FROM shipments WHERE allocation_id=$1 OR space_hold_allocation_id=$1", [allocationId]);
     for (const r of rows) await recomputeSpaceBadge(r.id);
   } catch { /* non-fatal */ }
 };
@@ -4315,14 +4338,14 @@ const ctx = {
   applyShipmentAccessFilter, applyOfficeScopedAccessFilter, resolveOfficeAccess, resolveEffectiveOfficeIds, deriveEffectiveRole,
   officeSideOf, chargeCodeSide, blockIfWrongSide, PARTY_ROLE_SIDE,
   resolveOfficeSideAccess, sideFromAccess,
-  LOCKED_SHIPMENT_STATUSES, lockedShipmentMessage, lockedShipmentError,
+  LOCKED_SHIPMENT_STATUSES, lockedShipmentMessage, lockedShipmentError, shipmentNotFound,
   fxCache, getFxRates, toUsd, roundCents, costLineEffectiveUsd, COST_LINE_EFFECTIVE_USD_SQL,
   sanctionsMap, loadSanctionsIndex, syncOfacSdn, scheduleNextOfacSync,
   syncConsolidatedScreeningList, scheduleNextCslSync,
   normSanctionName, EMBARGOED_COUNTRIES,
   getSettings, SECRET_SETTING_KEYS,
   shipmentSubs, broadcastMessage, broadcastEditLockChange, recomputeSpaceBadge, shipmentLoopCode, revalidateSpaceLoop,
-  recomputeSpaceBadgesForAllocation, recomputeSpacePool, TEU_EXPR,
+  recomputeSpaceBadgesForAllocation, recomputeSpacePool, TEU_EXPR, spaceHolds,
   UPLOADS_DIR,
   renderHtmlToPdf, getActiveSigningCert, signPdfBuffer,
   createTransporterFromSettings, getTransporterForOffice, invalidateTransporterCache,
@@ -4440,6 +4463,11 @@ require('./routes/edi')(app, ctx);
 require('./routes/carrier-webhooks')(app, ctx);
 require('./routes/dcsa-simulator')(app, ctx);
 require('./routes/booking-escalations')(app, ctx);
+// Space holds expire (TKT-K1RODK): the shipment's hold, the bell and the hourly sweep.
+require('./routes/space-holds')(app, ctx);
+schemaReadyPromise = schemaReadyPromise.then(() => spaceHolds.sweep())
+  .then(r => { if (r.synced || r.released || r.flagged || r.retaken) console.log(`Space holds: ${JSON.stringify(r)}`); })
+  .catch(e => console.error("Space hold sweep failed:", e.message));
 require('./routes/lane-steering')(app, ctx);
 require('./routes/where-to-book')(app, ctx);
 require('./routes/house-bl')(app, ctx);

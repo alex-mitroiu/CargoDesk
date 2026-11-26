@@ -6,7 +6,7 @@ import { toast } from "./toast";
 import ToastContainer from "./components/primitives/ToastContainer";
 import GlobalSavingOverlay from "./components/primitives/GlobalSavingOverlay";
 import Spinner, { FullPageSpinner } from "./components/primitives/Spinner";
-import { api, TOKEN_KEY, ACTIVE_ROLE_KEY, ACTIVE_OFFICE_KEY } from "./api";
+import { api, TOKEN_KEY, ACTIVE_ROLE_KEY, ACTIVE_OFFICE_KEY, shipmentNotFoundMessage } from "./api";
 import { AuthContext, useAuth } from "./AuthContext";
 import useIdleLogout from "./hooks/useIdleLogout";
 import {
@@ -20,7 +20,7 @@ import {
   isBespokeServiceType, servicePageKey,
 } from "./shipmentServicePages";
 import { onServicesChanged } from "./servicesBus";
-import { runNavigationGuard } from "./navigationGuard";
+import { runNavigationGuard, clearNavigationGuard } from "./navigationGuard";
 import { buildLoadingPlanHtml } from "./utils/invoiceGenerator";
 import LoadingServicePage from "./pages/shipments/LoadingServicePage";
 import GenericServicePage from "./pages/shipments/GenericServicePage";
@@ -703,6 +703,28 @@ function App() {
     return true;
   };
 
+  // The open shipment isn't there any more (deleted, or no longer visible to this office): src/api.js raises
+  // cargodesk:shipment-gone on the server's SHIPMENT_NOT_FOUND. Say so once, drop it from the list and go back to the
+  // Shipments list — every later request about it would only fail the same way. Any half-filled form on it goes with it
+  // (its navigation guard would otherwise try to save to a shipment that's gone and keep the page).
+  const shipmentGoneRef = useRef(null);
+  const shipmentGoneHandled = useRef("");
+  shipmentGoneRef.current = id => {
+    if (!id || id !== selectedId || shipmentGoneHandled.current === id) return;
+    shipmentGoneHandled.current = id;
+    clearNavigationGuard();
+    formDirtyRef.current = false;
+    setShipments(prev => prev.filter(s => s.id !== id));
+    toast.error(shipmentNotFoundMessage(id));
+    navigate("shipments");
+  };
+  useEffect(() => { if (selectedId !== shipmentGoneHandled.current) shipmentGoneHandled.current = ""; }, [selectedId]);
+  useEffect(() => {
+    const h = e => shipmentGoneRef.current?.(e.detail?.id);
+    window.addEventListener("cargodesk:shipment-gone", h);
+    return () => window.removeEventListener("cargodesk:shipment-gone", h);
+  }, []);
+
   // Browser back/forward
   useEffect(() => {
     const onHash = () => {
@@ -1013,6 +1035,16 @@ function App() {
       return () => clearInterval(t);
     }, []);
 
+    // Space holds (TKT-K1RODK): holds ending within a day, or ended in the last two, on shipments this person's
+    // export office handles (lib/space-holds.js; admin and operator see every one).
+    const [spaceHoldAlerts, setSpaceHoldAlerts] = useState([]);
+    useEffect(() => {
+      const load = () => api.spaceHolds.mine().then(setSpaceHoldAlerts).catch(() => {});
+      load();
+      const t = setInterval(load, 60000);
+      return () => clearInterval(t);
+    }, []);
+
     const BELL_DISMISS_KEY = "cargodesk_dismissed_bell";
     const todayStr = new Date().toISOString().split('T')[0];
     // Fixed rather than a configurable setting — same "surface it at all" scoping as the
@@ -1039,7 +1071,8 @@ function App() {
       const remainingOverdueInv = visibleOverdueInvoiceDeadlines.filter(d => d.shipmentId !== id);
       const remainingMilestones = visibleMilestoneAlerts.filter(m => `${m.shipmentId}-${m.milestoneKey}` !== id);
       const remainingEscalations = visibleEscalations.filter(e => `esc-${e.id}` !== id);
-      if (remainingBell.length === 0 && remainingBookingBell.length === 0 && remainingExpiring.length === 0 && remainingExpiringQuotes.length === 0 && remainingOverdueInv.length === 0 && remainingMilestones.length === 0 && remainingEscalations.length === 0 && activeSysMsgs.length === 0) setBellOpen(false);
+      const remainingHolds = visibleSpaceHolds.filter(h => `hold-${h.shipmentId}-${h.state}` !== id);
+      if (remainingBell.length === 0 && remainingBookingBell.length === 0 && remainingExpiring.length === 0 && remainingExpiringQuotes.length === 0 && remainingOverdueInv.length === 0 && remainingMilestones.length === 0 && remainingEscalations.length === 0 && remainingHolds.length === 0 && activeSysMsgs.length === 0) setBellOpen(false);
     };
 
     // Active allocations above their alert threshold, sorted worst-first (max 5 shown).
@@ -1093,8 +1126,9 @@ function App() {
     const visibleOverdueInvoiceDeadlines = overdueInvoiceDeadlines.filter(d => !dismissedBell[d.shipmentId]);
     const visibleMilestoneAlerts = milestoneAlerts.filter(m => !dismissedBell[`${m.shipmentId}-${m.milestoneKey}`]);
     const visibleEscalations = myEscalations.filter(e => !dismissedBell[`esc-${e.id}`]);
+    const visibleSpaceHolds = spaceHoldAlerts.filter(h => !dismissedBell[`hold-${h.shipmentId}-${h.state}`]);
 
-    const bellCount = visibleEscalations.length + visibleBellItems.length + visibleBookingBellItems.length + visibleExpiringContracts.length + visibleExpiringQuotes.length + visibleOverdueInvoiceDeadlines.length + visibleMilestoneAlerts.length + activeSysMsgs.length;
+    const bellCount = visibleEscalations.length + visibleSpaceHolds.length + visibleBellItems.length + visibleBookingBellItems.length + visibleExpiringContracts.length + visibleExpiringQuotes.length + visibleOverdueInvoiceDeadlines.length + visibleMilestoneAlerts.length + activeSysMsgs.length;
 
     useEffect(() => {
       const h = e => {
@@ -1250,6 +1284,49 @@ function App() {
                     </>
                   );
                 })()}
+
+                {/* ── Space holds ending or ended (TKT-K1RODK) ── */}
+                {visibleSpaceHolds.length > 0 && (
+                  <>
+                    <div style={{ padding: "10px 16px 8px", borderBottom: `1px solid ${T.border}`,
+                      display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span style={{ fontFamily: T.body, fontSize: 12, fontWeight: 700, color: T.warning }}>Space holds</span>
+                      <span style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>
+                        {visibleSpaceHolds.length} shipment{visibleSpaceHolds.length > 1 ? "s" : ""}
+                      </span>
+                    </div>
+                    {visibleSpaceHolds.slice(0, 5).map(h => {
+                      const key = `hold-${h.shipmentId}-${h.state}`;
+                      const title = h.state === "held" ? (h.daysLeft <= 0 ? "Hold ends today" : "Hold ends tomorrow")
+                        : h.state === "released" ? "Hold ended, space released" : "Hold ended, flagged";
+                      const what = `${h.teu} TEU on ${h.contractNumber || h.allocationId}${h.weekNumber ? `, week ${h.weekNumber}` : ""}`;
+                      return (
+                        <div key={key} data-testid={`bell-space-hold-${h.shipmentId}`} style={{ display: "flex", alignItems: "center", borderBottom: `1px solid ${T.border}22` }}>
+                          <button type="button"
+                            onClick={() => { navigate("shipment-schedules", h.shipmentId); setBellOpen(false); }}
+                            style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, padding: "10px 12px 10px 16px",
+                              background: "none", border: "none", cursor: "pointer", textAlign: "left" }}
+                            onMouseEnter={e => e.currentTarget.style.background = T.surfaceHover}
+                            onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                            <span style={{ fontFamily: T.body, fontSize: 12, fontWeight: 700, color: h.state === "released" ? T.danger : T.warning }}>
+                              {title} · <span style={{ fontFamily: T.mono, color: T.accent }}>{h.shipmentId}</span>
+                            </span>
+                            <span style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted }}>
+                              {h.state === "released" ? `${what} went back to the pool. Sending the booking request takes it again.`
+                                : `${what}. Send the booking request to keep the space.`}
+                            </span>
+                          </button>
+                          <button type="button" onClick={() => dismissBellItem(key)} title="Dismiss until tomorrow"
+                            style={{ background: "none", border: "none", cursor: "pointer", color: T.textMuted, fontSize: 14, padding: "10px 12px", lineHeight: 1, flexShrink: 0 }}
+                            onMouseEnter={e => e.currentTarget.style.color = T.text}
+                            onMouseLeave={e => e.currentTarget.style.color = T.textMuted}>
+                            ✕
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
 
                 {/* ── Booking escalations held by me ── */}
                 {visibleEscalations.length > 0 && (
@@ -2304,6 +2381,7 @@ function App() {
         {page === "shipment-schedules" && selectedShipment && (
           <ShipmentSchedulesPage
             shipment={selectedShipment}
+            onGoToBooking={() => navigate("shipment-carrier-booking-details", selectedShipment.id)}
             shipmentTEU={containers.filter(c => c.shipmentId === selectedShipment.id)
               .reduce((sum, c) => sum + teuOf(c.size, c.type, teuDefsMap), 0)}
             containers={containers.filter(c => c.shipmentId === selectedShipment.id)}

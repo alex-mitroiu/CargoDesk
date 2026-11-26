@@ -22,11 +22,21 @@ describe("Lane steering", () => {
   let emoOfficeId, imoOfficeId;
   const contracts = {};
   const stamp = Date.now();
-  // The shipment sails a day from now (local date): the steering line made below runs from today, and a fixed ETD
-  // fell before it once that day passed (CI #137, 2026-11-17: the escalation offered the contract search instead).
-  const dayFromToday = n => { const d = new Date(); d.setDate(d.getDate() + n);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-  const etd = dayFromToday(1), eta = dayFromToday(15);
+  // Every date is relative to the day the spec runs (local date). The steering's Valid From defaults to today and
+  // Where to book matches it on the shipment's ETD, so a fixed ETD stopped matching once that day passed
+  // (CI #137, 2026-11-17: the escalation offered the contract search instead); the fixed contract, allocation and
+  // steering end dates would have broken the same way after 2026.
+  const pad = n => String(n).padStart(2, "0");
+  const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fromToday = days => { const d = new Date(); d.setDate(d.getDate() + days); return isoOf(d); };
+  const now = new Date();
+  // The steering ends on the 15th three months out: well after the ETD, and a day number the calendar
+  // never shows for a neighbouring month (those fill only the first and last rows).
+  const steerEnd = new Date(now.getFullYear(), now.getMonth() + 3, 15);
+  const STEER_TO = isoOf(steerEnd);
+  const STEER_MONTH = steerEnd.toLocaleString("en-US", { month: "long" });
+  const STEER_YEAR = String(steerEnd.getFullYear());
+  const ETD = fromToday(14), ETA = fromToday(28);
 
   const api = (method, path, body) =>
     cy.request({
@@ -51,19 +61,19 @@ describe("Lane steering", () => {
   before(() => {
     ["MSCU", "CMDU"].forEach(code => {
       api("POST", "/contracts", { carrierCode: code, contractNumber: `CY-LS-${code}-${stamp}`, status: "Active",
-        validFrom: "2026-01-01", validTo: "2027-06-30", legs: [{ pol: "NLRTM", pod: "USNYC" }] })
+        validFrom: fromToday(-60), validTo: fromToday(400), legs: [{ pol: "NLRTM", pod: "USNYC" }] })
         .then(res => { expect(res.status, JSON.stringify(res.body)).to.eq(201); contracts[code] = res.body.id; });
     });
     cy.then(() => api("GET", `/contracts/${contracts.MSCU}`))
       .then(res => api("POST", "/allocations", { contractId: contracts.MSCU, routingIds: [res.body.routings[0].id], allocatedTEU: 20,
-        effectiveDate: "2026-10-01", endDate: "2026-12-31" }))
+        effectiveDate: fromToday(-30), endDate: STEER_TO }))
       .then(res => { expect(res.status, JSON.stringify(res.body)).to.eq(201); allocationId = res.body.id; });
 
     cy.then(() => api("POST", "/customers", { companyName: `Steering Shipper ${stamp} BV` })).then(res => { shipperId = res.body.id; })
       .then(() => api("POST", "/customers", { companyName: `Steering Consignee ${stamp} Inc` })).then(res => { consigneeId = res.body.id; })
       .then(() => api("POST", "/shipments", {
         pol: "NLRTM", pod: "USNYC", carrierCode: "CMDU", status: "Active", contractType: "SPOT", contractRef: `SPOT-LS-${stamp}`,
-        etd, eta, incoterm: "FOB", commodityCode: "9999",
+        etd: ETD, eta: ETA, incoterm: "FOB", commodityCode: "9999",
         shipperId, shipperName: `Steering Shipper ${stamp} BV`, consigneeId, consigneeName: `Steering Consignee ${stamp} Inc`,
         principalId: shipperId, principalName: `Steering Shipper ${stamp} BV`, emoOfficeId, imoOfficeId,
       }))
@@ -74,7 +84,7 @@ describe("Lane steering", () => {
           hsCode: "940360", cargoDescription: "Furniture", grossWeightKg: 9000, volumeCbm: 60 });
       })
       .then(() => api("POST", `/shipments/${shipmentId}/legs`, { legType: "SEA", movementType: "SEA", pol: "NLRTM", pod: "USNYC",
-        etd, eta, carrierCode: "CMDU", vessel: "CMA CGM STEERING", vesselImo: "9999995", voyage: "0LS2W" }))
+        etd: ETD, eta: ETA, carrierCode: "CMDU", vessel: "CMA CGM STEERING", vesselImo: "9999995", voyage: "0LS2W" }))
       .then(() => api("POST", `/shipments/${shipmentId}/edi-messages/booking-request`, {}))
       .then(res => expect(res.status, JSON.stringify(res.body)).to.eq(201));
     const reject = (tries = 40) => api("GET", `/shipments/${shipmentId}/carrier-booking`).then(res => {
@@ -135,17 +145,17 @@ describe("Lane steering", () => {
       cy.get("#ls-to > button").click();
       // The calendar is portaled to <body> (DatePicker.jsx), outside this within() scope.
       const calendar = () => cy.get("#ls-to-calendar", { withinSubject: null });
-      // Page forward to December (2026-12-31, the date asserted below). It opens on the current month, so a
-      // fixed number of clicks only worked in the month the spec was written (two from October).
-      const toDecember = (clicks = 0) => calendar().find("button").then($buttons => {
-        if ([...$buttons].some(b => b.textContent.trim() === "December")) return;
-        if (clicks >= 12) throw new Error("the calendar never reached December");
+      // Page forward to the steering's last month (STEER_TO, asserted below). It opens on the current month.
+      const toEndMonth = (clicks = 0) => calendar().find("button").then($buttons => {
+        const texts = [...$buttons].map(b => b.textContent.trim());
+        if (texts.includes(STEER_MONTH) && texts.includes(STEER_YEAR)) return;
+        if (clicks >= 12) throw new Error(`the calendar never reached ${STEER_MONTH} ${STEER_YEAR}`);
         calendar().contains("button", "›").click();
-        toDecember(clicks + 1);
+        toEndMonth(clicks + 1);
       });
-      toDecember();
-      calendar().contains("button", /^December$/).should("be.visible");
-      calendar().contains("button", /^31$/).click();
+      toEndMonth();
+      calendar().contains("button", new RegExp(`^${STEER_MONTH}$`)).should("be.visible");
+      calendar().contains("button", new RegExp(`^${steerEnd.getDate()}$`)).click();
       cy.get('[data-testid="lane-steering-switch"]').should("have.attr", "aria-checked", "false").click().should("have.attr", "aria-checked", "true");
       cy.contains("No options yet").should("be.visible");
       cy.get('[data-testid="lane-steering-save"]').should("be.disabled");
@@ -161,13 +171,13 @@ describe("Lane steering", () => {
     cy.contains("1 steered lane").should("be.visible");
     cy.get('[data-testid^="lane-steering-row-"]').should("have.length", 1).first().should("contain", "Everyone").and("contain", "ON");
     cy.contains("#1").parent().should("contain", "CMDU");
-    cy.contains("2026-12-31").should("be.visible");
+    cy.contains(STEER_TO).should("be.visible");
     cy.screenshot("lane-steering-2-list", { capture: "viewport" });
     api("GET", "/lane-steerings").then(res => {
       const [s] = ours(res.body);
       expect(s.originLane).to.eq("EU-N");
       expect(s.destLane).to.eq("NAM");
-      expect(s.validTo).to.eq("2026-12-31");
+      expect(s.validTo).to.eq(STEER_TO);
       expect(s.autoSwitch).to.eq(true);
       expect(s.options.map(o => o.carrierCode)).to.deep.eq(["CMDU", "MSCU"]);
       expect(s.options[1].note).to.eq("Space configured to the end of the year");

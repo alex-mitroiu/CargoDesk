@@ -687,6 +687,8 @@ module.exports = function ediRoutes(app, ctx) {
 
     const requestedBy = user?.name || user?.email || "";
     let booking = await upsertPendingBooking(shipment, correlationId, requestedBy);
+    // A space hold that ended unsent counts again now the request goes out (TKT-K1RODK, lib/space-holds.js).
+    await ctx.spaceHolds?.retake(shipment.id).catch(e => console.warn("Space hold retake failed:", e.message));
 
     // Sent to the carrier (TKT-KG4E49) — or the simulator. Never a 500 on failure: the carrier
     // answers asynchronously anyway, and a failed send is marked on the booking and returned.

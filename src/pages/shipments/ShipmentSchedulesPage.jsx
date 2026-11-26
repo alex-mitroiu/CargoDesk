@@ -79,7 +79,7 @@ const ProblemsDialog = ({ title, lead, items, onClose, testId, children }) => (
   </Modal>
 );
 
-const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onBack, onUpdate, onRefresh }) => {
+const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onBack, onUpdate, onRefresh, onGoToBooking }) => {
   const auth = useAuth();
   const { canEditShipments: canEdit, activeOffice, allOffices, isAdmin, activeRoles } = auth;
   // Change Contract's own carrier-changed cascade (below) is the one remaining multi-step async
@@ -430,6 +430,15 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
     return () => { live = false; };
   }, [shipment.contractType, shipment.allocationId, shipment.etd, shipment.cargoReadyDate]);
 
+  // Its hold on that space (TKT-K1RODK): held until a day unless the booking request goes first, or ended.
+  const [spaceHold, setSpaceHold] = useState(null);
+  useEffect(() => {
+    let live = true;
+    if (!shipment.allocationId) { setSpaceHold(null); return; }
+    api.spaceHolds.get(shipment.id).then(h => { if (live) setSpaceHold(h); }).catch(() => { if (live) setSpaceHold(null); });
+    return () => { live = false; };
+  }, [shipment.id, shipment.allocationId, shipment.etd, shipment.bookingStatus, shipment.spaceHoldOutcome]);
+
   // A shipment on a space configuration searches sailings by that configuration's routing
   // (decided 2026-09-30): its loop, and the routing line's first transshipment port when it has
   // one — see SailingPickerModal's requiredService/requiredHub.
@@ -771,7 +780,8 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
             <ContractCard shipment={shipment} contractDetail={contractDetail} commodityLabel={contractCommodityLabel} rateSnapshotId={latestRateSnapshotId}
               mismatch={!!contractMismatch} pol={pol} pod={pod} canEdit={canEditExportSide} isDirty={isDirty}
               onChange={() => setContractModalOpen(true)} steeringChip={steeringRow}
-              space={hasSpaceConfig ? linkedAlloc : null} spaceMissing={!!hasSpaceConfig && !linkedAlloc} steering={steering} shipmentTeu={shipmentTEU} />
+              space={hasSpaceConfig ? linkedAlloc : null} spaceMissing={!!hasSpaceConfig && !linkedAlloc} steering={steering} shipmentTeu={shipmentTEU}
+              hold={spaceHold} onGoToBooking={onGoToBooking} />
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>

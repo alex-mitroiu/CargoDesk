@@ -19,6 +19,7 @@ import InfoHint from "../components/primitives/InfoHint";
 import { inputBase } from "../components/primitives/Form";
 import ColumnFilter from "../components/shared/ColumnFilter";
 import { legChipLabel } from "../utils/routingLines";
+import { releasedHold } from "../utils/spaceHolds";
 
 // Booking-status badge — Confirmed is the only bucket that actively deducts from allocated
 // space (v0.86.0); shown next to a shipment's own lifecycle Status wherever this dashboard
@@ -1605,6 +1606,7 @@ const DashboardPage = ({ shipments, containers, carriers, allocations, container
     filteredShipments.forEach(s => {
       const matched = s.allocationId && activeAllocations.find(a => a.id === s.allocationId);
       if (!matched || s.status === "Cancelled") return; // a Cancelled shipment uses no space, booked or not
+      if (releasedHold(s)) return; // a hold that ended unsent went back to the pool (TKT-K1RODK)
       const teu = containers.filter(c => c.shipmentId === s.id).reduce((acc, c) => acc + teuOf(c.size, c.type, teuDefs), 0);
       const bucket = m[s.carrierCode] || (m[s.carrierCode] = { confirmed: 0, pending: 0, rejected: 0 });
       if (s.bookingStatus === "Confirmed") bucket.confirmed += teu;

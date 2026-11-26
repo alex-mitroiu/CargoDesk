@@ -11,6 +11,7 @@ import CustomerCombobox from "../shared/CustomerCombobox";
 import ConsumptionBar from "../shared/ConsumptionBar";
 import { mondaysBetween } from "../../utils/isoWeek";
 import LanePill from "../shared/LanePill";
+import { HOLD_DAYS, CUTOFF_DAYS } from "../../utils/spaceHolds";
 import { contractLines, loopsOf, lineOnLoop, commodityCodesOf, findClashes, overlappingConfigs, periodProblems, periodDays,
   nextFreePeriod, FAK_CODE } from "../../utils/spaceConfigRules";
 
@@ -123,6 +124,11 @@ const SpaceConfigurationForm = ({ init = {}, tradeLanes = [], onSave, onCancel }
   const [spaceBasis,    setSpaceBasis]    = useState(init.spaceBasis === "week" ? "week" : "period");
   const [alertThreshold, setAlertThreshold] = useState(init.alertThreshold ?? 80);
   const [minTeuStr,     setMinTeuStr]     = useState(init.minimumTEU != null ? String(init.minimumTEU) : "");
+  // Space holds (TKT-K1RODK): off = CargoDesk's fixed 5 days, 7 before departure; on = this configuration's own.
+  const [holdOwn,       setHoldOwn]       = useState(!!init.holdOwnRule);
+  const [holdDaysStr,   setHoldDaysStr]   = useState(String(init.holdDays ?? HOLD_DAYS));
+  const [holdCutStr,    setHoldCutStr]    = useState(String(init.holdCutoffDays ?? CUTOFF_DAYS));
+  const [holdAction,    setHoldAction]    = useState(init.holdAction === "flag" ? "flag" : "release");
   const [notes,         setNotes]         = useState(init.notes || "");
   const [lanes,         setLanes]         = useState({});
   // The configuration's Origin / Destination Trade. Derived from the first ticked line's ports;
@@ -224,6 +230,8 @@ const SpaceConfigurationForm = ({ init = {}, tradeLanes = [], onSave, onCancel }
     );
   };
 
+  const dayCount = v => (/^\d+$/.test(String(v).trim()) && Number(v) <= 90 ? Number(v) : null);
+  const holdDaysOk = dayCount(holdDaysStr) !== null, holdCutOk = dayCount(holdCutStr) !== null;
   const why = !contract ? "Pick the contract reference"
     : loops.length && !loopCode ? "Pick the loop"
     : !routingIds.length ? "Tick at least one routing"
@@ -232,7 +240,8 @@ const SpaceConfigurationForm = ({ init = {}, tradeLanes = [], onSave, onCancel }
     : problems.length ? problems[0]
     : clashes.length ? `Duplicate of ${clashes[0].config.id}`
     : teu <= 0 ? "Enter the TEU"
-    : minTeu !== null && minTeu > periodTeu ? "Minimum commitment is above the period's TEU" : "";
+    : minTeu !== null && minTeu > periodTeu ? "Minimum commitment is above the period's TEU"
+    : holdOwn && !(holdDaysOk && holdCutOk) ? "Hold days must be whole days from 0 to 90" : "";
 
   const handleSave = () => {
     if (why) return;
@@ -244,6 +253,7 @@ const SpaceConfigurationForm = ({ init = {}, tradeLanes = [], onSave, onCancel }
           allocatedTEU: teu, spaceBasis, effectiveDate, endDate, alertThreshold: thresh, minimumTEU: minTeu, notes,
           pol: firstLine?.chain?.pol || "", pod: firstLine?.chain?.pod || "",
           originLane, destLane, tradeLane: `${originLane}_${destLane}`,
+          holdOwnRule: holdOwn, ...(holdOwn && { holdDays: dayCount(holdDaysStr), holdCutoffDays: dayCount(holdCutStr), holdAction }),
         });
       } catch (e) { setServerErr(e.message || "Could not save the space configuration"); }
     });
@@ -500,6 +510,51 @@ const SpaceConfigurationForm = ({ init = {}, tradeLanes = [], onSave, onCancel }
             <span style={note()}>TEU by end of period</span>
           </div>
           {minTeu !== null && minTeu > periodTeu && <div style={{ fontFamily: T.body, fontSize: 11.5, color: T.danger }}>Can't exceed the {periodTeu} TEU allocated {weekly ? "over the period" : "above"}.</div>}
+        </div>
+
+        <div style={box()} data-testid="scf-holds">
+          <div style={boxTitle()}><span>Holds</span></div>
+          <p style={note()}>
+            A shipment holds its space for <b style={{ color: T.text }}>{HOLD_DAYS} days</b> after taking it, and never later than <b style={{ color: T.text }}>{CUTOFF_DAYS} days before its departure</b>,
+            unless its booking request goes to the carrier first. Then the space goes back to the pool.
+          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, justifyContent: "space-between" }}>
+            <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <b style={{ fontFamily: T.body, fontSize: 13, color: T.text }}>Own rule</b>
+              <span style={note()}>{holdOwn
+                ? "This configuration's own rule replaces the fixed days."
+                : `${HOLD_DAYS} and ${CUTOFF_DAYS} days are fixed in CargoDesk. A booking already sent to the carrier never loses its space.`}</span>
+            </span>
+            <button type="button" role="switch" aria-checked={holdOwn} aria-label="This configuration's own hold rule" data-testid="scf-hold-own"
+              onClick={() => setHoldOwn(v => !v)}
+              style={{ flexShrink: 0, width: 42, height: 24, borderRadius: 999, border: "none", cursor: "pointer", position: "relative",
+                background: holdOwn ? T.accent : T.border, transition: "background .15s" }}>
+              <span style={{ position: "absolute", top: 3, left: holdOwn ? 21 : 3, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left .15s" }} />
+            </button>
+          </div>
+          {holdOwn && (<>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontFamily: T.body, fontSize: 12.5, color: T.text }}>
+              <span>Hold for</span>
+              <input type="number" min={0} max={90} value={holdDaysStr} onChange={e => setHoldDaysStr(e.target.value)} aria-label="Hold for (days)" data-testid="scf-hold-days"
+                style={{ ...inputBase, width: 70, fontFamily: T.mono, fontSize: 13, borderColor: holdDaysOk ? undefined : T.danger }} />
+              <span>days after taking the space, and end</span>
+              <input type="number" min={0} max={90} value={holdCutStr} onChange={e => setHoldCutStr(e.target.value)} aria-label="End before departure (days)" data-testid="scf-hold-cutoff"
+                style={{ ...inputBase, width: 70, fontFamily: T.mono, fontSize: 13, borderColor: holdCutOk ? undefined : T.danger }} />
+              <span>days before departure at the latest.</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span id="scf-hold-action" style={{ fontFamily: T.body, fontSize: 12, fontWeight: 600, color: T.textMuted }}>When a hold ends</span>
+              <div role="radiogroup" aria-labelledby="scf-hold-action" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {[["release", "Release the space"], ["flag", "Flag only: keep counting, flag the shipment"]].map(([v, l]) => (
+                  <button key={v} type="button" role="radio" aria-checked={holdAction === v} data-testid={`scf-hold-action-${v}`}
+                    onClick={() => setHoldAction(v)}
+                    style={{ padding: "6px 12px", borderRadius: 999, cursor: "pointer", fontFamily: T.body, fontSize: 12, fontWeight: 600,
+                      border: `1px solid ${holdAction === v ? T.accent : T.border}`, background: holdAction === v ? T.accentBg : T.surface,
+                      color: holdAction === v ? T.accent : T.text }}>{l}</button>
+                ))}
+              </div>
+            </div>
+          </>)}
         </div>
 
         <Textarea label="Notes" value={notes} onChange={setNotes} rows={3} placeholder="Contract caveats, rollover terms, special conditions…" />

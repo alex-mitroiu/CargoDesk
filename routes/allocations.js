@@ -1,6 +1,7 @@
 "use strict";
 
 const { mondayOf, isoWeekNumber, mondaysBetween, spaceDateOf } = require("../lib/iso-week");
+const { countsSql, validateRule } = require("../lib/space-holds");
 
 module.exports = function allocationsRoutes(app, ctx) {
   const { query, transaction, ok, err, uid, requireRole, mapAllocation, logEntityEvent, linkedPortCodes, findMatchingContractLegs,
@@ -118,6 +119,7 @@ module.exports = function allocationsRoutes(app, ctx) {
       LEFT JOIN carrier_bookings cb ON cb.shipment_id = s.id
       WHERE s.allocation_id IS NOT NULL AND s.allocation_id != ''
         AND COALESCE(s.status, '') <> 'Cancelled' -- no demand left, booked or not (a never-booked one used to stay "pending")
+        AND ${countsSql("s", "cb")} -- a hold that ended unsent went back to the pool (lib/space-holds.js, TKT-K1RODK)
       GROUP BY s.allocation_id, cb.status, s.etd, s.cargo_ready_date
     `);
     const map = new Map();
@@ -175,10 +177,13 @@ module.exports = function allocationsRoutes(app, ctx) {
     const rows = await query("SELECT * FROM allocations ORDER BY effective_date DESC");
     const buckets = await loadTeuBuckets();
     const routingIds = await routingIdsByAllocation(rows.map(r => r.id));
+    // Space holds (TKT-K1RODK): per configuration, shipments holding space not sent yet and the next hold to end.
+    const holds = ctx.spaceHolds ? await ctx.spaceHolds.summaryByAllocation() : new Map();
     const onDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? req.query.date : "";
     ok(res, rows.map(r => {
       const base = mapAllocation(r), entry = buckets.get(r.id);
-      return { ...withBuckets(base, entry, onDate), ...weeksOf(base, entry), routingIds: routingIds.get(r.id) || [] };
+      return { ...withBuckets(base, entry, onDate), ...weeksOf(base, entry), routingIds: routingIds.get(r.id) || [],
+        holds: holds.get(r.id) || { held: 0, released: 0, flagged: 0, nextEnds: "" } };
     }));
   });
 
@@ -277,20 +282,26 @@ module.exports = function allocationsRoutes(app, ctx) {
     const r = await resolveConfig(req.body);
     if (r.error) return err(res, r.error, r.status || 400);
     const v = r.value;
+    // Its hold rule (TKT-K1RODK): off = CargoDesk's fixed one.
+    const hold = validateRule(req.body);
+    if (hold.error) return err(res, hold.error);
     const { allocatedTEU, effectiveDate, endDate, tradeLane = '', notes = '', alertThreshold = 80,
             originLane = '', destLane = '', minimumTEU = null } = req.body;
     const id = `ALC-${uid()}`;
     const minTeuVal = minimumTEU != null && String(minimumTEU).trim() !== '' ? Number(minimumTEU) : null;
     await transaction(async tx => {
-      await tx.query(`INSERT INTO allocations (id,carrier_code,allocated_teu,effective_date,end_date,trade_lane,notes,alert_threshold,pol,pod,origin_lane,dest_lane,contract_id,contract_number,minimum_teu,loop_code,customer_id,customer_name,commodity_code,space_basis)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+      await tx.query(`INSERT INTO allocations (id,carrier_code,allocated_teu,effective_date,end_date,trade_lane,notes,alert_threshold,pol,pod,origin_lane,dest_lane,contract_id,contract_number,minimum_teu,loop_code,customer_id,customer_name,commodity_code,space_basis,
+          hold_own_rule,hold_days,hold_cutoff_days,hold_action)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
         [id, v.carrierCode, allocatedTEU, effectiveDate, endDate, tradeLane, notes, alertThreshold, v.pol, v.pod, originLane, destLane,
-         v.contract.id, v.contractNumber, minTeuVal, v.loopCode, v.customerId, v.customerName, v.commodityCode, v.spaceBasis]);
+         v.contract.id, v.contractNumber, minTeuVal, v.loopCode, v.customerId, v.customerName, v.commodityCode, v.spaceBasis,
+         hold.value.own, hold.value.holdDays, hold.value.cutoffDays, hold.value.action]);
       await saveRoutingLinks(tx, id, v.routingIds);
     });
     await logEntityEvent('allocation', id, 'CREATED', null, null, null,
       JSON.stringify({ carrierCode: v.carrierCode, routingIds: v.routingIds, pol: v.pol, pod: v.pod, allocatedTEU, spaceBasis: v.spaceBasis, effectiveDate, endDate,
-        contractNumber: v.contractNumber, loopCode: v.loopCode, customerId: v.customerId, commodityCode: v.commodityCode, minimumTEU: minTeuVal }));
+        contractNumber: v.contractNumber, loopCode: v.loopCode, customerId: v.customerId, commodityCode: v.commodityCode, minimumTEU: minTeuVal,
+        holdRule: hold.value }));
     const [row] = await query("SELECT * FROM allocations WHERE id=$1", [id]);
     // A brand-new allocation always starts at 0 in every bucket (no shipment could reference
     // this id yet) — included explicitly so the response shape matches GET's, not left undefined.
@@ -322,6 +333,11 @@ module.exports = function allocationsRoutes(app, ctx) {
     const r = await resolveConfig(req.body, req.params.id);
     if (r.error) return err(res, r.error, r.status || 400);
     const v = r.value;
+    // Its hold rule (TKT-K1RODK): a save that doesn't mention it keeps the stored one.
+    const hold = req.body?.holdOwnRule === undefined
+      ? { value: { own: !!existing.hold_own_rule, holdDays: existing.hold_days ?? null, cutoffDays: existing.hold_cutoff_days ?? null, action: existing.hold_action || "release" } }
+      : validateRule(req.body);
+    if (hold.error) return err(res, hold.error);
     const late = await checkDropped(v.routingIds, v.contract);
     if (late) return err(res, late, 409);
     const { allocatedTEU, effectiveDate, endDate, tradeLane = '', notes = '', alertThreshold = 80,
@@ -330,14 +346,17 @@ module.exports = function allocationsRoutes(app, ctx) {
     await transaction(async tx => {
       await tx.query(`UPDATE allocations SET carrier_code=$1, allocated_teu=$2, effective_date=$3, end_date=$4, trade_lane=$5, notes=$6, alert_threshold=$7,
         pol=$8, pod=$9, origin_lane=$10, dest_lane=$11, contract_id=$12, contract_number=$13, minimum_teu=$14,
-        loop_code=$15, customer_id=$16, customer_name=$17, commodity_code=$18, space_basis=$19 WHERE id=$20`,
+        loop_code=$15, customer_id=$16, customer_name=$17, commodity_code=$18, space_basis=$19,
+        hold_own_rule=$21, hold_days=$22, hold_cutoff_days=$23, hold_action=$24 WHERE id=$20`,
         [v.carrierCode, allocatedTEU, effectiveDate, endDate, tradeLane, notes, alertThreshold, v.pol, v.pod, originLane, destLane,
-         v.contract.id, v.contractNumber, minTeuVal, v.loopCode, v.customerId, v.customerName, v.commodityCode, v.spaceBasis, req.params.id]);
+         v.contract.id, v.contractNumber, minTeuVal, v.loopCode, v.customerId, v.customerName, v.commodityCode, v.spaceBasis, req.params.id,
+         hold.value.own, hold.value.holdDays, hold.value.cutoffDays, hold.value.action]);
       await saveRoutingLinks(tx, req.params.id, v.routingIds);
     });
     await logEntityEvent('allocation', req.params.id, 'UPDATED', null, null, null,
       JSON.stringify({ carrierCode: v.carrierCode, routingIds: v.routingIds, pol: v.pol, pod: v.pod, allocatedTEU, spaceBasis: v.spaceBasis, effectiveDate, endDate,
-        contractNumber: v.contractNumber, loopCode: v.loopCode, customerId: v.customerId, commodityCode: v.commodityCode, minimumTEU: minTeuVal }));
+        contractNumber: v.contractNumber, loopCode: v.loopCode, customerId: v.customerId, commodityCode: v.commodityCode, minimumTEU: minTeuVal,
+        holdRule: hold.value }));
     // Switching between weekly and period space (or changing the TEU) moves every linked
     // shipment's own over/under verdict.
     if ((existing.space_basis || "period") !== v.spaceBasis || Number(existing.allocated_teu) !== Number(allocatedTEU))

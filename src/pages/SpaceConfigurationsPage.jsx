@@ -23,6 +23,7 @@ import { buildSpaceRows, portLookupsNeeded, SPACE_COLUMNS, SPACE_FILTER_KEYS, SP
 import { isoWeekNumber, spaceDateOf, weekRange } from "../utils/isoWeek";
 import { IconCheck, IconClose, IconPencil, IconWarning, IconForbid, IconLink,
   IconClipboard, IconArchive, IconSettings, IconSearch } from "../components/primitives/Icon";
+import { holdDay } from "../utils/spaceHolds";
 
 // ─── Config ID chip with copy-to-clipboard ───────────────────────────────────
 const IdChip = ({ id }) => {
@@ -339,6 +340,21 @@ const SpaceConfigurationsPage = ({
                 ⚠ MQC {r.mqcConfirmed}/{r.a.minimumTEU}
               </span>
             )}
+          </div>
+        );
+      } },
+    // Space holds (TKT-K1RODK): shipments holding space without a booking request, and when the next hold ends.
+    { key: "holds", header: "Holds", width: 104,
+      render: r => {
+        const h = r.holds;
+        if (!h.held && !h.released && !h.flagged) return <span style={{ fontFamily: T.mono, fontSize: 11, color: T.textFaint }}>—</span>;
+        const soon = h.nextEnds && h.nextEnds <= new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+        return (
+          <div data-testid={`space-row-holds-${r.id}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            {h.held > 0 && <span style={{ fontFamily: T.mono, fontSize: 11, fontWeight: 700, color: soon ? T.warning : T.text }}>{h.held} held</span>}
+            {h.held > 0 && h.nextEnds && <span style={{ fontFamily: T.mono, fontSize: 9.5, color: soon ? T.warning : T.textMuted, textTransform: "uppercase" }}>ends {holdDay(h.nextEnds)}</span>}
+            {h.released > 0 && <span style={{ fontFamily: T.mono, fontSize: 9.5, color: T.textMuted }}>{h.released} released</span>}
+            {h.flagged > 0 && <span style={{ fontFamily: T.mono, fontSize: 9.5, color: T.warning }}>{h.flagged} flagged</span>}
           </div>
         );
       } },

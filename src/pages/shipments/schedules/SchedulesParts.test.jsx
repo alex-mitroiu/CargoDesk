@@ -12,7 +12,7 @@ vi.mock("../../../api", async () => {
   return { ...actual, api: mockDeep(actual.api) };
 });
 
-import { ContractCard, SpacePanel, CarrierOfficeTile } from "./SchedulesParts";
+import { ContractCard, SpacePanel, CarrierOfficeTile, HoldNotice } from "./SchedulesParts";
 import { LegsTable } from "../ShipmentFormPage";
 import { HZ_LEGACY_THEME } from "../shipmentDetailTheme";
 
@@ -225,5 +225,29 @@ describe("CarrierOfficeTile", () => {
     render(<CarrierOfficeTile entry={entry({ source: "manual", why: "picked by Alex" })} offices={OFFICES} canEdit onPick={onPick} />);
     fireEvent.click(screen.getByTestId("shipment-carrier-office-booking-coverage-btn"));
     expect(onPick).toHaveBeenCalledWith("booking", { fromCoverage: true });
+  });
+});
+
+// Space holds expire (TKT-K1RODK, plan board 1NxW2Na8KtWLVbvLTSwMSq): the shipment's hold under the contract card.
+describe("HoldNotice", () => {
+  const RULE = { own: false, holdDays: 5, cutoffDays: 7, action: "release" };
+  it("says until when a held space is kept, and offers the booking", () => {
+    const go = vi.fn();
+    render(<HoldNotice hold={{ state: "held", until: "2026-11-22", daysLeft: 5, teu: 4, rule: RULE }} onGoToBooking={go} />);
+    expect(screen.getByTestId("shipment-schedules-space-hold-chip")).toHaveTextContent("Held · ends in 5 days");
+    expect(screen.getByTestId("shipment-schedules-space-hold-text")).toHaveTextContent("This shipment holds 4 TEU until Sun 22 Nov. Send its booking request before then to keep it");
+    fireEvent.click(screen.getByTestId("shipment-schedules-space-hold-booking"));
+    expect(go).toHaveBeenCalled();
+  });
+
+  it("says a released hold went back to the pool, with what is free now", () => {
+    render(<HoldNotice hold={{ state: "released", until: "2026-11-22", endedAt: "2026-11-22T00:00:05Z", teu: 4, rule: RULE }} freeTeu={10} weekNumber={49} />);
+    expect(screen.getByTestId("shipment-schedules-space-hold-chip")).toHaveTextContent("Hold ended 22 Nov");
+    expect(screen.getByTestId("shipment-schedules-space-hold-text")).toHaveTextContent("its 4 TEU went back to the pool. Sending the booking request takes space again: 10 TEU are free in week 49 now.");
+  });
+
+  it("shows nothing once the booking is with the carrier", () => {
+    const { container } = render(<HoldNotice hold={{ state: "sent", teu: 4, rule: RULE }} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

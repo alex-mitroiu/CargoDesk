@@ -195,14 +195,25 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
     c.name.toLowerCase().includes(carrierQuery.toLowerCase())
   );
 
-  // Load legs+rates+routings when editing
+  // Load legs+rates+routings when editing. The table row the modal opens from has no legs,
+  // rates or routings, so those editors (and Save) wait for the full contract: an edit made
+  // before it arrives would otherwise be overwritten when it does (a leg added, then gone).
+  const [loaded, setLoaded] = useState(!editing?.id);
   useEffect(() => {
-    if (editing?.id) {
-      api.contracts.get(editing.id).then(full => {
-        const routings = full.routings || [];
-        setF(p => ({ ...p, legs: resolveRoutingIndex(full.legs || [], routings), rates: resolveRoutingIndex(full.rates || [], routings), routings }));
-      }).catch(() => {});
-    }
+    if (!editing?.id) { setLoaded(true); return; }
+    let live = true;
+    setLoaded(false);
+    api.contracts.get(editing.id).then(full => {
+      if (!live) return;
+      const routings = full.routings || [];
+      setF(p => ({ ...p, legs: resolveRoutingIndex(full.legs || [], routings), rates: resolveRoutingIndex(full.rates || [], routings), routings }));
+      setLoaded(true);
+    }).catch(() => {
+      if (!live) return;
+      toast.error("Couldn't load the contract's routing lines and rates");
+      setLoaded(true);
+    });
+    return () => { live = false; };
   }, [editing?.id]);
 
   const updateLeg = (i, patch) =>
@@ -488,9 +499,15 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
       <p style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted, margin: "-4px 0 10px", lineHeight: 1.5 }}>
         One line per routing: the Pick-up leg when the carrier collects, the SEA legs, then the Delivery leg when the carrier delivers. Set each leg's type in its Leg column; a Pick-up leg collects from its places (blank = anywhere), a Delivery leg delivers to them. A contract can't list the same routing twice. Space configurations pick from these lines.
       </p>
-      <RoutingLinesEditor routings={f.routings} legs={f.legs}
-        onAddRouting={addRouting} onUpdateRouting={updateRouting} onRemoveRouting={removeRouting}
-        onAddLeg={addLeg} onUpdateLeg={updateLeg} onRemoveLeg={removeLeg} onSetLineLegs={setLineLegs} />
+      {loaded ? (
+        <RoutingLinesEditor routings={f.routings} legs={f.legs}
+          onAddRouting={addRouting} onUpdateRouting={updateRouting} onRemoveRouting={removeRouting}
+          onAddLeg={addLeg} onUpdateLeg={updateLeg} onRemoveLeg={removeLeg} onSetLineLegs={setLineLegs} />
+      ) : (
+        <div data-testid="contract-lines-loading" style={{ padding: "18px 0" }}>
+          <Spinner size="sm" label="Loading routing lines…" style={{ flexDirection: "row" }} />
+        </div>
+      )}
 
       {/* ── Section 4: Container & DG ── */}
       <div style={sectionHeader()}>Container Types &amp; Dangerous Goods</div>
@@ -562,6 +579,9 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
       {/* ── Section 5: Rates ── */}
       <div style={sectionHeader()}>Rates</div>
 
+      {!loaded ? (
+        <div style={{ padding: "18px 0" }}><Spinner size="sm" label="Loading rates…" style={{ flexDirection: "row" }} /></div>
+      ) : (<>
       {f.rates.length > 0 && (
         <div style={{ background: T.bg, borderRadius: 8, border: `1px solid ${T.border}`, overflow: "hidden", marginBottom: 8 }}>
           {/* Header — the Routing column only exists once the contract has at least one named
@@ -663,6 +683,7 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
       <div>
         <Btn variant="secondary" onClick={addRate}>+ Add Rate</Btn>
       </div>
+      </>)}
 
       {/* ── Section 6: Notes ── */}
       <div style={sectionHeader()}>Notes</div>
@@ -677,7 +698,7 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
       {/* Footer */}
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", paddingTop: 16 }}>
         <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
-        <Btn onClick={handleSave} disabled={saving}>
+        <Btn onClick={handleSave} disabled={saving || !loaded}>
           <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
             {saving && <Spinner size="sm" color="currentColor" />}
             {saving ? "Saving…" : (editing ? "Save Changes" : "Create Contract")}

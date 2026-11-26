@@ -1,4 +1,5 @@
 import { mondayOf, spaceDateOf, teuOverRange, rangeWeeksOf } from "./isoWeek";
+import { releasedHold } from "./spaceHolds";
 
 // Dashboard → Contract Consumption, grouped by carrier + contract number (approved mockup:
 // https://claude.ai/artifact/TqrzSKpPFsUQF6VVkXvrs8). One contract number can have several
@@ -12,7 +13,8 @@ export const bucketOf = bookingStatus =>
   bookingStatus === "Confirmed" ? "conf" : bookingStatus === "Rejected" ? "rej" : bookingStatus === "Cancelled" ? null : "pend";
 // A Cancelled shipment uses no space whatever its booking says — one cancelled before it was ever
 // booked has no booking row and would otherwise count as pending forever (TKT-SQVGJ2 audit).
-export const shipmentBucketOf = s => (s.status === "Cancelled" ? null : bucketOf(s.bookingStatus));
+// A hold that ended unsent went back to the pool (TKT-K1RODK): no bucket until its request is sent.
+export const shipmentBucketOf = s => (s.status === "Cancelled" || releasedHold(s) ? null : bucketOf(s.bookingStatus));
 
 // sel* = how each (non-cancelled) shipment's space configuration was picked in the contract picker:
 // steered there by the same-contract suggestion, picked directly, booked onto it though full, or

@@ -20,6 +20,11 @@ const tableQs = (params = {}) => {
   return u.toString();
 };
 
+// The words for a shipment that isn't there: the server's (server.js shipmentNotFound), kept here for older routes.
+export const shipmentNotFoundMessage = id => (id
+  ? `Shipment ${id} wasn't found. It may have been deleted, or it isn't visible to your office.`
+  : "This shipment wasn't found. It may have been deleted, or it isn't visible to your office.");
+
 const req = async (method, path, body) => {
   const token      = localStorage.getItem(TOKEN_KEY);
   const activeRole = localStorage.getItem(ACTIVE_ROLE_KEY);
@@ -68,6 +73,17 @@ const req = async (method, path, body) => {
     // The status, the server's error code and its whole body ride along, so a caller can act on a
     // structured refusal (e.g. code ACTIVE_ITEMS with the list of what blocks a cancellation)
     // instead of parsing the message. Callers that only read .message are unaffected.
+    // A shipment that isn't there (deleted, or not visible to this office): one clear message whichever route said so
+    // (the URL guard's SHIPMENT_NOT_FOUND, or an older route's bare "Shipment not found"), and an event the app shell
+    // answers by leaving that shipment if it's the one open (App.jsx, cargodesk:shipment-gone).
+    if (res.status === 404 && (e.code === "SHIPMENT_NOT_FOUND" || /^shipment not found\.?$/i.test(msg))) {
+      const id = e.shipmentId || (path.match(/SHP-[A-Z0-9]+/) || [])[0]
+        || (body && typeof body.shipmentId === "string" && body.shipmentId.startsWith("SHP-") ? body.shipmentId : null);
+      const gone = new Error(shipmentNotFoundMessage(id));
+      gone.status = 404; gone.code = "SHIPMENT_NOT_FOUND"; gone.shipmentId = id; gone.body = e;
+      if (id) window.dispatchEvent(new CustomEvent("cargodesk:shipment-gone", { detail: { id } }));
+      throw gone;
+    }
     const error = new Error(msg);
     error.status = res.status; error.code = e.code; error.body = e;
     throw error;
@@ -258,6 +274,12 @@ export const api = {
   },
   portLanes: (unlocode) => req("GET", `/port-locations/${unlocode}/lanes`),
   portLinks: (unlocode) => req("GET", `/port-locations/${unlocode}/links`),
+  // Space holds expire (TKT-K1RODK): a shipment's hold, the bell's list, and the sweep (admin/operator).
+  spaceHolds: {
+    get:   (shipmentId) => req("GET",  `/shipments/${shipmentId}/space-hold`),
+    mine:  ()           => req("GET",  "/space-holds/mine"),
+    sweep: (data = {})  => req("POST", "/space-holds/sweep", data),
+  },
   allocations: {
     // params.date: the day weekly space is shown for (its week); today when left out.
     list:      (params)      => req("GET",    params ? `/allocations?${new URLSearchParams(params)}` : "/allocations"),
