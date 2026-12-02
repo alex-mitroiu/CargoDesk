@@ -13,6 +13,10 @@ import { canEditShipmentSide } from "../../utils/officeSide";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
 import { PaymentTermsCard } from "../../components/shared/PaymentTerms";
 import { TransportDocumentCard } from "../../components/shared/TransportDocumentCard";
+import { CarrierExtensionFold } from "../../components/shared/CarrierExtensionFold";
+import BeforeYouSend from "../../components/shared/BeforeYouSend";
+import ConnectionLine, { fmtClock } from "../../components/shared/ConnectionLine";
+import { Modal } from "../../components/primitives/Modal";
 import { FoldSection, FactsPills, useFolds } from "../../components/shared/FoldSection";
 import { PillNav, GlowEdge, DotPill, frameStyle, sectionLabelStyle, ctaStyle, pillBtnStyle, fmtDate } from "./schedules/SchedulesParts";
 
@@ -28,7 +32,9 @@ import { PillNav, GlowEdge, DotPill, frameStyle, sectionLabelStyle, ctaStyle, pi
 // while it can be used, else Save payment terms.
 
 const FREIGHT_TERMS_OPTIONS = ["Prepaid", "Collect", "Payable at Destination"];
-const FOLD = { offices: "carrier-booking.offices", terms: "carrier-booking.terms", transport: "carrier-booking.transport" };
+const FOLD = { offices: "carrier-booking.offices", terms: "carrier-booking.terms", transport: "carrier-booking.transport",
+  // A carrier's own booking fields (CMA CGM's; the CarrierBooking API Hub, H8 2026-12-01, mockup 77800e4c screen 2).
+  carrierExt: "carrier-booking.carrier-ext" };
 const FOLD_KEYS = Object.values(FOLD);
 
 // The carrier offices' roles: booking = cyan, import = violet, billing = amber, as everywhere on the page.
@@ -38,12 +44,16 @@ const FALLBACK_TEXT = { billing_origin: "no billing row: the booking office bill
 
 // Same colours as the Bookings on this Shipment table (CarrierBookingsTable).
 const statusColor = status => ({ Created: HZ.textMuted, Pending: HZ.info, Confirmed: HZ.good, Rejected: HZ.crit, Cancelled: HZ.textMuted }[status] || HZ.textMuted);
-const headline = (status, carrier, booking) => (status === "Pending" && booking?.lastResponseStatus === "send_failed" ? `Not received by ${carrier}`
+const headline = (status, carrier, booking) => (status === "Pending" && booking?.lastResponseStatus === "send_unknown" ? `Waiting to hear from ${carrier}`
+  : status === "Pending" && booking?.lastResponseStatus === "send_failed" ? `Not received by ${carrier}`
   : status === "Confirmed" && booking?.lastResponseStatus === "cancellation_requested" ? `Confirmed by ${carrier} · cancellation requested`
   : { Pending: `Pending with ${carrier}`, Confirmed: `Confirmed by ${carrier}`, Rejected: `Rejected by ${carrier}`, Cancelled: "Cancelled" }[status]
     || `Not sent to ${carrier} yet`);
 const by = (at, who) => `${fmtDate(at)}${who ? ` by ${who}` : ""}`;
 const subline = ({ status, booking, bookable, connection, carrier }) => {
+  // A request that timed out (B5, story TKT-CDKTEN): the carrier may have it.
+  if (status === "Pending" && booking?.lastResponseStatus === "send_unknown")
+    return `The request sent ${by(booking?.requestedAt, booking?.requestedBy)} got no answer in time: ${carrier} may have it. Its answer is matched to this booking when it comes.`;
   if (status === "Pending" && booking?.lastResponseStatus === "send_failed")
     return `${carrier} didn't receive the request sent ${by(booking?.requestedAt, booking?.requestedBy)}: send it again at the bottom of the page.`;
   if (status === "Confirmed" && booking?.lastResponseStatus === "cancellation_requested")
@@ -124,6 +134,16 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
   // How CargoDesk reaches this carrier for bookings — its DCSA integration, the built-in DCSA simulator,
   // or not at all (DCSA only since 2026-10-11; eAdapter and the manual booking path are retired).
   const [connection, setConnection] = useState(null);
+  // A carrier with its own API (H8): its extension's view (null for a DCSA carrier), a counter that makes "Before you send"
+  // check again, how many things it says are needed (Send waits for none), and the carrier's first answer to the last send.
+  const [ext, setExt] = useState(null);
+  const [extVersion, setExtVersion] = useState(0);
+  const [needs, setNeeds] = useState(0);
+  const [lastAnswer, setLastAnswer] = useState(null);
+  // Carrier connection errors (story TKT-CDKTEN, 2026-12-01): the open failure on the booking, and the guarded Send again after
+  // a timeout (the carrier may already have the first request).
+  const [connError, setConnError] = useState(null);
+  const [resendOpen, setResendOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -181,8 +201,12 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
       api.ediMessages.list(shipment.id).catch(() => []),
       api.containers.list({ shipmentId: shipment.id }).catch(() => []),
       api.shipments.carrierOffices.get(shipment.id).catch(() => null),
-    ]).then(([b, m, c, co]) => {
+      api.carrierExtensions.get(shipment.id).catch(() => null),
+      api.carrierConnection.get(shipment.id, "booking").catch(() => null),
+    ]).then(([b, m, c, co, x, cn]) => {
       setBooking(b); setMessages(m); setContainers(c); setCarrierOffices(co); setCapabilityGaps(co?.capabilityGaps || []);
+      setConnError(cn?.error || null);
+      setExt(x); setExtVersion(v => v + 1);
       // Pack-level DG flags (a pallet/carton can be flagged DG even when its container isn't)
       // also feed the outbound booking-request declaration (routes/edi.js) — fetched here too
       // so this awareness chip matches what's actually transmitted on Send.
@@ -222,7 +246,9 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
   const reeferGroups = useMemo(() => {
     const byKey = {};
     for (const c of containers) {
-      if (c.type !== "RF" || c.setTemperatureC == null) continue;
+      // A reefer by its ISO code (type group R), as the request tells it (B1, 2026-11-24): a 40' high-cube reefer is type RH.
+      const isReefer = /^[0-9L][0-9A-Z]R/.test(c.isoEquipmentCode || "") || ["RF", "RH", "HR"].includes(c.type);
+      if (!isReefer || c.setTemperatureC == null) continue;
       const key = `${c.size}${c.type}_${c.setTemperatureC}`;
       const entry = byKey[key] || (byKey[key] = { type: `${c.size}${c.type}`, setTemperatureC: c.setTemperatureC, count: 0 });
       entry.count += 1;
@@ -232,15 +258,40 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
 
   useEffect(() => { load(); }, [load]);
 
+  // What changed on the shipment since the carrier got the request (L3, mockup 4623b3c4 version 2, approved): checked when the
+  // page opens (GET …/carrier-booking/drift rebuilds the request and compares), for a booking the carrier holds.
+  const [drift, setDrift] = useState(null);
+  const [sendingUpdate, setSendingUpdate] = useState(false);
+  const holdsRequest = !!booking?.carrierBookingRequestReference && ["Pending", "Confirmed"].includes(booking?.status) && booking?.lastResponseStatus !== "send_failed";
+  const loadDrift = useCallback(() => (holdsRequest ? api.carrierBooking.drift(shipment.id).then(setDrift).catch(() => setDrift(null)) : Promise.resolve(setDrift(null))),
+    [shipment.id, holdsRequest]);
+  useEffect(() => { loadDrift(); }, [loadDrift]);
+  const sendUpdateFromCard = async () => {
+    setSendingUpdate(true);
+    try {
+      const r = await api.carrierBooking.sendUpdate(shipment.id);
+      toast.success(r.booking?.status === "Confirmed" ? "Amendment sent — waiting for the carrier" : "Update sent to the carrier");
+      await load();
+      await loadDrift();
+      onRefresh?.();
+    } catch (e) { toast.error(e.message || "The carrier did not take the update"); }
+    finally { setSendingUpdate(false); }
+  };
+
   const bookable = !!connection?.capabilities?.booking;
   const status = booking?.status || "Created";
   // A request the carrier never received can be sent again (audit 2026-11-18, B1); the server accepts it.
   const sendFailed = status === "Pending" && booking?.lastResponseStatus === "send_failed";
-  const canSend = canEdit && bookable && (sendFailed || (status !== "Pending" && status !== "Confirmed"));
+  // No answer in time (B5): sendable again only after the wait, and only when the sender confirms (a duplicate is possible).
+  const sendUnknown = status === "Pending" && booking?.lastResponseStatus === "send_unknown";
+  const waitOver = sendUnknown && !(connError?.waitUntil && connError.waitUntil > new Date().toISOString());
+  const outage = !!connError?.known?.outage;
+  const canSend = canEdit && bookable && (sendFailed || waitOver || (status !== "Pending" && status !== "Confirmed"));
   const outboundMessages = messages.filter(m => m.direction === "out");
 
-  const handleSend = async () => {
+  const handleSend = async ({ resendAfterTimeout = false } = {}) => {
     if (!canSend || sending) return;
+    if (sendUnknown && !resendAfterTimeout) { setResendOpen(true); return; }
     // Earlier credit-check trigger point (TKT-Q00WHF, Credit Control Depth) — a real,
     // blocking gate at the actual commitment moment (sending a real request to a carrier),
     // not just at invoice-generation time. Reuses the exact resolveCreditGate/CreditHoldModal
@@ -251,11 +302,20 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
     if (gate.blocked) { setCreditHoldModal({ holds: gate.holds }); return; }
     setSending(true);
     try {
-      const result = await api.ediMessages.sendBookingRequest(shipment.id);
+      const result = await api.ediMessages.sendBookingRequest(shipment.id, resendAfterTimeout ? { resendAfterTimeout: true } : {});
+      setResendOpen(false);
       await load();
+      const ce = result.connectionError;
+      // A failed call: what didn't work and its reference (story TKT-CDKTEN); the line on the page says the rest.
+      if (ce) {
+        (ce.code === "CARRIER-TIMEOUT" ? toast.warning : toast.error)(`${ce.title}. ${ce.fix} Reference ${ce.ref}.`);
       // The carrier refused it (the server answers 201 with carrierError): say so, never "sent" (audit B2).
-      if (result.carrierError) {
+      } else if (result.carrierError) {
         toast.error(`${shipment.carrierCode || "The carrier"} didn't receive the booking request: ${result.carrierError}`);
+      } else if (Array.isArray(result.carrierNotes)) {
+        // A carrier with its own API answers at once (H8): its reference and its first notes (CMA CGM's allocation check).
+        setLastAnswer({ ref: result.booking?.carrierBookingRequestReference || "", notes: result.carrierNotes || [] });
+        toast.info(`Booking request sent: ${shipment.carrierCode || "the carrier"} received it.`);
       } else if (result.pending) {
         toast.info(result.booking?.isMock
           ? "Booking request sent to the demo carrier: answer it from Integration Board → Test Tools → DCSA Carrier."
@@ -265,7 +325,9 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
       }
       if (result.warning) toast.warning(result.warning);
     } catch (e) {
-      toast.error(e.message || "Failed to send booking request");
+      if (e.code === "DUPLICATE_RISK") setResendOpen(true);
+      else if (e.code === "WAITING_FOR_CARRIER") toast.info(e.message);
+      else toast.error(e.message || "Failed to send booking request");
     } finally {
       setSending(false);
     }
@@ -283,6 +345,8 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
 
   const carrier = shipment.carrierCode || "the carrier";
   const officesOpen = folds.isOpen(FOLD.offices), termsOpen = folds.isOpen(FOLD.terms), transportOpen = folds.isOpen(FOLD.transport);
+  const extOpen = folds.isOpen(FOLD.carrierExt);
+  const extCarrier = ext?.extension ? (ext.extension.carrierName || shipment.carrierCode) : "";
   // The page's one glowing action (Trade Horizon Next): Send Booking Request while it can be used, else Save payment terms.
   const sendIsPrimary = canSend;
   const navItems = [
@@ -290,6 +354,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
     ["offices", "Carrier offices", "shpbooking-offices-section", officesOpen ? null : "· folded"],
     ["terms", "Payment terms", "shpbooking-payment-terms-section", termsOpen ? null : "· folded"],
     ["transport", "Transport document", "shpbooking-transport-section", transportOpen ? null : "· folded"],
+    ...(ext?.extension ? [["carrier-ext", `${extCarrier} details`, "shpbooking-carrier-ext-section", extOpen ? null : "· folded"]] : []),
     ["contract", "Contract", "shpbooking-contract-section"],
     ["request", "Booking request", "shpbooking-request-section"],
   ];
@@ -297,6 +362,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
     if (key === "offices" && !officesOpen) folds.setOpen(FOLD.offices, true);
     if (key === "terms" && !termsOpen) folds.setOpen(FOLD.terms, true);
     if (key === "transport" && !transportOpen) folds.setOpen(FOLD.transport, true);
+    if (key === "carrier-ext" && !extOpen) folds.setOpen(FOLD.carrierExt, true);
   };
 
   return (
@@ -305,6 +371,54 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
       <div aria-hidden style={{ position: "absolute", left: -36, right: -36, top: -22, height: 380, background: HZ.ground, pointerEvents: "none", zIndex: 0 }} />
       <div style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", gap: 18 }}>
         <PillNav items={navItems} testIdPrefix="carrier-booking" onJump={openOnJump} />
+
+        {/* L3: the shipment no longer matches what the carrier holds. */}
+        {drift?.checked && drift.areas?.length > 0 && (
+          <section data-testid="carrier-booking-drift" style={{ ...frameStyle(), border: `1px solid ${HZ.warn}66`, padding: "16px 20px", display: "grid", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={{ ...sectionLabelStyle(), color: HZ.warn }}>Changed since {carrier} got it</span>
+              <span data-testid="carrier-booking-drift-count" style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", padding: "2px 8px",
+                borderRadius: 5, background: `${HZ.warn}1f`, color: HZ.warn, border: `1px solid ${HZ.warn}55` }}>
+                {drift.areas.length} AREA{drift.areas.length === 1 ? "" : "S"}
+              </span>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: HZ_BODY, fontSize: 12.5, minWidth: 520 }}>
+                <thead><tr>
+                  {["Area", `What ${carrier} holds`, "The shipment now"].map(h => (
+                    <th key={h} style={{ textAlign: "left", fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase",
+                      color: HZ.textMuted, padding: "6px 10px", borderBottom: `1px solid ${HZ.border}` }}>{h}</th>
+                  ))}
+                </tr></thead>
+                <tbody>
+                  {drift.areas.map(a => (
+                    <tr key={a.area} data-testid={`carrier-booking-drift-${a.area.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${HZ.border}`, boxShadow: `inset 3px 0 0 ${HZ.warn}` }}>{a.area}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${HZ.border}`, fontFamily: HZ_MONO }}>{a.sent || "—"}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${HZ.border}`, fontFamily: HZ_MONO, color: HZ.warn, fontWeight: 700 }}>{a.now || "changed"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {drift.blockedBy?.length > 0 && (
+              <div style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.crit }}>Send update would be refused until you add: {drift.blockedBy.join("; ")}</div>
+            )}
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              {canEdit && (
+                <button type="button" data-testid="carrier-booking-drift-send" onClick={sendUpdateFromCard} disabled={sendingUpdate || drift.blockedBy?.length > 0 || outage}
+                  title={outage ? `Off while CargoDesk can't reach ${carrier}: Check status on the Review page tries the connection` : undefined}
+                  style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, color: HZ.chipText, background: HZ.gradCyan, border: 0, borderRadius: 999,
+                    padding: "6px 14px", cursor: sendingUpdate ? "wait" : "pointer", opacity: drift.blockedBy?.length ? 0.6 : 1, boxShadow: `0 0 18px -4px ${HZ.cyan}` }}>
+                  Send update to carrier
+                </button>
+              )}
+              <span style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted }}>
+                Checked when this page opens, and every 30 minutes for every open booking. A sent update clears it.
+              </span>
+            </div>
+          </section>
+        )}
 
         {/* The booking with the carrier: the page's main card. Carrier, route, vessel and ETD are in the header. */}
         <section id="shpbooking-booking-section" data-testid="carrier-booking-booking-section" style={{ display: "flex", flexDirection: "column", gap: 12, scrollMarginTop: 90 }}>
@@ -326,7 +440,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
                     <span style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", padding: "2px 8px", borderRadius: 5,
                       background: HZ.violetBg, color: HZ.violetPillText, border: `1px solid color-mix(in srgb, ${HZ.violet} 40%, transparent)` }}>DEMO CARRIER</span>
                   )}
-                  <DotPill color={sendFailed ? HZ.crit : statusColor(status)} testId="carrier-booking-status">{sendFailed ? "Not received" : status}</DotPill>
+                  <DotPill color={sendFailed ? HZ.crit : sendUnknown ? HZ.warn : statusColor(status)} testId="carrier-booking-status">{sendFailed ? "Not received" : sendUnknown ? "Waiting" : status}</DotPill>
                 </div>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "12px 16px" }}>
@@ -356,6 +470,8 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
               )}
             </div>
           </div>
+          {/* What didn't work when CargoDesk last called the carrier (story TKT-CDKTEN): beside the booking's status, never in it. */}
+          {connError && <ConnectionLine error={connError} carrier={shipment.carrierCode || "the carrier"} testId="carrier-booking-connection" />}
           {/* A block wrapper: the table centres itself with auto margins, which in this flex column would shrink it. */}
           <div style={{ minWidth: 0, marginTop: 6 }}><CarrierBookingsTable shipment={shipment} /></div>
         </section>
@@ -384,6 +500,10 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
         {/* TKT-JV1SF2 point 5 (2026-11-23, mockup dffb8ab2): the transport document and loading, sent only when stated. */}
         <TransportDocumentCard shipment={shipment} open={transportOpen} onToggle={() => folds.toggle(FOLD.transport)}
           sentToCarrier={(status === "Pending" && !sendFailed) || status === "Confirmed"} />
+
+        {/* A carrier with its own API: what it asks for that DCSA can't say, per equipment line (H8). */}
+        <CarrierExtensionFold shipment={shipment} view={ext} open={extOpen} onToggle={() => folds.toggle(FOLD.carrierExt)}
+          onSaved={v => { setExt(v); setExtVersion(n => n + 1); }} />
 
         <section id="shpbooking-contract-section" data-testid="carrier-booking-contract-section" style={{ ...frameStyle(), padding: "16px 20px", scrollMarginTop: 90 }}>
           <div style={{ ...sectionLabelStyle(), marginBottom: 10 }}>Contract</div>
@@ -466,13 +586,29 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
               on file, but this shipment has a {g.reason.toLowerCase()}.</Note>
           ))}
 
+          {/* A carrier with its own API: what stops the send, what it can't take, and what it will receive (H8, decision 3: always
+              on the page, beside Send; Send waits while something is needed). */}
+          {canEdit && canSend && <BeforeYouSend shipmentId={shipment.id} reloadKey={extVersion} onNeeds={setNeeds} />}
+
           {canEdit && (
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <button type="button" onClick={handleSend} disabled={!canSend || sending} data-testid="carrier-booking-send"
-                style={canSend ? ctaStyle({ disabled: sending }) : pillBtnStyle({ disabled: true })}>
-                {sending ? "Sending…" : <><IconSendPlane size={13} />Send Booking Request</>}
+              <button type="button" onClick={() => handleSend()} disabled={!canSend || sending || needs > 0} data-testid="carrier-booking-send"
+                style={canSend && !needs ? ctaStyle({ disabled: sending }) : pillBtnStyle({ disabled: true })}>
+                {sending ? "Sending…" : <><IconSendPlane size={13} />{waitOver ? "Send again…" : "Send Booking Request"}</>}
               </button>
-              {!canSend && <span style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted }}>{sendBlockedWhy({ status, bookable })}</span>}
+              {!canSend && <span data-testid="carrier-booking-send-why" style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted }}>
+                {sendUnknown ? `Waiting to hear from ${carrier}: Send again is possible from ${fmtClock(connError?.waitUntil)} if ${carrier} hasn't answered.`
+                  : sendBlockedWhy({ status, bookable })}</span>}
+              {canSend && needs > 0 && <span data-testid="carrier-booking-send-needs" style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.warn }}>
+                Not yet: {needs} thing{needs === 1 ? "" : "s"} needed above.</span>}
+            </div>
+          )}
+          {lastAnswer && (
+            <div data-testid="carrier-booking-answer" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontFamily: HZ_BODY, fontSize: 12.5, padding: "9px 12px",
+              borderRadius: 10, border: `1px solid color-mix(in srgb, ${HZ.good} 30%, transparent)`, background: `color-mix(in srgb, ${HZ.good} 10%, transparent)`, color: HZ.text }}>
+              <span style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, color: HZ.good }}>RECEIVED</span>
+              <span>{shipment.carrierCode}'s reference <b style={{ fontFamily: HZ_MONO }}>{lastAnswer.ref || "not given yet"}</b>
+                {lastAnswer.notes.length ? ` · ${lastAnswer.notes.join(" · ")}` : ""} · the confirmation comes from its shipment status, checked every 15 minutes.</span>
             </div>
           )}
 
@@ -481,6 +617,19 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
         </section>
       </div>
 
+      {resendOpen && (
+        <Modal title="Send the booking request again?" onClose={() => !sending && setResendOpen(false)} width={520}>
+          <div data-testid="carrier-booking-resend-modal" style={{ display: "grid", gap: 12, fontFamily: HZ_BODY, fontSize: 13, color: HZ.text }}>
+            <p style={{ margin: 0, lineHeight: 1.5 }}>{carrier} didn't answer the first request{booking?.requestedAt ? ` (${fmtDate(booking.requestedAt)})` : ""} and may still have it.
+              If it does, you'll get two bookings for {shipment.id}: cancel the one you don't need when {carrier} confirms them.</p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button type="button" style={pillBtnStyle()} onClick={() => setResendOpen(false)} disabled={sending}>Keep waiting</button>
+              <button type="button" data-testid="carrier-booking-resend-confirm" style={ctaStyle({ disabled: sending })} disabled={sending}
+                onClick={() => handleSend({ resendAfterTimeout: true })}>{sending ? "Sending…" : "Send again"}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {creditHoldModal && (
         <CreditHoldModal holds={creditHoldModal.holds} action="sending a carrier booking request"
           onClose={() => setCreditHoldModal(null)} />

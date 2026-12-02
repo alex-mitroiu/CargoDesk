@@ -36,3 +36,21 @@ describe("DG01, the emergency contact", () => {
     expect(getMissingDocRequirements("DG01", { shipment, containers, shipper, consignee, costLines: [], parties: [] })).toEqual([]);
   });
 });
+
+// The container's own declaration (2026-11-24, TKT-L1QKHY): UN number, name, packing group, subsidiary risk, flash point, EmS
+// and the facts stated yes, as the booking sends them (it printed "—" and "As per SDS").
+describe("DG01, the container's dangerous goods facts", () => {
+  it("prints UN number, name, packing group, flash point, EmS and MARINE POLLUTANT", () => {
+    const facts = { ...containers[0], dgDetails: { packingGroup: 2, flashPointC: 5, emsNumber: "F-E S-E", subsidiaryRisk1: "8", subsidiaryRisk2: "",
+      technicalName: "", competentAuthorityApproval: "", marinePollutant: true, limitedQuantity: false, waste: false } };
+    const h = dispatchDocBuilder("DG01", { shipment, invNumber: "X", invDate: "2026-11-24", notes: "", containers: [facts], shipper, consignee });
+    expect(h).toContain("UN 1263");
+    expect(h).toContain("PAINT");
+    expect(h).not.toContain("As per SDS");
+    expect(h).toContain("<td>II</td>");
+    expect(h).toContain("(8)");
+    expect(h).toContain("Flash point 5 °C · EmS F-E S-E · MARINE POLLUTANT");
+    expect(h).not.toContain("LIMITED QUANTITY");
+    expect(h).toContain("Gross Weight");
+  });
+});

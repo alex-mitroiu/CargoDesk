@@ -137,3 +137,19 @@ describe("BL01, the remaining gaps", () => {
     expect(html).toContain(`on ${BL_TERMS_PAGES_TOKEN} of this Bill of Lading (Dutch, Rotterdam Branch, version 2)`);
   });
 });
+
+// The send audit (2026-11-24, TKT-K7ICYT): the shipment's pol/pod are the route's first and last leg, so a Pick-up leg made
+// the pick-up town the printed port of loading. GET /api/shipments/:id carries the sea legs' as seaPol/seaPod.
+describe("the printed ports are the sea legs'", () => {
+  it("prints the port of loading and discharge, not a pick-up or delivery place", () => {
+    const h = dispatchDocBuilder("BL01", { shipment: { ...shipment, pol: "NLEIN", polName: "Eindhoven", pod: "USEWR", podName: "Newark",
+      seaPol: "NLRTM", seaPolName: "Rotterdam", seaPod: "USNYC", seaPodName: "New York" }, invNumber: "SHP-NLWJFQ-K6BHVR", invDate: "2026-10-21",
+      notes: "", containers, parties: [], notify, issuer });
+    expect(h).toContain("NLRTM · Rotterdam");
+    expect(h).toContain("USNYC · New York");
+    expect(h).not.toContain("NLEIN · Eindhoven");
+  });
+  it("falls back to the shipment's own ports when the sea ports aren't given", () => {
+    expect(html({})).toContain("NLRTM · Rotterdam");
+  });
+});

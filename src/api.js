@@ -119,6 +119,9 @@ export const api = {
     cancel:  (shipmentId, data={}) => req("PATCH", `/shipments/${shipmentId}/carrier-booking/cancel`, data),
     // Sent through a carrier integration (DCSA, TKT-KG4E49): update/amend at the carrier, ask it for the status.
     sendUpdate:  (shipmentId, data = {}) => req("POST", `/shipments/${shipmentId}/carrier-booking/send-update`, data),
+    // Withdraw an amendment the carrier hasn't answered (L5), and what changed since the carrier got the request (L3).
+    withdrawAmendment: (shipmentId, data = {}) => req("POST", `/shipments/${shipmentId}/carrier-booking/withdraw-amendment`, data),
+    drift:       (shipmentId) => req("GET",  `/shipments/${shipmentId}/carrier-booking/drift`),
     // Requested (A) vs Carrier (B), and accepting the carrier's version (2026-10-21).
     comparison:    (shipmentId) => req("GET",  `/shipments/${shipmentId}/carrier-booking/comparison`),
     acceptChanges: (shipmentId) => req("POST", `/shipments/${shipmentId}/carrier-booking/accept-changes`, {}),
@@ -131,6 +134,35 @@ export const api = {
     listAll: (params={})           => req("GET",   `/carrier-bookings?${new URLSearchParams(params)}`),
     history: (shipmentId)          => req("GET",   `/shipments/${shipmentId}/carrier-booking-history`),
     linkBlDocument: (shipmentId, documentId) => req("PATCH", `/shipments/${shipmentId}/carrier-booking/link-bl-document`, { documentId }),
+    // A carrier with its own API (the CarrierBooking API Hub, H8): what it would receive, the problems that stop the send, and
+    // what it has no field for. Nothing is sent.
+    preview: (shipmentId) => req("GET", `/shipments/${shipmentId}/carrier-booking/preview`),
+  },
+  // Carrier connection errors and health (story TKT-CDKTEN, 2026-12-01): the open failure on a shipment (area booking | si | vgm),
+  // each connection's health and its check (admins), the admins' alerts, a failure looked up by its reference, the cause codes.
+  carrierConnection: {
+    get:    (shipmentId, area = "booking") => req("GET", `/shipments/${shipmentId}/carrier-connection?area=${area}`),
+    health: ()          => req("GET",  "/carrier-connection-health"),
+    check:  (key)       => req("POST", `/carrier-connection-health/${encodeURIComponent(key)}/check`, {}),
+    alerts: ()          => req("GET",  "/carrier-connection-health/alerts"),
+    lookup: (ref)       => req("GET",  `/carrier-call-errors?ref=${encodeURIComponent(ref)}`),
+    recent: (limit = 50) => req("GET", `/carrier-call-errors?limit=${limit}`),
+    codes:  ()          => req("GET",  "/carrier-call-errors/codes"),
+  },
+  // A carrier's own booking fields beside the DCSA booking (H1/H8): the extension's view (lines as the request groups them) and its save.
+  carrierExtensions: {
+    get:  (shipmentId)       => req("GET", `/shipments/${shipmentId}/carrier-extensions`),
+    save: (shipmentId, data) => req("PUT", `/shipments/${shipmentId}/carrier-extensions`, data),
+  },
+  // Test Tools → Demo CMA CGM (H7/H8): connect CMDU to the demo, play CMA's decisions.
+  cmaSim: {
+    status:     ()                => req("GET",    "/test-tools/cma-sim/status"),
+    connect:    ()                => req("POST",   "/test-tools/cma-sim/connect", {}),
+    disconnect: ()                => req("DELETE", "/test-tools/cma-sim/connect"),
+    bookings:   ()                => req("GET",    "/test-tools/cma-sim/bookings"),
+    confirm:    (ref, data = {})  => req("POST",   `/test-tools/cma-sim/bookings/${encodeURIComponent(ref)}/confirm`, data),
+    cancel:     (ref, reason = "") => req("POST",  `/test-tools/cma-sim/bookings/${encodeURIComponent(ref)}/cancel`, reason ? { reason } : {}),
+    nextAnswer: (answer)          => req("POST",   "/test-tools/cma-sim/next-answer", { answer }),
   },
   ais: {
     status:           ()                => req("GET",  "/ais/status"),
@@ -668,6 +700,8 @@ export const api = {
     publishArrivalNotice: (data)     => req("POST", "/test-tools/dcsa-sim/arrival-notices", data),
     arrivalNotices: (tdRef = "")     => req("GET",  `/test-tools/dcsa-sim/arrival-notices${tdRef ? `?tdRef=${encodeURIComponent(tdRef)}` : ""}`),
     reportPortCall: (data)           => req("POST", "/test-tools/dcsa-sim/port-calls", data),
+    // How the demo carrier answers the next booking request: null (as normal), "timeout" or "down" (story TKT-CDKTEN).
+    nextAnswer:     (answer)         => req("POST", "/test-tools/dcsa-sim/next-answer", { answer }),
   },
   // Test Tools: play the built-in eBL platform and the holders (Epic TKT-C7EBU3, lib/ebl-platform-simulator.js).
   // act: ISSU | BREQ | REFU ({ reason }), endorse ({ partyName, partyCode }), SREQ | AREQ.
@@ -694,6 +728,9 @@ export const api = {
   carrierIntegrations: {
     list:     ()      => req("GET",    "/carrier-integrations"),
     adapters: ()      => req("GET",    "/carrier-integrations/adapters"),
+    // Each connector: its carrier, whether it's the carrier's own API, what it can be used for, notifications (H8).
+    adapterDetails: () => req("GET",  "/carrier-integrations/adapters/details"),
+    testSignIn: (id)  => req("POST",   `/carrier-integrations/${id}/test-sign-in`, {}),
     create:   (d)     => req("POST",   "/carrier-integrations", d),
     update:   (id, d) => req("PUT",    `/carrier-integrations/${id}`, d),
     remove:   (id)    => req("DELETE", `/carrier-integrations/${id}`),

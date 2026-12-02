@@ -107,6 +107,10 @@ const CHECKS = [
   ["SURRENDER_RESPONSE", "eblSurrender", "action"], ["PINT_RESPONSE", "pint", "responseCode"],
   ["RECEIPT_DELIVERY_TYPE", "bkg", "receiptTypeAtOrigin"], ["CARGO_MOVEMENT_TYPE", "bkg", "cargoMovementTypeAtOrigin"],
   ["PAYMENT_TERM", "bkg", "freightPaymentTermCode"], ["TEMPERATURE_UNIT", "bkg", "temperatureUnit"],
+  // F2–F4 (2026-11-25): the reefer's air exchange unit, the carrier's carriage modes, the eBL platforms (ESSD deprecated), a
+  // facility's code list.
+  ["AIR_EXCHANGE_UNIT", "bkg", "airExchangeUnit"], ["CARRIAGE_MODE", "bkg", "requestedPreCarriageModeOfTransport"],
+  ["EBL_SEND_TO_PLATFORM", "bkg", "sendToPlatform", "IssueToParty", ["ESSD"]], ["FACILITY_CODE_LIST", "bkg", "facilityCodeListProvider", "Facility"],
   ["VGM_METHOD", "vgm", "method"], ["BOOKING_LOCATION_TYPE", "bkg", "locationTypeCode"], ["SEAL_SOURCE", "ebl", "source", "Seal"],
   ["EVENT_TYPE", "tnt", "eventType"], ["EVENT_CLASSIFIER", "tnt", "eventClassifier"],
   ["EQUIPMENT_EVENT_TYPE", "tnt", "equipmentEventType"], ["TRANSPORT_EVENT_TYPE", "tnt", "transportEventType"],

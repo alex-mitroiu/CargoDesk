@@ -24,10 +24,14 @@ export const dcsaLabel = code => ALL[code] || code || "";
 export const CARRIER_ACTIONS = {
   confirm:             { label: "Confirm",               variant: "primary" },
   confirmWithChanges:  { label: "Confirm with changes",  variant: "secondary", feedback: true },
+  // One container fewer than asked, still confirmed (2026-11-25, the gap review's L4).
+  confirmPartially:    { label: "Confirm in part",       variant: "secondary", feedback: true },
   confirmAmendment:    { label: "Confirm amendment",     variant: "primary" },
   confirmCancellation: { label: "Confirm cancellation",  variant: "primary" },
   requestUpdate:       { label: "Ask for an update",     variant: "secondary", feedback: true },
   requestAmendment:    { label: "Ask for an amendment",  variant: "secondary", feedback: true },
+  // A confirmed booking moved to the next sailing, still confirmed (2026-11-24, the gap review's L1).
+  rollOver:            { label: "Roll to the next sailing", variant: "secondary", feedback: true },
   declineAmendment:    { label: "Decline amendment",     variant: "secondary", feedback: true },
   declineCancellation: { label: "Decline cancellation",  variant: "secondary", feedback: true },
   reject:              { label: "Reject",                variant: "danger",    feedback: true },

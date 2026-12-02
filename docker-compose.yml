@@ -96,6 +96,10 @@ services:
       # backing it below, so data would not survive a container recreation — fine for a quick local
       # compose-up, not a real deployment. Same pattern for every service below.
       DATABASE_URL: ${MONOLITH_DATABASE_URL:-}
+      # The archive database (lib/archive.js, 2026-12-01): records older than 90 days are moved there and kept for good.
+      # Set MONOLITH_ARCHIVE_DATABASE_URL to its own Postgres database, and back it up with the live one; left empty, an
+      # embedded pglite in /app/pgdata-archive, which, like /app/pgdata above, has no volume here.
+      ARCHIVE_DATABASE_URL: ${MONOLITH_ARCHIVE_DATABASE_URL:-}
       # The first admin account seedAdmin() creates on a fresh database. Left empty it is the PUBLISHED
       # default admin@cargodesk.com / admin123 — set both in .env for anything reachable by anyone else.
       # (NODE_ENV=production also names ADMIN_EMAIL as the SSO break-glass account. The test-fixture admin is

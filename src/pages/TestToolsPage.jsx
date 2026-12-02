@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import DcsaCarrierPanel from "./DcsaCarrierPanel";
+import CmaCarrierPanel from "./CmaCarrierPanel";
 import EblPlatformPanel from "./EblPlatformPanel";
 import ShipmentImportPanel from "./ShipmentImportPanel";
 import { T } from "../tokens";
@@ -371,6 +372,8 @@ const TestToolsPage = ({ navigate, onShipmentCreated }) => {
 
   const TABS = [
     { key: "carrier",   label: "DCSA Carrier", icon: IconBaseStation },
+    // CMA CGM's own API, played by this server (the CarrierBooking API Hub, H8 2026-12-01).
+    { key: "cma",       label: "Demo CMA CGM", icon: IconBaseStation },
     { key: "ebl",       label: "eBL Platform", icon: IconFileCertificate },
     // A production shipment's QA export, imported as a new shipment marked IMPORTED (2026-11-13). Admins.
     ...(isAdmin ? [{ key: "import", label: "Shipment Import", icon: IconUpload }] : []),
@@ -387,11 +390,12 @@ const TestToolsPage = ({ navigate, onShipmentCreated }) => {
   return (
     <div>
       {/* Tab row — same underline pattern as AppSettingsPage's tabs */}
-      <div style={{ display: "flex", gap: 24, borderBottom: `1px solid ${T.border}`, marginBottom: 20 }}>
+      {/* Eleven tabs: they wrap as whole labels rather than breaking words (2026-12-01, with the Demo CMA CGM tab). */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 22px", borderBottom: `1px solid ${T.border}`, marginBottom: 20 }}>
         {TABS.map(t => (
           <button key={t.key} onClick={() => setActiveTab(t.key)}
             style={{ background: "none", border: "none", cursor: "pointer",
-              padding: "0 0 10px", display: "flex", alignItems: "center", gap: 6,
+              padding: "6px 0 10px", display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap",
               fontFamily: T.body, fontSize: 14, fontWeight: activeTab === t.key ? 700 : 400,
               color: activeTab === t.key ? T.accent : T.textMuted,
               borderBottom: `2px solid ${activeTab === t.key ? T.accent : "transparent"}` }}>
@@ -401,6 +405,7 @@ const TestToolsPage = ({ navigate, onShipmentCreated }) => {
       </div>
 
       {activeTab === "carrier" && <DcsaCarrierPanel navigate={navigate} />}
+      {activeTab === "cma" && <CmaCarrierPanel navigate={navigate} />}
       {activeTab === "ebl" && <EblPlatformPanel navigate={navigate} />}
       {activeTab === "import" && isAdmin && <ShipmentImportPanel navigate={navigate} onShipmentCreated={onShipmentCreated} />}
 

@@ -27,6 +27,10 @@ import Badge from "../../components/primitives/Badge";
 import {Inp, Sel, BtnToggle, inputBase} from "../../components/primitives/Form";
 import { PACKAGE_CODES } from "../../utils/dcsaCodes";
 import { HsCodeCombobox } from "../../components/shared/HsCodeCombobox";
+import DgFactsPanel, { dgFactsFromContainer, emptyDgFacts } from "../../components/shared/DgFactsPanel";
+import ReeferSettingsPanel, { reeferSettingsFromContainer } from "../../components/shared/ReeferSettingsPanel";
+import { normalize as normalizeDgFacts } from "../../utils/dangerousGoods";
+import { normalize as normalizeReeferSettings } from "../../utils/reeferSettings";
 import { Modal, ConfirmModal } from "../../components/primitives/Modal";
 import DatePicker from "../../components/primitives/DatePicker";
 import SailingPickerModal from "../../components/shared/SailingPickerModal";
@@ -167,6 +171,8 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
     dgClass:          init.dgClass          || "",
     dgUnNumber:       init.dgUnNumber       || "",
     dgProperShippingName: init.dgProperShippingName || "",
+    // The rest of the DCSA dangerous goods facts (2026-11-24, TKT-L1QKHY): packing group, flash point, EmS, the nine yes/no facts.
+    dgDetails:        dgFactsFromContainer(init.dgDetails),
     cyCutoff:         init.cyCutoff         || "",
     originFreeTimeDays: init.originFreeTimeDays != null ? String(init.originFreeTimeDays) : "",
     destFreeTimeDays:   init.destFreeTimeDays   != null ? String(init.destFreeTimeDays)   : "",
@@ -177,6 +183,11 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
     // always displays via the Celsius box on open, regardless of which unit it was originally
     // typed in.
     setTemperatureF:  "",
+    // F3/F4 (2026-11-25, mockup 4623b3c4 version 3, approved): whose container, its tare (a SOC), a reefer as a dry box, its settings.
+    isShipperOwned:   !!init.isShipperOwned,
+    tareWeightKg:     init.tareWeightKg != null ? String(init.tareWeightKg) : "",
+    isNonOperatingReefer: !!init.isNonOperatingReefer,
+    reeferSettings:   reeferSettingsFromContainer(init.reeferSettings),
   });
   const [f, setF] = useState({ ...initSnap.current });
   const set = k => v => setF(p => ({ ...p, [k]: v }));
@@ -194,10 +205,12 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
       f.numberOfPackages !== s.numberOfPackages || f.packageCode !== s.packageCode ||
       f.grossWeightKg !== s.grossWeightKg || f.volumeCbm !== s.volumeCbm ||
       f.isDg !== s.isDg || f.dgClass !== s.dgClass ||
-      f.dgUnNumber !== s.dgUnNumber || f.dgProperShippingName !== s.dgProperShippingName ||
+      f.dgUnNumber !== s.dgUnNumber || f.dgProperShippingName !== s.dgProperShippingName || JSON.stringify(f.dgDetails) !== JSON.stringify(s.dgDetails) ||
       f.cyCutoff !== s.cyCutoff || f.originFreeTimeDays !== s.originFreeTimeDays || f.destFreeTimeDays !== s.destFreeTimeDays ||
       f.originDetentionFreeDays !== s.originDetentionFreeDays || f.destDetentionFreeDays !== s.destDetentionFreeDays ||
-      f.setTemperatureC !== s.setTemperatureC || f.setTemperatureF !== s.setTemperatureF;
+      f.setTemperatureC !== s.setTemperatureC || f.setTemperatureF !== s.setTemperatureF ||
+      f.isShipperOwned !== s.isShipperOwned || f.tareWeightKg !== s.tareWeightKg || f.isNonOperatingReefer !== s.isNonOperatingReefer ||
+      JSON.stringify(f.reeferSettings) !== JSON.stringify(s.reeferSettings);
     onDirtyChange?.(dirty);
   }, [f]);
 
@@ -237,9 +250,18 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
   const dupeConflict = f.containerNumber.length > 0
     && existingContainerNumbers.includes(f.containerNumber.toUpperCase());
 
+  // The DG facts as the server will read them: a bad flash point, EmS or subsidiary risk is said here, not after Save.
+  const dgFactsError = f.isDg ? normalizeDgFacts(f.dgDetails, "").error || "" : "";
+  // A reefer is told by its ISO code (type group R), as the booking does (B1, 2026-11-24): a 40' high-cube reefer saved as type
+  // RH (or a custom reefer type) used to hide its set temperature and lose it on the next save.
+  const isReefer = /^[0-9L][0-9A-Z]R/.test(f.isoEquipmentCode || "") || ["RF", "RH", "HR"].includes(f.type);
+  // A shipper-owned container's tare weight: a number over 0 when given (the booking refuses a SOC without one).
+  const tareOk = !f.isShipperOwned || f.tareWeightKg === "" || (parseFloat(f.tareWeightKg) > 0 && parseFloat(f.tareWeightKg) <= 20000);
+  const reeferRunning = isReefer && !f.isNonOperatingReefer;
+  const reeferError = reeferRunning ? normalizeReeferSettings(f.reeferSettings, "").error || "" : "";
   const valid    = f.containerNumber.length >= 4 && f.size && f.type
-                 && hsOk && descOk && weightOk && volumeOk && (!f.isDg || f.dgClass) && unOk
-                 && !dgConflict && !dupeConflict;
+                 && hsOk && descOk && weightOk && volumeOk && (!f.isDg || f.dgClass) && unOk && !dgFactsError
+                 && !dgConflict && !dupeConflict && tareOk && !reeferError;
 
   const FieldErr = ({ show, msg }) => show
     ? <div style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.crit, marginTop: 3 }}>{msg}</div>
@@ -260,6 +282,7 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
     isDg: f.isDg, dgClass: f.dgClass,
     dgUnNumber: f.isDg ? f.dgUnNumber.trim().replace(/^UN\s*/i, "") : "",
     dgProperShippingName: f.isDg ? f.dgProperShippingName.trim() : "",
+    ...(f.isDg ? { dgDetails: f.dgDetails } : {}),
     // VGM fields are no longer edited on this form (moved to the dedicated VGM Export
     // Service page) — passed through unchanged from the current container record so an
     // ordinary Cargo-page save never wipes them (PUT /api/containers/:id is a full-row
@@ -274,10 +297,14 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
     // stale setting on what's now a dry container. Only Celsius is ever persisted — a
     // Fahrenheit-only entry (Celsius box left empty) is converted here at save time, same
     // effective value as if the operator had typed the Celsius equivalent directly.
-    setTemperatureC: f.type !== "RF" ? null
+    setTemperatureC: !reeferRunning ? null
       : f.setTemperatureC !== "" ? parseFloat(f.setTemperatureC)
       : f.setTemperatureF !== "" && !isNaN(parseFloat(f.setTemperatureF)) ? fToC(parseFloat(f.setTemperatureF))
       : null,
+    isShipperOwned: f.isShipperOwned,
+    tareWeightKg: f.isShipperOwned && f.tareWeightKg !== "" ? parseFloat(f.tareWeightKg) : null,
+    ...(isReefer ? { isNonOperatingReefer: f.isNonOperatingReefer } : {}),
+    ...(reeferRunning ? { reeferSettings: f.reeferSettings } : {}),
   });
 
   // Exposed to a parent's navigation guard — touches every mandatory field (so
@@ -297,6 +324,9 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
           !volumeOk ? "Volume" : null,
           f.isDg && !f.dgClass ? "IMDG Class" : null,
           !unOk ? "UN Number (4 digits)" : null,
+          dgFactsError ? `Dangerous goods facts (${dgFactsError})` : null,
+          !tareOk ? "Tare weight (kg, more than 0)" : null,
+          reeferError ? `Reefer settings (${reeferError})` : null,
           dgConflict,
         ].filter(Boolean);
         return { ok: false, error: `Container form has incomplete/invalid fields: ${missing.join(", ")}` };
@@ -331,6 +361,30 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
       </div>
 
       <SealsEditor seals={f.seals} onChange={v => setF(p => ({ ...p, seals: v }))} />
+
+      {/* Whose container (F3): a shipper-owned one (SOC) goes to the carrier on its own line, with its number and tare weight. */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "start" }}>
+        <div>
+          <div style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em", marginBottom: 6 }}>Whose container</div>
+          <div role="group" aria-label="Whose container" data-testid="shipment-containers-form-owner"
+            style={{ display: "inline-flex", gap: 2, padding: 2, border: `1px solid ${HZ.border}`, borderRadius: 999, background: HZ.bg }}>
+            {[[false, "Carrier's"], [true, "Shipper-owned (SOC)"]].map(([soc, label]) => (
+              <button key={label} type="button" aria-pressed={f.isShipperOwned === soc} data-testid={`shipment-containers-form-owner-${soc ? "soc" : "carrier"}`}
+                onClick={() => setF(p => ({ ...p, isShipperOwned: soc }))}
+                style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, border: 0, borderRadius: 999, padding: "5px 12px", cursor: "pointer",
+                  background: f.isShipperOwned === soc ? HZ.cyanBg : "transparent", color: f.isShipperOwned === soc ? HZ.cyan : HZ.textMuted }}>{label}</button>
+            ))}
+          </div>
+        </div>
+        {f.isShipperOwned && (
+          <div data-testid="shipment-containers-form-tare-field">
+            <Inp id="ctr-tare-weight" label="Tare weight (kg)" value={f.tareWeightKg} mono inputMode="decimal" placeholder="e.g. 3,750"
+              onChange={v => { if (v === "" || /^\d*[.,]?\d*$/.test(v)) set("tareWeightKg")(v.replace(",", ".")); }}
+              hint="The empty container's weight. DCSA requires it for a shipper-owned container." />
+            <FieldErr show={!tareOk} msg="More than 0 kg, up to 20,000" />
+          </div>
+        )}
+      </div>
 
       {/* ② Cargo Details */}
       <SectionHeader n="②" title="Cargo Details" />
@@ -378,7 +432,21 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
         </div>
       </div>
 
-      {f.type === "RF" && (
+      {isReefer && (
+        <div data-testid="shipment-containers-form-reefer-running" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".05em" }}>Reefer</span>
+          <div role="group" aria-label="Reefer running" style={{ display: "inline-flex", gap: 2, padding: 2, border: `1px solid ${HZ.border}`, borderRadius: 999, background: HZ.bg }}>
+            {[[false, "Operating"], [true, "Non-operating (as a dry box)"]].map(([nor, label]) => (
+              <button key={label} type="button" aria-pressed={f.isNonOperatingReefer === nor} data-testid={`shipment-containers-form-reefer-${nor ? "nor" : "operating"}`}
+                onClick={() => setF(p => ({ ...p, isNonOperatingReefer: nor }))}
+                style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, border: 0, borderRadius: 999, padding: "5px 12px", cursor: "pointer",
+                  background: f.isNonOperatingReefer === nor ? HZ.cyanBg : "transparent", color: f.isNonOperatingReefer === nor ? HZ.cyan : HZ.textMuted }}>{label}</button>
+            ))}
+          </div>
+          {f.isNonOperatingReefer && <span style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textFaint }}>Goes to the carrier as a dry box: no temperature, no settings.</span>}
+        </div>
+      )}
+      {reeferRunning && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           <div data-testid="shipment-containers-form-reefer-celsius-field">
             <Inp label="Reefer Set Temperature (°C)" value={f.setTemperatureC}
@@ -394,6 +462,10 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
               hint={fahrenheitLocked ? "Computed from °C — clear °C to enter °F directly" : "Converted to °C for storage"} />
           </div>
         </div>
+      )}
+      {reeferRunning && (
+        <ReeferSettingsPanel value={f.reeferSettings} onChange={v => setF(p => ({ ...p, reeferSettings: v }))}
+          setTemperatureC={f.setTemperatureC !== "" ? f.setTemperatureC : (f.setTemperatureF !== "" && !isNaN(parseFloat(f.setTemperatureF)) ? String(fToC(parseFloat(f.setTemperatureF))) : "")} />
       )}
 
       {/* ③ Measurements */}
@@ -437,7 +509,7 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
           </div>
           <span data-testid="shipment-containers-form-dg-toggle-btn">
             <BtnToggle selected={f.isDg}
-              onClick={() => setF(p => ({ ...p, isDg: !p.isDg, dgClass: "", dgUnNumber: "", dgProperShippingName: "" }))}>
+              onClick={() => setF(p => ({ ...p, isDg: !p.isDg, dgClass: "", dgUnNumber: "", dgProperShippingName: "", dgDetails: emptyDgFacts() }))}>
               {f.isDg ? "DG ON" : "DG OFF"}
             </BtnToggle>
           </span>
@@ -461,6 +533,9 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
             <div style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.textMuted, marginTop: 6, lineHeight: 1.5 }}>
               The House B/L prints them under the container and sends them to DCSA; it can't be issued for a DG container without both.
             </div>
+            <DgFactsPanel value={f.dgDetails} onChange={v => setF(p => ({ ...p, dgDetails: v }))} imoClass={f.dgClass}
+              properShippingName={f.dgProperShippingName} containerNumber={f.containerNumber} unNumber={f.dgUnNumber.trim().replace(/^UN\s*/i, "")} />
+            <FieldErr show={!!dgFactsError} msg={dgFactsError} />
           </div>
         )}
 

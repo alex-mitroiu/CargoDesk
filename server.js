@@ -19,6 +19,7 @@ const {
 } = require("./lib/mailer");
 const { createAisListener } = require("./lib/ais-listener");
 const { registerCarrierAdapter, getCarrierAdapter, listRegisteredAdapterKeys } = require("./lib/carrier-integrations/registry");
+const { configOf } = require("./lib/carrier-integrations/auth");
 const { mainLegIndex } = require("./lib/mainLeg");
 const isoWeek = require("./lib/iso-week");
 const spaceHoldRules = require("./lib/space-holds");
@@ -32,6 +33,11 @@ const dcsaBkgV2Adapter = { ...require("./lib/carrier-integrations/dcsa-bkg-v2"),
 registerCarrierAdapter(dcsaBkgV2Adapter.adapterKey, dcsaBkgV2Adapter);
 const demoSpotV1Adapter = require("./lib/carrier-integrations/demo-spot-v1");
 registerCarrierAdapter(demoSpotV1Adapter.adapterKey, demoSpotV1Adapter);
+// The CarrierBooking API Hub (2026-11-27, epic TKT-88BNTD): CMA CGM's own Booking Request API behind the same seam, the DCSA body
+// mapped by its connector, with its extension (cmacgm.bookingrequest.v1) for what DCSA can't say.
+const cmacgmAdapter = require("./lib/carrier-integrations/cmacgm");
+registerCarrierAdapter(cmacgmAdapter.adapterKey, cmacgmAdapter);
+require("./lib/carrier-integrations/extensions").registerExtension(require("./lib/carrier-integrations/cmacgm/extension").definition);
 const { createMappers, ISSUED_BILLING_DOC_SQL } = require("./lib/mappers");
 const { readSecret } = require("./lib/dockerSecret");
 const { createRateLimiter } = require("./lib/rateLimit");
@@ -303,6 +309,8 @@ async function gracefulShutdown(signal) {
     new Promise((resolve) => setTimeout(resolve, 3000)),
   ]);
   try { await closeDb(); } catch (e) { console.error("Error closing database:", e.message); }
+  // The archive database, when it was opened (lib/archive.js): its pglite needs the same clean close.
+  try { await require("./lib/archive").close(); } catch (e) { console.error("Error closing the archive database:", e.message); }
   process.exit(0);
 }
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
@@ -2152,6 +2160,13 @@ const dcsaSimulator = createDcsaSimulator({ query, uid, getSettings, port: () =>
   expectedArrival: async ref => (await query("SELECT requested_eta FROM carrier_bookings WHERE carrier_booking_request_reference=$1", [ref]))[0]?.requested_eta || "",
   // The spot desk prices the departures schedule search shows (routes/system.js carrierSailings).
   sailingsFor: q => (ctx.carrierSailings ? ctx.carrierSailings(q) : []) });
+// The demo CMA CGM (the CarrierBooking API Hub, epic TKT-88BNTD story H7): CMA's own APIs for the CMA connector, on wherever the
+// DCSA demo carrier is.
+const cmaSimulator = require("./lib/cma-simulator")({ query, uid, allowed: () => dcsaSimulator.allowed(), port: () => PORT });
+// Carrier connection errors and health (story TKT-CDKTEN, 2026-12-01): every failed carrier call under a reference (CE-…), each
+// connection's health, the admins' alert, and the archive move after 90 days (lib/archive.js). Timers start with the server.
+const carrierConnections = require("./lib/carrier-connections")({ query, getCarrierAdapter, dcsaSimulator, configOf });
+carrierConnections.start();
 
 // The connection for a carrier that offers `capability` ('booking' | 'tracking' | 'schedules' | …),
 // with its adapter and call config — or null. A real integration needs to be active, have the
@@ -2168,7 +2183,7 @@ async function carrierIntegrationFor(carrierCode, capability) {
     let caps = [];
     try { caps = JSON.parse(row?.capabilities || "[]"); } catch { /* malformed → no capabilities */ }
     const adapter = row && caps.includes(capability) ? getCarrierAdapter(row.adapter_key) : null;
-    if (adapter) return { row, adapter, config: { baseUrl: row.base_url, authHeaderName: row.auth_header_name, credential: row.credential, webhookSecret: row.webhook_secret } };
+    if (adapter) return { row, adapter, config: configOf(row) };
   }
   if (!(await dcsaSimulator.allowed())) return null;
   const sim = dcsaSimulator.integration(carrierCode, capability);
@@ -2997,6 +3012,11 @@ const TRACKED_CTR_FIELDS = {
   origin_detention_free_days: 'Origin Detention Free Time (days)',
   dest_detention_free_days:   'Destination Detention Free Time (days)',
   set_temperature_c: 'Reefer Set Temperature (°C)',
+  dg_details: 'Dangerous Goods Details',
+  is_shipper_owned: 'Shipper-Owned (SOC)',
+  tare_weight_kg: 'Tare Weight (kg)',
+  is_non_operating_reefer: 'Non-Operating Reefer (as a dry box)',
+  reefer_settings: 'Reefer Settings',
 };
 
 // Compliance-badge thresholds: how many days out a fixed cutoff (VGM/CY) or a
@@ -3708,9 +3728,12 @@ const recomputeSpaceBadge = async shipmentId => {
     if (shipment.allocation_id && shipment.status !== "Cancelled") {
       const [alloc] = await query("SELECT * FROM allocations WHERE id=$1", [shipment.allocation_id]);
       if (alloc) {
+        // A Confirmed booking the carrier confirmed only in part counts what it confirmed (L4, confirmed_teu).
         const [{ shipment_teu }] = await query(
-          `SELECT COALESCE(SUM(${TEU_EXPR()}),0) AS shipment_teu FROM containers WHERE shipment_id=$1`, [shipmentId]
-        );
+          `SELECT CASE WHEN cb.status = 'Confirmed' AND cb.confirmed_teu IS NOT NULL THEN LEAST(COALESCE(SUM(${TEU_EXPR("c")}),0), cb.confirmed_teu)
+                  ELSE COALESCE(SUM(${TEU_EXPR("c")}),0) END AS shipment_teu
+           FROM containers c LEFT JOIN carrier_bookings cb ON cb.shipment_id = c.shipment_id WHERE c.shipment_id=$1 GROUP BY cb.status, cb.confirmed_teu`, [shipmentId]
+        ).then(r => (r.length ? r : [{ shipment_teu: 0 }]));
         // other_teu previously summed EVERY sibling shipment's containers regardless of its own
         // booking status — disagreeing with loadTeuBuckets() (routes/allocations.js), the
         // documented "authoritative, allocationId-scoped definition ... used everywhere it's
@@ -3734,11 +3757,13 @@ const recomputeSpaceBadge = async shipmentId => {
         // Weekly space (Epic TKT-KFGL81) holds its TEU per ISO week: only the other shipments in this
         // one's week (its ETD's, else its cargo-ready date's) share it.
         const others = await query(
-          `SELECT s.etd, s.cargo_ready_date, COALESCE(SUM(${TEU_EXPR("c")}),0) AS teu FROM containers c
+          `SELECT s.etd, s.cargo_ready_date,
+                  CASE WHEN cb.status = 'Confirmed' AND cb.confirmed_teu IS NOT NULL THEN LEAST(COALESCE(SUM(${TEU_EXPR("c")}),0), cb.confirmed_teu)
+                       ELSE COALESCE(SUM(${TEU_EXPR("c")}),0) END AS teu FROM containers c
            JOIN shipments s ON s.id=c.shipment_id
            LEFT JOIN carrier_bookings cb ON cb.shipment_id=s.id
            WHERE s.allocation_id=$1 AND s.id!=$2 AND ${othersStatus} AND s.status <> 'Cancelled' AND ${spaceHoldRules.countsSql("s", "cb")}
-           GROUP BY s.id, s.etd, s.cargo_ready_date`,
+           GROUP BY s.id, s.etd, s.cargo_ready_date, cb.status, cb.confirmed_teu`,
           [shipment.allocation_id, shipmentId]
         );
         const week = alloc.space_basis === "week" ? isoWeek.mondayOf(isoWeek.spaceDateOf(shipment.etd, shipment.cargo_ready_date)) : null;
@@ -4361,7 +4386,7 @@ const ctx = {
   mapScopeItem, mapOffice, mapBranch, mapOrgCountry, mapRegion, mapCountry, mapTicketLink, mapTicket,
   mapTestItem, mapTestCaseLink,
   mapEdiMessage,
-  mapCarrierBooking, isEdiBookable, dcsaSimulator,
+  mapCarrierBooking, isEdiBookable, dcsaSimulator, cmaSimulator, carrierConnections,
   mapCarrierIntegration, getCarrierAdapter, listRegisteredAdapterKeys, carrierIntegrationFor,
   mapCustomsFiling, CUSTOMS_FILING_TYPES,
   mapShippingInstructions,
@@ -4517,6 +4542,9 @@ require('./routes/share')(app, ctx);
 require('./routes/offices')(app, ctx);
 require('./routes/office-mail')(app, ctx);
 require('./routes/carrier-integrations')(app, ctx);
+require('./routes/carrier-extensions')(app, ctx);
+require('./routes/cma-simulator')(app, ctx);
+require('./routes/carrier-connections')(app, ctx);
 require('./routes/document-distribution')(app, ctx);
 require('./routes/organization')(app, ctx);
 require('./routes/charge-codes')(app, ctx);

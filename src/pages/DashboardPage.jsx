@@ -583,7 +583,11 @@ const ContractConsumptionView = ({ shipments, rangeShipments, containers, carrie
     containers.forEach(c => m.set(c.shipmentId, (m.get(c.shipmentId) || 0) + teuOf(c.size, c.type, teuDefs)));
     return m;
   }, [containers, teuDefs]);
-  const teuOfShipment = useCallback(s => teuByShipment.get(s.id) || 0, [teuByShipment]);
+  // A booking the carrier confirmed only in part counts what it confirmed (L4, 2026-11-25: bookingConfirmedTeu), as on the server.
+  const teuOfShipment = useCallback(s => {
+    const teu = teuByShipment.get(s.id) || 0;
+    return s.bookingStatus === "Confirmed" && s.bookingConfirmedTeu != null ? Math.min(teu, s.bookingConfirmedTeu) : teu;
+  }, [teuByShipment]);
 
   const centralShipments = useMemo(() =>
     rangeShipments.filter(s => s.contractType === "Central" && s.contractId),
@@ -1607,7 +1611,9 @@ const DashboardPage = ({ shipments, containers, carriers, allocations, container
       const matched = s.allocationId && activeAllocations.find(a => a.id === s.allocationId);
       if (!matched || s.status === "Cancelled") return; // a Cancelled shipment uses no space, booked or not
       if (releasedHold(s)) return; // a hold that ended unsent went back to the pool (TKT-K1RODK)
-      const teu = containers.filter(c => c.shipmentId === s.id).reduce((acc, c) => acc + teuOf(c.size, c.type, teuDefs), 0);
+      const all = containers.filter(c => c.shipmentId === s.id).reduce((acc, c) => acc + teuOf(c.size, c.type, teuDefs), 0);
+      // A booking the carrier confirmed only in part counts what it confirmed (L4, 2026-11-25).
+      const teu = s.bookingStatus === "Confirmed" && s.bookingConfirmedTeu != null ? Math.min(all, s.bookingConfirmedTeu) : all;
       const bucket = m[s.carrierCode] || (m[s.carrierCode] = { confirmed: 0, pending: 0, rejected: 0 });
       if (s.bookingStatus === "Confirmed") bucket.confirmed += teu;
       else if (s.bookingStatus === "Rejected") bucket.rejected += teu;

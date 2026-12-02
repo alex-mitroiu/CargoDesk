@@ -138,7 +138,11 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.to
       JSON.stringify(history.map(e => e.eventType || e.event_type)));
     const ctrs = (await request("GET", `/api/containers?shipmentId=${dgId}`, null, token)).body || [];
     const dgCtr = (Array.isArray(ctrs) ? ctrs : ctrs.results || []).find(c => c.isDg);
-    const fixedDg = dgCtr && await request("PUT", `/api/shipments/${dgId}/containers/${dgCtr.id}`, { ...dgCtr, dgUnNumber: "1263", dgProperShippingName: "PAINT" }, token);
+    // UN 1263 PAINT, packing group II, flash point 12 °C, EmS F-E S-E, and the nine DCSA yes/no facts (2026-11-24, TKT-L1QKHY:
+    // a DG booking is refused until they are stated).
+    const fixedDg = dgCtr && await request("PUT", `/api/shipments/${dgId}/containers/${dgCtr.id}`, { ...dgCtr, dgUnNumber: "1263", dgProperShippingName: "PAINT",
+      dgDetails: { packingGroup: "II", flashPointC: 12, emsNumber: "F-E S-E", marinePollutant: false, limitedQuantity: false, exceptedQuantity: false,
+        salvagePackings: false, emptyUncleanedResidue: false, waste: false, hot: false, competentAuthorityApprovalRequired: false, reportableQuantity: false } }, token);
     const sent = await request("POST", `/api/shipments/${dgId}/edi-messages/booking-request`, {}, token);
     const termsSent = (await request("GET", `/api/shipments/${dgId}/payment-terms`, null, token)).body;
     assert("once the request can go, the send saves them (as shown: the FOB defaults, freight Collect)",

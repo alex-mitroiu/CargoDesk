@@ -5,6 +5,9 @@ const { impliedPrincipal, followPrincipal, payerOf } = require("../lib/incoterm-
 const { freightTermsValue, incotermFreightTerms, followFreightTerms, freightTermOf } = require("../lib/payment-terms");
 const { routeProblems, refusal: routeRefusal } = require("../lib/route-rules");
 const { PACKAGE_CODES, TO_ORDER_MODES } = require("../lib/house-bl");
+const dangerousGoods = require("../lib/dangerous-goods");
+const reeferSettings = require("../lib/reefer-settings");
+const { seaRouteFor } = require("../lib/sea-route");
 const { buildVgmDeclaration, retraction: vgmRetraction, vgmProblems } = require("../lib/carrier-integrations/dcsa-vgm-v1");
 const { CONTAINER_EVENT_DCSA, ISO_CODE_PATTERN, isoLengthFt, isoEquipmentCode, sizeTypeOfIso, SEAL_SOURCE, containerSeals } = require("../lib/dcsa/codes");
 // Consignee on the House B/L (TKT-C7EBU3 gap G11): "" named, CONSIGNEE "to order of", SHIPPER "to order".
@@ -61,6 +64,8 @@ module.exports = function shipmentsRoutes(app, ctx) {
              cb.requested_at AS booking_requested_at,
              cb.decided_at AS booking_decided_at,
              cb.changed_fields AS booking_changed_fields,
+             cb.drift AS booking_drift,
+             cb.confirmed_teu AS booking_confirmed_teu,
              COALESCE(ctr_teu.teu, 0) AS teu`;
   const SHIPMENT_ENRICHMENT_JOINS = `
       LEFT JOIN (SELECT shipment_id, SUM(${COST_LINE_EFFECTIVE_USD_SQL}) AS total
@@ -513,6 +518,13 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (!(await applyShipmentAccessFilter([s], req.user, req)).length) return err(res, "Not found", 404);
     s.myOfficeSide = await officeSideOf(req.user, s, req);
     s.transshipment = (await transshipmentsOf([s.id])).get(s.id) || null;
+    // The sea legs' ports beside the route's ends (lib/sea-route.js), as the Shipments list carries them: the printed
+    // documents' "Port of Loading" / "Port of Discharge" (send audit, 2026-11-24 — a Pick-up leg printed the pick-up town).
+    const route = await seaRouteFor(query, row);
+    const names = route.pol === s.pol && route.pod === s.pod ? [] : await query("SELECT unlocode, name FROM port_locations WHERE unlocode IN ($1,$2)", [route.pol, route.pod]);
+    const nameOf = code => names.find(n => n.unlocode === code)?.name || "";
+    Object.assign(s, { seaPol: route.pol, seaPod: route.pod,
+      seaPolName: route.pol === s.pol ? s.polName : nameOf(route.pol), seaPodName: route.pod === s.pod ? s.podName : nameOf(route.pod) });
     ok(res, s);
   });
 
@@ -1396,8 +1408,51 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const un = isDg ? String(has("dgUnNumber") ? (body.dgUnNumber ?? "") : (old?.dg_un_number || "")).trim().replace(/^UN\s*/i, "") : "";
     if (un && !/^\d{4}$/.test(un)) return { error: "dgUnNumber must be the 4-digit UN number (e.g. 1263)" };
     const psn = isDg ? String(has("dgProperShippingName") ? (body.dgProperShippingName ?? "") : (old?.dg_proper_shipping_name || "")).trim().slice(0, 250) : "";
-    return { number_of_packages: n, package_code: code, package_description: desc.slice(0, 100), dg_un_number: un, dg_proper_shipping_name: psn };
+    // The rest of its DCSA facts (TKT-L1QKHY, lib/dangerous-goods.js): only the fields sent change; a container that isn't
+    // dangerous goods states none.
+    let dgDetails = "";
+    if (isDg) {
+      if (has("dgDetails") && body.dgDetails !== null) {
+        const r = dangerousGoods.normalize(body.dgDetails, old?.dg_details || "");
+        if (r.error) return { error: r.error };
+        dgDetails = dangerousGoods.stored(r.details);
+      } else if (!has("dgDetails")) dgDetails = old?.dg_details || "";
+    }
+    return { number_of_packages: n, package_code: code, package_description: desc.slice(0, 100), dg_un_number: un, dg_proper_shipping_name: psn, dg_details: dgDetails };
   };
+
+  // Whose container it is and how a reefer runs (F3/F4, 2026-11-25, mockup 4623b3c4 version 3 approved "for as long as … DCSA
+  // standardization 100%"): a shipper-owned container (SOC) and its tare weight (DCSA requires the tare for a SOC; the booking
+  // is refused without it, the save isn't), a reefer shipped as a dry box (isNonOperatingReefer: only for a reefer ISO code,
+  // type group R) and an operating reefer's settings (lib/reefer-settings.js). Only the fields a save carries change.
+  // → the four columns, or { error }.
+  const ownershipOf = (body = {}, old = null, iso = "") => {
+    const has = k => Object.prototype.hasOwnProperty.call(body, k);
+    const reefer = String(iso || "")[2] === "R";
+    const soc = has("isShipperOwned") ? body.isShipperOwned === true : !!old?.is_shipper_owned;
+    let tare = null;
+    if (soc) {
+      const raw = has("tareWeightKg") ? body.tareWeightKg : old?.tare_weight_kg;
+      if (raw !== null && raw !== undefined && String(raw).trim() !== "") {
+        tare = Number(raw);
+        if (!Number.isFinite(tare) || tare <= 0 || tare > 20000) return { error: "tareWeightKg: the empty container's weight in kg (more than 0, up to 20,000)" };
+      }
+    }
+    const askedNor = has("isNonOperatingReefer") ? body.isNonOperatingReefer === true : !!old?.is_non_operating_reefer;
+    if (askedNor && !reefer && has("isNonOperatingReefer")) return { error: "isNonOperatingReefer: only a reefer (an ISO code of type group R, e.g. 45R1) can go as a dry box" };
+    const nor = reefer && askedNor;
+    let settings = "";
+    if (reefer && !nor) {
+      if (has("reeferSettings") && body.reeferSettings !== null) {
+        const r = reeferSettings.normalize(body.reeferSettings || {}, old?.reefer_settings || "");
+        if (r.error) return { error: r.error };
+        settings = reeferSettings.stored(r.settings);
+      } else if (!has("reeferSettings")) settings = old?.reefer_settings || "";
+    }
+    return { is_shipper_owned: soc, tare_weight_kg: tare, is_non_operating_reefer: nor, reefer_settings: settings };
+  };
+  const saveOwnership = (id, o) => query("UPDATE containers SET is_shipper_owned=$1, tare_weight_kg=$2, is_non_operating_reefer=$3, reefer_settings=$4 WHERE id=$5",
+    [o.is_shipper_owned, o.tare_weight_kg, o.is_non_operating_reefer, o.reefer_settings, id]);
 
   // ─── VGM as DCSA VGM 1.0 (2026-10-27) ─────────────────────────────────────
   // Marking a container's VGM Submitted sends its declaration to the carrier through its DCSA connection
@@ -1416,13 +1471,17 @@ module.exports = function shipmentsRoutes(app, ctx) {
     else {
       const problems = vgmProblems(ctr);
       if (problems.length) return { ok: false, status: 400, error: `The VGM can't be sent yet: add ${problems.join(", ")}` };
-      const shipper = shipment.shipper_id ? await ctx.getCustomerRow(shipment.shipper_id).catch(() => null) : null;
+      // The responsible party is the shipper on the carrier's B/L: the NVOCC when one handles the shipment, as the booking
+      // and the Shipping Instructions name it (send audit, 2026-11-24); else the shipment's shipper.
+      const [nvocc] = await query("SELECT customer_id, customer_name FROM shipment_parties WHERE shipment_id=$1 AND role='NVOCC'", [shipment.id]);
+      const shipperId = nvocc?.customer_id || shipment.shipper_id;
+      const shipper = shipperId ? await ctx.getCustomerRow(shipperId).catch(() => null) : null;
       const [office] = shipment.emo_office_id ? await query(
         "SELECT o.name AS office_name, b.name AS branch_name, b.email, b.phone FROM offices o LEFT JOIN branches b ON b.id = o.branch_id WHERE o.id=$1",
         [shipment.emo_office_id]) : [];
       declaration = buildVgmDeclaration({
-        shipment, container: ctr, signatory: user?.name || user?.email || "",
-        responsible: { name: shipper?.companyName || shipment.shipper_name || "",
+        shipment, container: ctr, signatory: user?.name || user?.email || "", route: await seaRouteFor(query, shipment),
+        responsible: { name: shipper?.companyName || nvocc?.customer_name || shipment.shipper_name || "",
           address: shipper ? { street: shipper.address1, postCode: shipper.postalCode, city: shipper.city, countryCode: shipper.countryIso2 } : null,
           contact: shipper && (shipper.email || shipper.phone) ? { name: shipper.companyName, email: shipper.email, phone: shipper.phone } : null },
         submitting: office ? { name: office.branch_name || office.office_name,
@@ -1430,8 +1489,15 @@ module.exports = function shipmentsRoutes(app, ctx) {
       });
     }
     const r = await integ.adapter.sendVgmDeclarations(integ.config, [declaration]);
-    if (!r.ok) return { ok: false, status: r.invalid ? 400 : 502,
-      error: r.invalid ? `The VGM can't be sent: ${String(r.error).replace(/^Not sent: /, "")}` : `${shipment.carrier_code} did not accept the VGM (${r.error}). Nothing was changed — try again.` };
+    if (!r.ok && r.invalid) return { ok: false, status: 400, error: `The VGM can't be sent: ${String(r.error).replace(/^Not sent: /, "")}` };
+    // Every declaration tells the connection's health; a failure is kept under a reference (story TKT-CDKTEN, decision 7).
+    const connVgm = { integ, carrierCode: shipment.carrier_code, operation: "vgm", area: "vgm", shipmentId: shipment.id, user: user?.name || user?.email || "" };
+    if (!r.ok) {
+      const connectionError = ctx.carrierConnections ? await ctx.carrierConnections.failed({ ...connVgm, result: r, request: "POST /vgm-declarations" }) : null;
+      return { ok: false, status: 502, connectionError, error: connectionError ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
+        : `${shipment.carrier_code} did not accept the VGM (${r.error}). Nothing was changed — try again.` };
+    }
+    if (ctx.carrierConnections) await ctx.carrierConnections.worked(connVgm);
     const now = new Date().toISOString();
     // The declaration record (phase 5): what went, the carrier's non-blocking feedback with it. Written by
     // the caller once the container row exists (a new container is saved after its VGM went).
@@ -1464,6 +1530,10 @@ module.exports = function shipmentsRoutes(app, ctx) {
     weightKg: r.weight_kg === null || r.weight_kg === undefined ? null : Number(r.weight_kg), method: r.method,
     declaredAt: r.declared_at, signatory: r.signatory, responsibleParty: r.responsible_party, submittingParty: r.submitting_party,
     carrierFeedback: r.carrier_feedback, isMock: !!r.is_mock, isLegacy: !!r.is_legacy, sentBy: r.sent_by, createdAt: r.created_at,
+    // The vessel, voyage and port of loading as declared (the first sea-going vessel, send audit 2026-11-24), for VG01.
+    ...(() => { let p = null; try { p = r.payload ? JSON.parse(r.payload) : null; } catch { p = null; }
+      const v = p?.vesselVoyageDetails || {};
+      return { vessel: v.vesselName || "", voyage: v.exportVoyageNumberOrReference?.carrierVoyageNumber || "", portOfLoading: v.portOfLoading?.UNLocationCode || "" }; })(),
   });
   app.get("/api/shipments/:id/vgm-declarations", auth(), async (req, res) => {
     const rows = req.query.containerId
@@ -1496,6 +1566,8 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (!shipmentId || !size || !type) return err(res, "shipmentId, size, type (or isoEquipmentCode) required");
     const pkg = packagesOf(req.body, null);
     if (pkg.error) return err(res, pkg.error);
+    const own = ownershipOf(req.body, null, eq.iso);
+    if (own.error) return err(res, own.error);
     if (!CONTAINER_SIZES.includes(size)) return err(res, `size must be one of: ${CONTAINER_SIZES.join(", ")}`);
     const [shipmentRowForGate] = await query("SELECT * FROM shipments WHERE id=$1", [shipmentId]);
     if (!shipmentRowForGate) return ctx.shipmentNotFound(res, shipmentId); // in the body, so the URL guard can't answer it
@@ -1518,21 +1590,22 @@ module.exports = function shipmentsRoutes(app, ctx) {
       return err(res, `Container number ${cnU} is already used on this shipment`, 409);
     let recordVgm = null;
     if (vgmStatus === "Submitted") {
-      const sentVgm = await sendVgm(shipmentRowForGate, { id, container_number: cnU, seal_number: sealNumber, seals: JSON.stringify(eq.seals), size, type,
+      const sentVgm = await sendVgm(shipmentRowForGate, { ...own, id, container_number: cnU, seal_number: sealNumber, seals: JSON.stringify(eq.seals), size, type,
         iso_equipment_code: eq.iso, vgm_weight_kg: vgmWeightKg, vgm_method: vgmMethod || "" }, req.user);
       if (!sentVgm.ok) return err(res, sentVgm.error, sentVgm.status);
       recordVgm = sentVgm.record;
     }
     await query(`INSERT INTO containers (id,shipment_id,container_number,seal_number,size,type,hs_code,cargo_description,marks_and_numbers,gross_weight_kg,volume_cbm,is_dg,dg_class,
                 vgm_weight_kg,vgm_status,vgm_cutoff,vgm_method,cy_cutoff,origin_free_time_days,dest_free_time_days,origin_detention_free_days,dest_detention_free_days,set_temperature_c,
-                number_of_packages,package_code,package_description,dg_un_number,dg_proper_shipping_name,iso_equipment_code,seals) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
+                number_of_packages,package_code,package_description,dg_un_number,dg_proper_shipping_name,iso_equipment_code,seals,dg_details) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)`,
       [id, shipmentId, cnU, sealNumber, size, type, hsCode, cargoDescription, marksAndNumbers, grossWeightKg, volumeCbm, !!isDg, dgClass,
            vgmWeightKg, vgmStatus, vgmCutoff || null, vgmMethod || "", cyCutoff || null, originFreeTimeDays, destFreeTimeDays, originDetentionFreeDays, destDetentionFreeDays, setTemperatureC,
-           pkg.number_of_packages, pkg.package_code, pkg.package_description, pkg.dg_un_number, pkg.dg_proper_shipping_name, eq.iso, JSON.stringify(eq.seals)]);
+           pkg.number_of_packages, pkg.package_code, pkg.package_description, pkg.dg_un_number, pkg.dg_proper_shipping_name, eq.iso, JSON.stringify(eq.seals), pkg.dg_details]);
+    await saveOwnership(id, own);
     if (recordVgm) await recordVgm();
-    const ctrRow = { id, shipment_id: shipmentId, container_number: cnU, seal_number: sealNumber, seals: JSON.stringify(eq.seals), iso_equipment_code: eq.iso, size, type, hs_code: hsCode, cargo_description: cargoDescription, marks_and_numbers: marksAndNumbers, gross_weight_kg: grossWeightKg, volume_cbm: volumeCbm, is_dg: !!isDg, dg_class: dgClass,
+    const ctrRow = { ...own, id, shipment_id: shipmentId, container_number: cnU, seal_number: sealNumber, seals: JSON.stringify(eq.seals), iso_equipment_code: eq.iso, size, type, hs_code: hsCode, cargo_description: cargoDescription, marks_and_numbers: marksAndNumbers, gross_weight_kg: grossWeightKg, volume_cbm: volumeCbm, is_dg: !!isDg, dg_class: dgClass,
       number_of_packages: pkg.number_of_packages, package_code: pkg.package_code, package_description: pkg.package_description,
-      dg_un_number: pkg.dg_un_number, dg_proper_shipping_name: pkg.dg_proper_shipping_name,
+      dg_un_number: pkg.dg_un_number, dg_proper_shipping_name: pkg.dg_proper_shipping_name, dg_details: pkg.dg_details,
       vgm_weight_kg: vgmWeightKg, vgm_status: vgmStatus, vgm_cutoff: vgmCutoff || null, vgm_method: vgmMethod || "", cy_cutoff: cyCutoff || null,
       origin_free_time_days: originFreeTimeDays, dest_free_time_days: destFreeTimeDays,
       origin_detention_free_days: originDetentionFreeDays, dest_detention_free_days: destDetentionFreeDays,
@@ -1564,6 +1637,8 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const { size, type, sealNumber } = eq;
     const pkg = packagesOf(req.body, oldCtr);
     if (pkg.error) return err(res, pkg.error);
+    const own = ownershipOf(req.body, oldCtr, eq.iso);
+    if (own.error) return err(res, own.error);
     if (!CONTAINER_SIZES.includes(size)) return err(res, `size must be one of: ${CONTAINER_SIZES.join(", ")}`);
     if (grossWeightKg !== null && grossWeightKg !== undefined && Number(grossWeightKg) < 0) return err(res, "grossWeightKg cannot be negative");
     if (volumeCbm !== null && volumeCbm !== undefined && Number(volumeCbm) < 0) return err(res, "volumeCbm cannot be negative");
@@ -1585,7 +1660,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const vgmRetract = wasDeclared && vgmStatus === "Pending";
     let recordVgm = null;
     if (vgmSend || vgmRetract) {
-      const sentVgm = await sendVgm(shipmentRowForGate, { ...oldCtr, container_number: cnU, seal_number: sealNumber, seals: JSON.stringify(eq.seals), size, type,
+      const sentVgm = await sendVgm(shipmentRowForGate, { ...oldCtr, ...own, container_number: cnU, seal_number: sealNumber, seals: JSON.stringify(eq.seals), size, type,
         iso_equipment_code: eq.iso, vgm_weight_kg: vgmWeightKg, vgm_method: vgmMethod || "" }, req.user, { retract: vgmRetract });
       if (!sentVgm.ok) return err(res, sentVgm.error, sentVgm.status);
       recordVgm = sentVgm.record;
@@ -1593,24 +1668,28 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const updated = await query(`UPDATE containers SET container_number=$1, seal_number=$2, size=$3, type=$4, hs_code=$5, cargo_description=$6, marks_and_numbers=$7, gross_weight_kg=$8, volume_cbm=$9, is_dg=$10, dg_class=$11,
                 vgm_weight_kg=$12, vgm_status=$13, vgm_cutoff=$14, vgm_method=$15, cy_cutoff=$16, origin_free_time_days=$17, dest_free_time_days=$18, origin_detention_free_days=$19, dest_detention_free_days=$20, set_temperature_c=$21,
                 number_of_packages=$23, package_code=$24, package_description=$25, dg_un_number=$26, dg_proper_shipping_name=$27,
-                iso_equipment_code=$28, seals=$29 WHERE id=$22 RETURNING id`,
+                iso_equipment_code=$28, seals=$29, dg_details=$30 WHERE id=$22 RETURNING id`,
       [cnU, sealNumber, size, type, hsCode, cargoDescription, marksAndNumbers, grossWeightKg, volumeCbm, !!isDg, dgClass,
            vgmWeightKg, vgmStatus, vgmCutoff || null, vgmMethod || "", cyCutoff || null, originFreeTimeDays, destFreeTimeDays,
            originDetentionFreeDays, destDetentionFreeDays, setTemperatureC, req.params.id,
            pkg.number_of_packages, pkg.package_code, pkg.package_description, pkg.dg_un_number, pkg.dg_proper_shipping_name,
-           eq.iso, JSON.stringify(eq.seals)]);
+           eq.iso, JSON.stringify(eq.seals), pkg.dg_details]);
     if (updated.length === 0) return err(res, "Not found", 404);
+    await saveOwnership(req.params.id, own);
     if (recordVgm) await recordVgm();
-    const newVals = { container_number: cnU, size, type, iso_equipment_code: eq.iso, seal_number: sealNumber,
+    const newVals = { is_shipper_owned: own.is_shipper_owned, tare_weight_kg: own.tare_weight_kg, is_non_operating_reefer: own.is_non_operating_reefer,
+      reefer_settings: reeferSettings.summary(own.reefer_settings), container_number: cnU, size, type, iso_equipment_code: eq.iso, seal_number: sealNumber,
       seals: eq.seals.map(x => `${x.number}${x.source ? ` (${x.source})` : ""}`).join(", "), hs_code: hsCode,
       cargo_description: cargoDescription, marks_and_numbers: marksAndNumbers, gross_weight_kg: grossWeightKg,
       volume_cbm: volumeCbm, is_dg: !!isDg, dg_class: dgClass,
       vgm_weight_kg: vgmWeightKg, vgm_status: vgmStatus, vgm_cutoff: vgmCutoff || null, vgm_method: vgmMethod || "", cy_cutoff: cyCutoff || null,
       origin_free_time_days: originFreeTimeDays, dest_free_time_days: destFreeTimeDays,
       origin_detention_free_days: originDetentionFreeDays, dest_detention_free_days: destDetentionFreeDays,
-      set_temperature_c: setTemperatureC };
+      set_temperature_c: setTemperatureC, dg_details: dangerousGoods.summary(pkg.dg_details) };
     const meta = JSON.stringify({ containerNumber: cnU });
-    const oldVals = { ...oldCtr, iso_equipment_code: oldCtr.iso_equipment_code || eq.iso,
+    const oldVals = { ...oldCtr, iso_equipment_code: oldCtr.iso_equipment_code || eq.iso, dg_details: dangerousGoods.summary(oldCtr.dg_details),
+      reefer_settings: reeferSettings.summary(oldCtr.reefer_settings), is_shipper_owned: !!oldCtr.is_shipper_owned,
+      is_non_operating_reefer: !!oldCtr.is_non_operating_reefer,
       seals: containerSeals(oldCtr).map(x => `${x.number}${x.source ? ` (${x.source})` : ""}`).join(", ") };
     for (const [col] of Object.entries(TRACKED_CTR_FIELDS)) {
       const o = String(oldVals[col] ?? ''), n = String(newVals[col] ?? '');
@@ -2358,20 +2437,35 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (!validCoord(podPoint.lng, -180, 180)) return { error: "POD longitude must be between -180 and 180" };
     const etdSource = existing ? (etd !== (existing.etd || null) ? '' : existing.etd_source) : '';
     const etaSource = existing ? (eta !== (existing.eta || null) ? '' : existing.eta_source) : '';
+    // Who is at the carrier's door (P2, 2026-11-25): only on a Carrier's Haulage Pick-up leg from a Door ("Pick up at") or a
+    // Delivery leg to one ("Deliver at"); anywhere else cleared. A save that doesn't carry the field keeps what is stored.
+    const has = k => Object.prototype.hasOwnProperty.call(body || {}, k);
+    const doorCustomer = (end, applies) => {
+      if (!applies) return { id: '', name: '' };
+      const id = has(`${end}CustomerId`) ? String(body[`${end}CustomerId`] || '').trim() : (existing?.[`${end}_customer_id`] || '');
+      const name = has(`${end}CustomerName`) ? String(body[`${end}CustomerName`] || '').trim().slice(0, 200) : (existing?.[`${end}_customer_name`] || '');
+      return id ? { id, name } : { id: '', name: '' };
+    };
+    const carriers = movementType === "Carrier's Haulage";
+    const polCustomer = doorCustomer("pol", carriers && legType === "Pick-up" && polLocType === "Door");
+    const podCustomer = doorCustomer("pod", carriers && legType === "Delivery" && podLocType === "Door");
     return { v: { mot, legType, movementType, movementBy, pol: polPoint.code, pod: podPoint.code,
       polName: polPoint.code ? polName : '', podName: podPoint.code ? podName : '', polLocType, podLocType,
       polLatitude: polPoint.lat, polLongitude: polPoint.lng, podLatitude: podPoint.lat, podLongitude: podPoint.lng,
-      etd: etd || null, eta: eta || null, carrierCode, vessel, vesselImo, voyage, contractType, contractRef, etdSource, etaSource } };
+      etd: etd || null, eta: eta || null, carrierCode, vessel, vesselImo, voyage, contractType, contractRef, etdSource, etaSource,
+      polCustomerId: polCustomer.id, polCustomerName: polCustomer.name, podCustomerId: podCustomer.id, podCustomerName: podCustomer.name } };
   };
-  const insertLeg = (q, shipmentId, id, order, v) => q(`INSERT INTO shipment_legs (id,shipment_id,leg_order,mot,leg_type,movement_type,pol,pod,pol_name,pod_name,pol_loc_type,pod_loc_type,pol_latitude,pol_longitude,pod_latitude,pod_longitude,etd,eta,carrier_code,vessel,vessel_imo,voyage,movement_by,contract_type,contract_ref,created_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+  const insertLeg = (q, shipmentId, id, order, v) => q(`INSERT INTO shipment_legs (id,shipment_id,leg_order,mot,leg_type,movement_type,pol,pod,pol_name,pod_name,pol_loc_type,pod_loc_type,pol_latitude,pol_longitude,pod_latitude,pod_longitude,etd,eta,carrier_code,vessel,vessel_imo,voyage,movement_by,contract_type,contract_ref,created_at,pol_customer_id,pol_customer_name,pod_customer_id,pod_customer_name)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
     [id, shipmentId, order, v.mot, v.legType, v.movementType, v.pol, v.pod, v.polName, v.podName, v.polLocType, v.podLocType,
      v.polLatitude, v.polLongitude, v.podLatitude, v.podLongitude, v.etd, v.eta, v.carrierCode, v.vessel, v.vesselImo, v.voyage,
-     v.movementBy, v.contractType, v.contractRef, new Date().toISOString()]);
-  const updateLeg = (q, id, order, v) => q(`UPDATE shipment_legs SET mot=$1,leg_type=$2,movement_type=$3,pol=$4,pod=$5,pol_name=$6,pod_name=$7,pol_loc_type=$8,pod_loc_type=$9,pol_latitude=$10,pol_longitude=$11,pod_latitude=$12,pod_longitude=$13,etd=$14,eta=$15,carrier_code=$16,vessel=$17,vessel_imo=$18,voyage=$19,movement_by=$20,contract_type=$21,contract_ref=$22,leg_order=$23,etd_source=$24,eta_source=$25 WHERE id=$26`,
+     v.movementBy, v.contractType, v.contractRef, new Date().toISOString(), v.polCustomerId || '', v.polCustomerName || '', v.podCustomerId || '', v.podCustomerName || '']);
+  const updateLeg = (q, id, order, v) => q(`UPDATE shipment_legs SET mot=$1,leg_type=$2,movement_type=$3,pol=$4,pod=$5,pol_name=$6,pod_name=$7,pol_loc_type=$8,pod_loc_type=$9,pol_latitude=$10,pol_longitude=$11,pod_latitude=$12,pod_longitude=$13,etd=$14,eta=$15,carrier_code=$16,vessel=$17,vessel_imo=$18,voyage=$19,movement_by=$20,contract_type=$21,contract_ref=$22,leg_order=$23,etd_source=$24,eta_source=$25,
+      pol_customer_id=$27,pol_customer_name=$28,pod_customer_id=$29,pod_customer_name=$30 WHERE id=$26`,
     [v.mot, v.legType, v.movementType, v.pol, v.pod, v.polName, v.podName, v.polLocType, v.podLocType,
      v.polLatitude, v.polLongitude, v.podLatitude, v.podLongitude, v.etd, v.eta, v.carrierCode, v.vessel, v.vesselImo, v.voyage,
-     v.movementBy, v.contractType, v.contractRef, order, v.etdSource, v.etaSource, id]);
+     v.movementBy, v.contractType, v.contractRef, order, v.etdSource, v.etaSource, id,
+     v.polCustomerId || '', v.polCustomerName || '', v.podCustomerId || '', v.podCustomerName || '']);
   const storedRoute = async shipmentId =>
     query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order ASC, created_at ASC", [shipmentId]);
   // [{ id, v | row }] in route order → refused (and answered) or not.

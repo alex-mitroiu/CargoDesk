@@ -18,6 +18,8 @@
  *   - Admin account: claudeagent@localhost / TestFixture!2026Zq
  */
 
+import { ensureOffices } from "../support/offices";
+
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
 const PASSWORD       = "Cypress1234!"; // TKT-JJMD2A: 12+ chars, needed since admin-created passwords now enforce the same policy self-service change-password already did
@@ -27,6 +29,7 @@ const VIEWER_EMAIL   = `cypress-viewer-${Date.now()}@test.local`;
 describe("Trade Manager Role Suite", () => {
   let adminTok, tmTok, viewerTok, tmUserId, viewerUserId;
   let createdContractId, createdRegionCode;
+  let financeShipId, financeShipperId, financeConsigneeId;
 
   const api = (method, path, body, token) =>
     cy.request({
@@ -60,6 +63,9 @@ describe("Trade Manager Role Suite", () => {
   after(() => {
     if (createdContractId) api("DELETE", `/contracts/${createdContractId}`);
     if (createdRegionCode) api("DELETE", `/regions/${createdRegionCode}`);
+    if (financeShipId) api("DELETE", `/shipments/${financeShipId}`);
+    if (financeShipperId) api("DELETE", `/customers/${financeShipperId}`);
+    if (financeConsigneeId) api("DELETE", `/customers/${financeConsigneeId}`);
     if (tmUserId)     api("DELETE", `/users/${tmUserId}`);
     if (viewerUserId) api("DELETE", `/users/${viewerUserId}`);
   });
@@ -102,11 +108,25 @@ describe("Trade Manager Role Suite", () => {
     });
 
     it("cost-line read without canViewFinance → 403", () => {
-      // Any real shipment id works for the role-gate check — it 403s before the
-      // shipment lookup even happens.
-      api("GET", "/shipments/SHP-DOESNOTEXIST/cost-lines", undefined, tmTok).then(res => {
-        expect(res.status).to.eq(403);
-      });
+      // On a real shipment the trade manager can see (with no offices and no scope it sees every shipment). Since
+      // "shipment not found" (TKT-K1RODK, e47f0c6) the URL guard answers a missing id with 404 before any role gate.
+      const stamp = Date.now();
+      const shipper = `TM Finance Shipper ${stamp} BV`, consignee = `TM Finance Consignee ${stamp} Inc`;
+      let emoOfficeId, imoOfficeId;
+      ensureOffices(api).then(r => { emoOfficeId = r.emoOfficeId; imoOfficeId = r.imoOfficeId; })
+        .then(() => api("POST", "/customers", { companyName: shipper })).then(r => { financeShipperId = r.body.id; })
+        .then(() => api("POST", "/customers", { companyName: consignee })).then(r => { financeConsigneeId = r.body.id; })
+        .then(() => api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+          etd: "2028-03-08", eta: "2028-03-20", incoterm: "FOB", commodityCode: "9999",
+          shipperId: financeShipperId, shipperName: shipper, consigneeId: financeConsigneeId, consigneeName: consignee,
+          principalId: financeShipperId, principalName: shipper, emoOfficeId, imoOfficeId }))
+        .then(r => { expect(r.status, JSON.stringify(r.body)).to.eq(201); financeShipId = r.body.id; })
+        .then(() => api("POST", "/containers", { shipmentId: financeShipId, containerNumber: `TMFU${String(stamp).slice(-7)}`, size: "40", type: "HC",
+          hsCode: "940360", cargoDescription: "Wooden dining furniture, flat-packed", grossWeightKg: 13120, volumeCbm: 68 }))
+        .then(() => api("GET", `/shipments/${financeShipId}`, undefined, tmTok))
+        .then(r => expect(r.status, "the trade manager sees the shipment").to.eq(200))
+        .then(() => api("GET", `/shipments/${financeShipId}/cost-lines`, undefined, tmTok))
+        .then(r => expect(r.status).to.eq(403));
     });
   });
 

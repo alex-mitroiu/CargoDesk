@@ -102,7 +102,8 @@ const ShipmentCarrierBookingPage = ({ shipment, onBack, onRefresh, navigate, ini
 
       {activeTab === "details" && <ShipmentCarrierBookingDetailsPage shipment={shipment} onBack={onBack} onRefresh={onRefresh} />}
       {activeTab === "review" && (
-        <ShipmentCarrierBookingReviewPage shipment={shipment} onBack={onBack} onRefresh={onRefresh} />
+        <ShipmentCarrierBookingReviewPage shipment={shipment} onBack={onBack} onRefresh={onRefresh}
+          onGoToDetails={() => (navigate ? navigate("shipment-carrier-booking-details", shipment.id) : setActiveTab("details"))} />
       )}
     </div>
   );

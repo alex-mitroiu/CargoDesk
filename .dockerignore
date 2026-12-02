@@ -8,6 +8,7 @@ dist
 # directory in a normal dev checkout).
 pgdata
 services/*/pgdata
+pgdata-archive
 # Pre-Postgres SQLite leftovers — no longer used by anything, but a checkout that predates the migration
 # still has them lying around (34MB here), and `COPY . .` would otherwise carry them into the build stage.
 cargodesk.db

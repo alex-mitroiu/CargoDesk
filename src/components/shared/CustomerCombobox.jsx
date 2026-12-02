@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { T } from "../../tokens";
 import { api } from "../../api";
 import { inputBase, Field, FIELD_CLASS } from "../primitives/Form";
@@ -158,7 +159,7 @@ export const CustomerPickerModal = ({ onSelect, onClose, roleFilter = "" }) => {
 // When a customer is resolved from the list/picker, the ID is shown as a chip
 // and the border turns green. The user can clear it to re-enter.
 
-const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, required, roleFilter = "" }) => {
+const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, required, roleFilter = "", placeholder = "Company name or CUS- code…", testId }) => {
   const [query,      setQuery]      = useState(value.name || "");
   const [results,    setResults]    = useState([]);
   const [noResults,  setNoResults]  = useState(false);
@@ -167,13 +168,15 @@ const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, requi
   const [dropPos,    setDropPos]    = useState({ top: 0, left: 0, width: 200 });
 
   const wrapRef  = useRef(null);
+  const listRef  = useRef(null);
   const inputRef = useRef(null);
   const timer    = useRef(null);
 
-  // Click-outside → close dropdown
+  // Click-outside → close dropdown. The list is portaled to <body> (2026-11-25: the leg's "Pick up at" sits in a Trade
+  // Horizon glass card, where a position:fixed list lands off-target), so a click in it isn't "outside".
   useEffect(() => {
     const h = e => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setDropOpen(false);
+      if (wrapRef.current && !wrapRef.current.contains(e.target) && !(listRef.current && listRef.current.contains(e.target))) setDropOpen(false);
     };
     document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
@@ -248,7 +251,8 @@ const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, requi
             value={query}
             onChange={e => handleInput(e.target.value)}
             onFocus={() => { if (results.length > 0 || noResults) { computeDropPos(); setDropOpen(true); } }}
-            placeholder="Company name or CUS- code…"
+            placeholder={placeholder}
+            data-testid={testId}
             style={{
               ...inputBase,
               width: "100%",
@@ -289,9 +293,9 @@ const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, requi
           </div>
         )}
 
-        {/* Typeahead dropdown — position:fixed to escape modal overflow:auto */}
-        {dropOpen && results.length > 0 && (
-          <div style={{
+        {/* Typeahead dropdown — position:fixed to escape modal overflow:auto, portaled to <body> */}
+        {dropOpen && results.length > 0 && createPortal(
+          <div ref={listRef} data-testid={testId ? `${testId}-list` : undefined} style={{
             position: "fixed",
             top: dropPos.top, left: dropPos.left, width: dropPos.width,
             background: T.surface, border: `1px solid ${T.border}`,
@@ -318,11 +322,11 @@ const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, requi
                 </span>
               </button>
             ))}
-          </div>
+          </div>, document.body
         )}
 
-        {dropOpen && results.length === 0 && noResults && query.trim() && (
-          <div style={{
+        {dropOpen && results.length === 0 && noResults && query.trim() && createPortal(
+          <div ref={listRef} style={{
             position: "fixed",
             top: dropPos.top, left: dropPos.left, width: dropPos.width,
             background: T.surface, border: `1px solid ${T.border}`,
@@ -339,7 +343,7 @@ const CustomerCombobox = ({ label, value = { id: "", name: "" }, onChange, requi
                   </button> to search all customers.</>
               ) : "No matching customers."}
             </div>
-          </div>
+          </div>, document.body
         )}
       </div>
 

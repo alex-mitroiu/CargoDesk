@@ -18,6 +18,9 @@ import PortCombobox from "../../components/shared/PortCombobox";
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const ID_TYPES  = ["VAT", "EORI", "Tax ID", "LEI", "DUNS", "FMC", "GLN", "Customs Reg", "Other"];
+// A carrier's own code for the customer (the CarrierBooking API Hub, 2026-12-01, mockup 77800e4c screen 5): CMA CGM's partner
+// code goes to CMA as behalfOf. The type string is the connector's partnerIdType (lib/carrier-integrations/cmacgm/index.js).
+const CARRIER_PARTNER_ID_TYPES = ["CMA CGM partner code"];
 // A party's id on an eBL platform (Epic TKT-C7EBU3): an eBL is issued to, and endorsed between,
 // parties by these. The codes are DCSA's (eBL Issuance 3.0 sendToPlatform).
 const EBL_PLATFORM_ID_TYPES = ["WAVE", "CARX", "IDT", "BOLE", "EDOX", "IQAX", "SECR", "TRGO", "ETEU", "TRAC", "BRIT", "COVA", "ETIT", "KTNE", "CRED", "BLOC", "DOCU", "AEOT", "SGTD"];
@@ -357,6 +360,9 @@ const IdentifierForm = ({ init = {}, onSave, onCancel, saving }) => {
         <select value={f.idType} onChange={e => set("idType")(e.target.value)}
           style={{ ...inputBase, width: "100%", cursor: "pointer" }}>
           {ID_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          <optgroup label="Carrier partner codes">
+            {CARRIER_PARTNER_ID_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          </optgroup>
           <optgroup label="eBL platform ids">
             {EBL_PLATFORM_ID_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
           </optgroup>

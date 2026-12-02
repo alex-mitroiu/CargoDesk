@@ -126,7 +126,7 @@ this document covers *how it's built*.
 ---
 
 ## Table of Contents
-_(§8.58 added 2026-11-23 (the booking request's six points with the transport document and loading, D1: the freight follows Freight Terms until the payment terms are saved, the House B/L panel's audit screens 1–4; with §6, no §14 change); §8.57 added 2026-11-22 (reference data loaded by the server itself on its first start, the SMDG list downloaded once, CI without a seed step; with §6 and §14); §8.56 added 2026-11-20 (haulage stops on the Pickup and Delivery services, Master Data → Facilities with the SMDG terminals, the carrier's cut-offs on the trucker's plan; with §6 and §14); §8.55 added 2026-11-20 (the carrier's haulage at a door in the DCSA booking: the address and contact from the customer profiles; no §6 or §14 change); §8.54 added 2026-11-18 (Carrier Booking in Trade Horizon Next with foldable sections; payable at the carrier billing office's live location; no §6 or §14 change); §8.53 added 2026-11-16 (carrier offices: booking, import and billing office per carrier and place; with §6 and §14);
+_(§8.59 added 2026-11-24 (the carrier booking gap review's high-priority bugs B1, B2, B3, L1, L2 and the send audit of every carrier message; with §6 and §14); §8.58 added 2026-11-23 (the booking request's six points with the transport document and loading, D1: the freight follows Freight Terms until the payment terms are saved, the House B/L panel's audit screens 1–4; with §6, no §14 change); §8.57 added 2026-11-22 (reference data loaded by the server itself on its first start, the SMDG list downloaded once, CI without a seed step; with §6 and §14); §8.56 added 2026-11-20 (haulage stops on the Pickup and Delivery services, Master Data → Facilities with the SMDG terminals, the carrier's cut-offs on the trucker's plan; with §6 and §14); §8.55 added 2026-11-20 (the carrier's haulage at a door in the DCSA booking: the address and contact from the customer profiles; no §6 or §14 change); §8.54 added 2026-11-18 (Carrier Booking in Trade Horizon Next with foldable sections; payable at the carrier billing office's live location; no §6 or §14 change); §8.53 added 2026-11-16 (carrier offices: booking, import and billing office per carrier and place; with §6 and §14);
 §8.52 added 2026-11-14 (the office split: payment terms per category, responsible offices, the billing office; §14); §8.51 added 2026-11-13 (the principal follows the incoterm, the invoice's Bill To; §14 and the §11 audit row TKT-E1GOI6); §8.47 added 2026-11-06 (Trade Horizon next: Contracts & Schedules, the shipment header, the » pill; the §8.6 bucket split; no §6 or §14 change); §8.46 added 2026-11-06 (EMO/IMO fill themselves from the ports, with §14); §8.45 added 2026-11-02 (the » Advance bar on shipment pages; no §6 or §14 change); §8.44 added 2026-10-29 (the House B/L audit's fixes, dangerous goods in the DCSA booking and the shipper's DG emergency contact, with §6 and §14); §8.43 added 2026-10-28 (the remaining DCSA phases: Master B/L amendments, equipment, Arrival Notice, Port Call, with §6 and §14); §8.42 added 2026-10-28 (DCSA phases 4–6, with §6 and §14); §8.41 added 2026-10-27 (the DCSA message review, with §6 and §14); §8.40 added 2026-10-21 (House B/L, Story 1) and completed 2026-10-24 (the remaining gaps, with §6 and §14); §8.33–8.39 added 2026-09-30 → 2026-10-21, with the §6 table count and groupings and the §14
 write-triggered side effects brought up to date on 2026-10-21 (§8.39, Where to book); §8.28–8.32, the full §5 `routes/` re-measure and the §4/§6/§8.5/§8.6/§11/§14 updates added
 2026-09-29 (v0.91.9 + unreleased); §8.26–8.27 and the §4/§6/§11 updates added 2026-09-25 (v0.91.8); §8.25 added 2026-09-20 (v0.91.6);
@@ -485,7 +485,7 @@ three are called from `App.jsx` on mount and again from `toggleTheme`, driven by
   positioned from `getBoundingClientRect()` viewport coordinates lands off-target. Such dropdowns
   must render through `createPortal(…, document.body)` and check both the trigger and the portaled
   list in their outside-click handler (`ColumnFilter`, `HsCodeCombobox`, `ContainerTypePickerModal`,
-  `DatePicker`). `CommodityCombobox`, `PortCombobox`, `CarrierCombobox`, `CustomerCombobox`,
+  `DatePicker`, `CustomerCombobox` since 2026-11-25). `CommodityCombobox`, `PortCombobox`, `CarrierCombobox`,
   `OfficeCombobox` and `ActionMenu` still use the non-portaled form — see M12.
 
 ---
@@ -634,11 +634,46 @@ and 25 indexes now exist beyond primary keys (§11 — this resolves the old "no
 
 ## 6. Data Model
 
-**140 tables** in the monolith's own database (remeasured 2026-11-22 with `grep -c "CREATE TABLE IF NOT EXISTS"
-lib/schema.js`; the count above this line had stayed at 132 through the carrier office tables of 2026-11-16), plus the
+**144 tables** in the monolith's own database (remeasured 2026-12-02 with `grep -c "CREATE TABLE IF NOT EXISTS"
+lib/schema.js`, after the carrier connection errors' two; the count above this line had stayed at 132 through the carrier office tables of 2026-11-16), plus the
+archive database's one (`archived_records`, §8.62), plus the
 Contract Management service's own 4-table copy (`contracts`/`contract_legs`/`contract_rates`/`contract_routings`) when
 `contract_source='remote'` (§8.1) — never both populated as the live source at once.
 
+- **2026-12-02 (carrier connection errors and the archive, §8.62):** +2 — `carrier_call_errors` (one row per failed carrier call,
+  under its reference CE-XXXXXX; moved to the archive database after 90 days) and `carrier_connection_health` (each connection's
+  state). New column `carrier_bookings.carrier_event_time` (the newest carrier notification applied; an older one is ignored). The
+  archive database (`ARCHIVE_DATABASE_URL`, else an embedded pglite in `pgdata-archive/`) holds `archived_records` (kind, record_id,
+  created_at, archived_at, data JSON; append-only).
+- **2026-11-27 (the CarrierBooking API Hub and the CMA CGM connector, §8.60):** +2 — `cma_sim_bookings` and `cma_sim_config`
+  (the demo CMA CGM). New columns: `carrier_integrations.auth_type` ('header' | 'oauth2'), `token_url`, `client_id`,
+  `client_secret`, `oauth_scopes`, `oauth_client_auth` ('basic' | 'post'), `api_key_header`, `api_key` (secrets write-only);
+  `shipments.carrier_extensions` and `containers.carrier_extensions` (TEXT, JSON by extension name; '' = none);
+  `edi_messages.carrier_payload` (TEXT, what a carrier with its own API received or answered; NULL for a DCSA carrier) and
+  `carrier_format`. `containers.dg_details` gains `netWeightKg` (no column change).
+- **2026-11-24 (the carrier booking fixes and the send audit, §8.59):** no new table. New columns:
+  - `containers.dg_details`: JSON text, a dangerous goods container's DCSA facts (`lib/dangerous-goods.js`); '' = nothing
+    stated.
+  - `carrier_bookings.carrier_task`: JSON `{ type, sourceId }` of the export side's open task over the carrier's answer;
+    '' = none.
+  - `carrier_bookings.drift`: JSON, what changed since the request the carrier holds (L3); '' = not checked.
+  - `dcsa_sim_bookings.prev_request_json`: the demo carrier's booking before an amendment (L5).
+  - `carrier_bookings.confirmed_teu` (REAL, 2026-11-25): the TEU the carrier confirmed when it confirmed fewer containers
+    than asked (L4); NULL = all of it. Space counts the smaller of this and the containers' TEU.
+  - `shipment_legs.pol_customer_id` / `pol_customer_name` / `pod_customer_id` / `pod_customer_name` (TEXT, 2026-11-25):
+    "Pick up at" / "Deliver at", the customer at a carrier's door when it isn't the shipper or the consignee (P2); '' =
+    the shipper / consignee.
+  - `carrier_bookings.drift_baseline` (TEXT, 2026-11-25): JSON `{ messageId, format, at, body }`, the request as built at the
+    first "changed since sent" check of a request sent by an older version of the message (`REQUEST_FORMAT`); '' = none.
+  - `shipment_schedules.routing_reference` (TEXT, 2026-11-25): the carrier's routing reference of a sailing picked from its
+    Commercial Schedules (F2), sent as the booking's `routingReference`; '' = none.
+  - `containers.is_shipper_owned` (BOOLEAN) and `tare_weight_kg` (REAL), `is_non_operating_reefer` (BOOLEAN), `reefer_settings`
+    (TEXT, JSON, `lib/reefer-settings.js`; '' = none) — 2026-11-25, F3/F4: a shipper-owned container and its tare, a reefer
+    shipped as a dry box, an operating reefer's settings beyond its set point.
+  - `contracts.signed_by_branch_id` / `signed_by_name` (TEXT, 2026-11-25, F1; also in the Contract Management service's
+    copy): the legal entity that signed the contract with the carrier (DCSA's service contract owner); '' = the booking agent's.
+  - `shipments.booking_request_options` gains `equipmentSubstitution`, `arrivalFrom`/`arrivalTo`, `purchaseOrders { shipper,
+    consignee }`, `eblPlatform`/`eblPlatformId` (JSON keys, no new column).
 - **2026-11-23 (the booking request's transport document, §8.58):** no new table; column `shipments.booking_request_options`
   (JSON text: the transport document type, the number of B/Ls, the place of issue, partial loading and customs
   references stated for the DCSA booking; NULL = nothing stated).
@@ -5341,6 +5376,441 @@ before release".
   - `paymentTerms.parity.test.js`: the new rules;
   - `TransportDocumentCard.test.jsx`: E.
 
+### 8.59 The carrier booking fixes and the send audit (2026-11-24)
+
+The user (2026-11-24), after the Carrier Booking Gap Review (Claude Doc 9uNbfLFpYh2t92LxDUjNSn, 22 tickets under the
+booking audit epic TKT-K7ICYT): "fix all high priority bugs, then audit and make sure that we're sending the correct data",
+and "also adapt the message simulator to the bug fixes". The five High bugs are B1, B2, B3, L1 and L2 (R1 is a High
+story, not done). The screens they change are drawn in mockup https://claude.ai/code/artifact/4623b3c4-3991-4c79-a3d2-c6c860be50cb
+and wait for the user; everything below is the server side, built and tested.
+
+- **B1 + B4, reefers** (TKT-E3DBCA, TKT-84FLHM; `routes/edi.js` `equipmentLineOf`).
+  - A reefer is told by its ISO 6346 code (type group R: 22R1, 42R1, 45R1, L5R1), not CargoDesk's type `RF`: a 40' high-cube
+    reefer (`RH`, 45R1) used to go with no `activeReeferSettings`.
+  - One equipment line per ISO code **and set point** (`line` = `45R1@-18`): two set points on one code used to go as one
+    line at the first temperature. The adapter takes `eq.setTemperatureC` from its line; a payload without lines keeps the
+    old first-per-type fallback.
+  - A reefer with no set point goes without one, never made up, with a `bookingWarnings` line.
+- **B2, the sea ports** (TKT-IP745Z; `lib/sea-route.js`).
+  - `shipments.pol` / `pod` are the route's first and last leg (`syncShipmentFromLegs`), so a Pick-up leg sent the pick-up
+    town (ESHOS) as the port of loading. `seaRoute(legs, shipment)` gives the first SEA leg's POL, the last SEA leg's POD
+    and the first sea-going vessel (same sea-leg test as `syncShipmentFromLegs` and `carrierOffices.portsOf`).
+  - The booking request and its summary (Requested vs Carrier reads it), and the Transport document card's "port of loading"
+    shortcut, use it.
+- **B3, dangerous goods facts** (TKT-L1QKHY; `lib/dangerous-goods.js`, `containers.dg_details`).
+  - The nine yes/no facts DCSA Booking 2.0 requires (`isMarinePollutant` … `isReportableQuantity`) went as `false`. Each is
+    now stated per container (true / false / null = not stated), with packing group, flash point (°C, as `limits`), EmS,
+    subsidiary risks, technical name and the competent authority's approval.
+  - `POST/PUT` containers take `dgDetails`: only the fields sent change; a save without it keeps the stored facts (the Cargo
+    form saves whole rows); a container that isn't DG states none. Validation in words (`normalize`). History logs
+    `dg_details` as one line (`summary`).
+  - The booking request and Send update are **refused** while one of the nine isn't stated, naming the container and the
+    facts (`missingFacts`, in `dgMissing`); the shipper's emergency contact is asked for whenever the shipment has DG, even
+    while every DG container still has gaps (it used to be asked only once one passed). What a class normally needs and
+    doesn't have is a warning, never a refusal (`warnings`: flash point for class 3, technical name for N.O.S., packing group
+    for 3, 4.x, 5.1, 6.1, 8, the approval reference).
+  - The House B/L (`lib/house-bl.js` `dgOf`) carries the stated facts too. The container form's fields are mockup screen 1.
+- **L1, a carrier's change to a confirmed booking** (TKT-TKU0KA; `routes/edi.js` `carrierChangedConfirmation`,
+  `lib/carrier-confirmation.js` `confirmationDiff`).
+  - A roll, a vessel swap or new dates arrive with the same three DCSA states, where `applyCarrierState` used to stop. Now,
+    for a Confirmed booking, the booking as the carrier holds it (a poll's GET, a notification's `data.booking`, else a GET)
+    is compared with `carrier_bookings.carrier_confirmation`: the main leg's vessel and voyage, first departure, last arrival,
+    ports, legs, confirmed equipment and cut-offs.
+  - A difference is recorded once: an inbound message with status `changed_by_carrier` and the `changes`, the new
+    confirmation kept, `CARRIER_BOOKING_CHANGED` in History, the empty cut-offs filled, the open escalation told
+    (`onCarrierState`). A poll that finds the same booking records nothing.
+  - What counts (`changed_fields`, so "Confirmed with changes", Requested vs Carrier and the Escalate trigger) is the
+    difference from the request under App Settings' change rules; after someone accepted an earlier version, the difference
+    from that version under the same rules. Then the export side gets a task.
+  - Not a booking state of its own and not a Reports → Carrier Responses decision (that counts the answer to the request).
+- **L2, update or amendment required** (TKT-EWWKTC).
+  - The carrier's feedbacks (severity, code, message; up to 10) are kept with the three states in `carrier_bookings.carrier_state`,
+    so the screen can quote them (mockup screen 2). The inbound message keeps them as before.
+  - PENDING_UPDATE / PENDING_AMENDMENT open a task quoting them; Send update closes it.
+  - An update the carrier asked for (PENDING_UPDATE) clears `decided_at` and sets `requested_at` to the send: the no-answer
+    time runs again (it used to stop for good).
+- **The export side's task** (L1, L2; `ctx.carrierTasks` { open, close }). A High Kanban task on the shipment through
+  `ensureOpsTicket`, like the Master B/L draft review: `carrier_booking_update_required` or `carrier_booking_changed`, source
+  `<booking id>/<message id>`, one open per booking (`carrier_bookings.carrier_task`). Closed with a line saying why when:
+  the carrier answers anything else; an update or amendment is sent; the carrier's version is accepted
+  (`acceptCarrierChanges`); a `changed` escalation is created; the cancellation goes; a new request is sent.
+- **The demo carrier** (`lib/dcsa-simulator/index.js`; Test Tools → DCSA Carrier).
+  - `rollOver` ("Roll to the next sailing", `src/utils/dcsaCodes.js` CARRIER_ACTIONS): on a CONFIRMED booking with no
+    amendment or cancellation waiting, the main leg to the next demo vessel and voyage, every date and cut-off a week later;
+    each roll moves on from the last.
+  - `deskCheck`: what its booking desk finds missing in the request it holds (a reefer line with no set point and not
+    non-operating, a DG entry without the packing group or flash point its class needs). "Ask for an update" and "Ask for an
+    amendment" send it when Test Tools gives no message; a roll says which sailing had no space.
+- **The send audit** (every message to a carrier, field by field, after the fixes):
+  - **Booking commodities per line:** each equipment line carries its own containers' HS codes and, on a FAK shipment, their
+    own cargo descriptions (`commodityByLine`); every line used to carry every container's (7 shipments in the user's data).
+  - **Booking and SI document type:** `lib/booking-request-options.js` `documentTypeConflict`: a booking stating a sea
+    waybill while the Master B/L release type says otherwise (or the reverse) is refused, the booking and the SI alike;
+    `siDocumentType`: the SI asks for the release type's document, else the booking's, else a B/L (it defaulted to a B/L
+    whatever the booking asked).
+  - **Shipping Instructions:** no `dangerousGoods` at all. The shipper's side of SI 3.0.3 (`OuterPackagingShipper`) defines
+    none (only the carrier's transport document has them), so a complete DG container made `validateOutbound` refuse the
+    whole instructions. The payable-at fallback uses the sea ports.
+  - **VGM:** `vesselVoyageDetails` is the first sea-going vessel and voyage and the sea ports (the spec's words), not the main
+    vessel and the route's ends (13 transshipments in the user's data); the responsible party is the NVOCC when one handles
+    the shipment, as the booking and SI name it. VG01 prints the vessel and port as declared (`mapVgmDeclaration`).
+  - **House B/L:** ports and payable-at from the sea legs; no `serviceContractReference`: that is CargoDesk's contract with
+    the ocean carrier, not the customer's (205 issued House B/Ls in the user's data carried it).
+  - **Master B/L check:** the carrier's draft is compared with the sea ports and every sea leg's vessel in order, as its
+    `vesselVoyages` list them (it compared the route's ends and the main vessel, so a pick-up leg or a feeder read as a change).
+  - **Printed documents:** `GET /api/shipments/:id` gives `seaPol/seaPod` (+ names); every "Port of Loading / Discharge"
+    in `src/utils/documentBuilders.js` prints them (`polOf/podOf`), so BL01 agrees with the eBL House B/L.
+- **Second round (2026-11-24/25).** The user: "you have my ok for the new artefact items", the rest of "Carrier messages
+  that get lost" (L3–L5) too, and "when the forwarder is booking with carrier's haulage, the address for the goods pick up
+  is transmitted in the carrier booking".
+  - **The approved screens (mockup version 1):**
+    - `src/components/shared/DgFactsPanel.jsx` in the container form's Dangerous Goods section. It holds packing group, flash
+      point, EmS, subsidiary risk and the technical name (shown for an N.O.S. entry). Each of the nine facts is Not stated / Yes /
+      No, and the approval reference appears when approval is required. The last line says what the booking request would do.
+      The rules come from `src/utils/dangerousGoods.js`, the browser copy of `lib/dangerous-goods.js`, kept equal by
+      `dangerousGoods.parity.test.js`.
+    - The form's reefer test is the ISO code too: type `RH` used to hide the set temperature and save it as null.
+    - The Booking & Review banner is now `src/utils/bookingBanner.js`. It covers update or amendment required (the carrier's
+      words quoted, the gradient action, the task line) and a change after confirmation, until someone accepts it.
+      `mapCarrierBooking` gives it `withChanges`, `changesAcceptedAt` and `carrierTask`. Version 1 drew the action as "Go to
+      Details → Send update"; Send update to carrier is on Booking & Review itself, so the action sends the update from there
+      (2026-11-25), and the task's text says Booking & Review.
+    - Test Tools → DCSA Carrier has a "What the carrier received" card (`heldSummary`: places, equipment with set points and
+      goods, DG facts, the desk check, `deskMissing` from `list()`). Its list rows show the ports the carrier holds.
+    - DG01 prints each container's UN number, name, packing group, subsidiary risk, flash point, EmS and the facts stated yes
+      (MARINE POLLUTANT …). It printed "—" and "As per SDS". The weight column is named Gross Weight, which it is.
+  - **P1, the carrier's pick-up place** (`lib/booking-doors.js` `carrierPlaceLegs`, `placeLocation`). A Carrier's Haulage
+    Pick-up leg from a Terminal, Container Yard or CFS now goes as the place of receipt (PRE: its UN/LOCODE and name), and a
+    Delivery leg to one as the place of delivery (PDE). Receipt and delivery stay CY. It used to send nothing (16 of 29 such
+    legs in the user's data).
+  - **P2, a door elsewhere** (`doorPlaceCheck`). A door leg whose country differs from the address sent, or whose town
+    (the port registry's name) doesn't match the profile's city, was a `bookingWarnings` line while a different pick-up
+    address couldn't be named. Round 3 changes it (below).
+  - **L3, changed since sent** (`routes/edi.js` `bookingDrift`, `carrier_bookings.drift`).
+    - The request as it would be built now is compared key by key with the one the carrier holds (the latest request,
+      update or amendment not withdrawn or declined), named by area (`DRIFT_AREAS`), with what was sent and what is there now
+      for equipment, places and sailing. `blockedBy` lists what Send update would refuse for.
+    - It is checked by `GET …/carrier-booking/drift` and by a 30-minute sweep over open bookings (`POST
+      /api/carrier-bookings/drift-sweep`). It is cleared by a new request, an update and a withdrawal.
+    - The Shipments list rows carry `bookingChangedSinceSent`. Its screens: third round below.
+  - **L5, withdraw an amendment** (`POST …/carrier-booking/withdraw-amendment`, adapter `cancelAmendment`).
+    - It sends PATCH `amendedBookingStatus: AMENDMENT_CANCELLED` under the carrier's booking number, only while
+      AMENDMENT_RECEIVED. The amendment's message is marked `withdrawn`, the withdrawal is logged
+      (`booking_amendment_cancellation`, History `CARRIER_AMENDMENT_WITHDRAWN`), and the booking stays confirmed.
+    - An amendment the carrier declines is marked `declined`, so Requested vs Carrier and L3 go back to the request before it.
+    - The demo carrier keeps the booking before an amendment (`dcsa_sim_bookings.prev_request_json`) and restores it on a
+      withdrawal or a decline. Its button: third round below.
+  - **A10, the booking's reference at the carrier** (`carrierRefOf`).
+    - Once confirmed, the carrier's booking number (`booking_ref`) is the path reference for GET, PUT and a cancellation
+      request. A request not yet confirmed is withdrawn under its request reference. DCSA: `bookingReference` is the request
+      reference only "in case no carrierBookingReference has yet been appointed", and a cancellation request or an
+      amendment's withdrawal MUST name the booking number.
+    - Every call used the request reference. The demo carrier accepted it; a real one answers 404. The demo carrier now
+      refuses the wrong one, as the spec says.
+  - **L4** (a partial confirmation) waited for the user's call (mockup version 2, question 9).
+- **Third round (2026-11-25).** The user approved mockup version 2 ("I like the proposals, go with them"): Q7 the L3 screens,
+  Q8 the L5 button, Q9 option A for L4, Q10 option A for P2.
+  - **L3 screens.** Carrier Booking → Details opens with a "Changed since {carrier} got it" card (`carrier-booking-drift`):
+    each area, what the carrier holds and what the shipment says now (equipment lines with set points and weights, places,
+    sailing), what Send update would be refused for, and Send update to carrier. The Shipments list's Booking cell has an
+    amber line naming the areas (`booking-cell-<id>-drift`).
+  - **L5 screen.** While an amendment waits (AMENDMENT_RECEIVED), the Booking & Review banner says so and offers "Withdraw
+    the amendment", with a reason kept in History.
+  - **L4, option A.** `partialConfirmation(dcsa)` (`lib/carrier-confirmation.js`) compares `confirmedEquipments` with
+    `requestedEquipments` per ISO code; `carrier_bookings.confirmed_teu` keeps the TEU the carrier confirmed (NULL = all of
+    it), written wherever the carrier's confirmation is kept and reset by a new request. The booking stays Confirmed; the
+    banner says what the carrier took. Space counts the smaller of the containers' TEU and `confirmed_teu`
+    (`loadTeuBuckets`, `recomputeSpaceBadge`, the Dashboard's `bookingConfirmedTeu`); a change of it recomputes the pool.
+    The demo carrier's "Confirm in part" (`confirmPartially`) leaves one unit out (needs two or more).
+  - **P2, option A.** `shipment_legs.pol_customer_id/_name` ("Pick up at", a Carrier's Haulage Pick-up leg from a Door) and
+    `pod_customer_id/_name` ("Deliver at", a Delivery leg to a Door): any customer profile, kept only on such a leg
+    (`legValues`; a save without the field keeps it). `dcsaBookingExtras` uses that customer for the door's location (name,
+    address, UN/LOCODE) and the positioning; the shipper or consignee party keeps its own details (`detailsOnParty` false).
+    DCSA Booking 2.0 has no contact on a place, so the door's contact isn't sent; a warning says when the party has none.
+    A door whose country differs from the address sent is now refused (`doorMissing`, pointing to "Pick up at"); another
+    town stays a warning. The leg editor shows the picker under the leg (`DoorCustomerLine`, ShipmentFormPage.jsx), the
+    route view names the door, BR01 titles it and marks its contact as not in the DCSA message, and the QA export carries
+    the customer. `CustomerCombobox` lists are portaled to `<body>` now (it sits in a glass card there).
+- **Fourth round, F1–F5 (2026-11-25, the user: "F1-F5 are next").** The gap review's DCSA fields the booking didn't send,
+  checked one by one against Booking 2.0.4 and against what CargoDesk holds. What it already holds now goes, with no screen
+  (`dcsaBookingExtras` → `buildBookingRequest`); what needs a place to type it is drawn in mockup 4623b3c4 version 3
+  (questions 11–16) and waits for the user.
+  - **F1, other parties:** `documentParties.other` with N1 = the shipment's notify party, N2 = its Also Notify Party, NAC =
+    the named account of the Central contract the booking names, each with its customer profile's address, contact and codes.
+    The gap review read the service contract owner as the named account; DCSA defines it as "the party signing the service
+    contract with the carrier", so it isn't sent until the user decides who that is (question 15). PO references and
+    `issueTo` wait for screens.
+  - **F2:** `requestedPreCarriageModeOfTransport` / `requestedOnCarriageModeOfTransport` from the carrier's haulage legs'
+    Movement by (Truck/Rail/Barge → TRUCK/RAIL/BARGE; merchant's haulage sends none); `expectedDepartureFromPlaceOfReceiptDate`
+    = the carrier's Pick-up leg's date when a place of receipt goes (door or inland); `routingReference` from the saved sailing
+    (`shipment_schedules.routing_reference`, kept by `POST …/schedules` from the Commercial Schedules result). The inland place
+    of receipt was P1. The arrival window waits for a screen.
+  - **F5:** each equipment line's commodity carries `cargoGrossVolume` (its containers' cbm), `extendedHSCodes` (6–12 digits) with
+    the deprecated `HSCodes` (≤ 10 digits) beside it for a carrier on an earlier 2.0 release (the spec: with both,
+    extendedHSCodes wins; the request sent only the deprecated one), Schedule B numbers as `extendedNationalCommodityCodes`
+    (SCHEDULE_B, US) and `exportLicense` from the packages' AES licence type (License Required → required, with its number;
+    NLR or an exception → not required; two numbers on one line → the first, with a warning). The SI 3.0 has only `HSCodes`.
+    Left out on purpose (question 16): net weight and volume, the universal references, the booking channel reference.
+  - **F3, F4** (shipper-owned containers, substitution, non-operating reefers, the empty pick-up, the reefer settings) are all
+    screens: mockup version 3.
+  - **"Changed since sent" and CargoDesk's own changes (`REQUEST_FORMAT`).** Every request, update and amendment records the
+    version of the message it was built with (`parsed_payload.requestFormat`, 2). For an older one, the first check keeps
+    today's build as `carrier_bookings.drift_baseline`; the fields that format reshaped (`FORMAT_KEYS`) are compared with it,
+    every other field with what was sent. On a copy of the user's data: all 193 comparable open bookings would have shown a
+    change from the format alone (parties, equipment lines, payment terms, references); with the baseline none does, and the
+    12 whose sailing or contract really changed still show. Raise `REQUEST_FORMAT` and list the reshaped fields whenever the
+    built request changes shape.
+- **Fifth round, F1–F4's screens (2026-11-25, the user: "for as long as the integration and changes respect the DCSA
+  standardization 100%, go ahead"; mockup 4623b3c4 version 3, questions 11–16 as recommended).** Each field was checked against
+  the vendored specs, the prose Conditions included, and the checks that can't live in the schema were added to
+  `bookingConditionProblems` (the last gate before any send).
+  - **The container (F3/F4).** `containers.is_shipper_owned` + `tare_weight_kg`, `is_non_operating_reefer`, `reefer_settings`
+    (`lib/reefer-settings.js`, browser copy `src/utils/reeferSettings.js`, parity test). `equipmentLineOf` puts a shipper-owned
+    container on a line of its own (`equipmentReferences` = its number, `tareWeight`, `isShipperOwned`), a non-operating reefer on
+    its own (`isNonOperatingReefer: true`, no `activeReeferSettings`: "only applicable when isNonOperatingReefer is set to
+    false"), and reefers with other settings apart (one setting per requested equipment). An operating reefer states
+    `isNonOperatingReefer: false`. Refused before sending (`equipmentMissing`): a SOC without its tare ("in case of SOC this is a
+    required property"), and settings without a set point (Booking 2.0.4's `ActiveReeferSettings` requires
+    `temperatureSetpoint` and its unit; dropping the settings silently was the alternative). Ticked settings go as true, unticked
+    ones aren't sent (question 11). The SI names a SOC by its `equipment` (ISO code, tare); the House B/L (eBL 3.0
+    `TransportDocument`) carries SOC, non-operating and the settings eBL 3.0 defines (it has no `isPreCoolingRequired` or
+    `isGeneratorSetRequired`: `dcsaFields(…, { standard: "ebl" })`); the VGM says `isShipperOwned` with `tareWeight`. Screens:
+    Cargo → container: "Whose container" (Carrier's / Shipper-owned) with the tare, "Reefer: Operating / Non-operating (as a dry
+    box)", `ReeferSettingsPanel.jsx`.
+  - **The empty pick-up (F3, question 14: derived).** `originEmptyContainerPickup` (not the deprecated `emptyContainerPickup`) per
+    equipment line from the Pickup service's EMPTY_PICKUP stop: its depot as a `facility` (SMDG or BIC code) with its
+    UN/LOCODE and name, and the earliest planned time in the depot's zone; only when every container of the line has the same
+    depot.
+  - **Booking request options (F1–F3, question 13).** `equipmentSubstitution` → `isEquipmentSubstitutionAllowed`;
+    `arrivalFrom/To` → `expectedArrivalAtPlaceOfDeliveryStartDate/EndDate`, never with a `routingReference` ("MUST not be
+    provided", a warning says so); `purchaseOrders` → the shipper's and the consignee's `purchaseOrderReferences`;
+    `eblPlatform` + `eblPlatformId` → the SI only: `isElectronic: true`, `documentParties.issueTo { partyName: our legal entity,
+    sendToPlatform, identifyingCodes: [{ codeListProvider: platform, partyCode: our id }] }` (SI 3.0 requires one code) and at
+    most one original. Booking 2.0.4 has no `isElectronic`, so `sendToPlatform` ("only applicable when isElectronic=true") is
+    never in a booking: the booking's `issueTo` names us only, with a bill of lading. A platform change needs its own id; ESSD
+    (deprecated) isn't offered. Platforms, carriage modes, air exchange units and facility code lists are in `lib/dcsa/codes.js`
+    (`EBL_SEND_TO_PLATFORM`, `CARRIAGE_MODE`, `AIR_EXCHANGE_UNIT`, `FACILITY_CODE_LIST`), checked against the specs by
+    `tests/dcsa-standards.test.js`. The card on Carrier Booking → Details shows what goes to the parties and to the SI.
+  - **The service contract owner (F1, question 15: B).** `contracts.signed_by_branch_id/_name` ("Signed by" on the contract form,
+    a legal entity checked by the monolith in both contract modes). A Central contract's owner: the signer, else the booking
+    agent's legal entity; a Customer Own contract's: the principal. Only beside a `serviceContractReference`.
+  - **Left out (question 16):** net weight and volume, the universal references, the booking channel reference.
+  - **`REQUEST_FORMAT` 3** (`FORMAT_KEYS[3]`: `documentParties`, `requestedEquipments`): the owner, `issueTo` and
+    `isNonOperatingReefer: false` now go on bookings that didn't change.
+- **Known gaps left:** the demo carrier's Master B/L has no dangerous goods (it can't tie the booking's DG lines to
+  container numbers); R1 credentials; the Medium/Low tickets.
+- **Tests:** `tests/carrier-booking-fixes.test.js` (new, in the chain): B1/B4, B2, B3, L1, L2, the send audit, P1, P2
+  (refused, then sent with "Pick up at"), L4 (confirmed in part); updated `carrier-booking.test.js` (the paint states its
+  facts), `release-audit-0918.test.js`, `house-bl-content.test.js` (sea ports, no contract), `src/utils/houseBlPrint.test.js`
+  (printed sea ports). `cypress/e2e/carrier-booking-fixes.cy.js`: the DG facts, what the carrier received, the banner's
+  update, the roll, L4, L3, L5, the P2 picker, and F1–F4's screens (the container form, the Details card, "Signed by").
+  `tests/booking-request-fields.test.js` (new, in the chain): F1, F2, F5 and the request's format, with a shipment that has none
+  of them sending none. `tests/booking-request-equipment.test.js` (new, in the chain): F1–F4's screens' fields end to end (SOC,
+  non-operating, settings, substitution, arrival window and routing reference, POs, the empty pick-up, "Signed by", the SI's
+  eBL, the VGM's SOC), every body validated against Booking 2.0.4 / eBL 3.0.3 / VGM 1.0. `src/utils/reeferSettings.parity.test.js`.
+
+### 8.60 The CarrierBooking API Hub and the CMA CGM connector (2026-11-27, epic TKT-88BNTD)
+
+- **Why.** The research document "CMA CGM vs DCSA Booking Request" (Claude Doc https://claude.ai/artifact/HAv1rXfpxuTUpDXwSeEzhq, offline
+  copy `documentation/cma-vs-dcsa-booking-request.html`) found CMA CGM's Booking Request API (1.12.0) is CMA's own model, not DCSA. The
+  user took its recommendations on 2026-11-27 ("let's go with your recommendations"): questions 2–6 and 8–10 as recommended; 1 (CMA
+  access) and 7 (Hapag-Lloyd / Maersk specs) stay theirs. Until CMA access exists the connector is tested against a demo CMA CGM.
+- **The rule.** DCSA Booking 2.0.4 stays the one canonical booking: built, validated (`validateOutbound`) and checked against its
+  Conditions for every carrier, as before. A carrier with its own API gets a **connector** (an adapter with `prepareBooking`) that
+  maps it, plus a namespaced, versioned **extension** for what DCSA can't say, kept beside the body, never inside it. The booking's
+  state stays in DCSA terms whatever the carrier answered. Connectors are per carrier AND capability: CMA's booking is its own
+  model, its B/L draft, eBL, T&T and schedules are DCSA. Inside the monolith, behind `lib/carrier-integrations/registry.js`
+  (question 6; the microservices roadmap is complete).
+- **Sign-in (H2, closes the gap review's R1).** `lib/carrier-integrations/auth.js`: `configOf(row)` (the one place a connection's
+  config is built: server.js `carrierIntegrationFor`, routes/carrier-webhooks.js, the DCSA simulator) and `authHeaders(config,
+  { scope, apiKey })`. `carrier_integrations.auth_type` `header` (one fixed header, as before) or `oauth2` (client credentials:
+  `token_url` https or a local http address, `client_id`, `client_secret`, `oauth_scopes`, `oauth_client_auth` basic | post) and
+  `api_key_header` + `api_key`. Tokens kept per connection and scope until a minute before they expire; a concurrent call shares
+  the fetch; a save or delete forgets them. Secrets write-only (`hasClientSecret`, `hasApiKey`). `dcsaCall` and the demo spot
+  adapter use it, so a Hapag-Lloyd OAuth2 connection needs nothing else. `POST /api/carrier-integrations/:id/test-sign-in`.
+- **Extensions (H1).** `lib/carrier-integrations/extensions.js`: `registerExtension({ name: "<carrier>.<api>.v<N>", booking, container,
+  labels })` refuses a schema with an open object; `validatePart(name, part, value)` (a field it doesn't define is refused, by its
+  label); stored in `shipments.carrier_extensions` / `containers.carrier_extensions` (JSON by extension name; business values only:
+  codes a connector can look up never go in). `routes/carrier-extensions.js`: `GET/PUT /api/shipments/:id/carrier-extensions` (the
+  view says which connector, the extension's schema, each container's values, the partner code default; edits as for the booking's
+  other fields, `officeSplit.mayEdit`; locked with the shipment; logged in History).
+- **Kept twice.** `edi_messages.raw_payload` stays the canonical DCSA message; `carrier_payload` + `carrier_format` hold what a carrier
+  with its own API received or answered (`{ method, path, query, body }` out; its answer in). `mapEdiMessage` exposes both.
+- **The hub in routes/edi.js.** `hubInputFor(shipment, adapter, requestPayload)`: the extension's stored values, each container under
+  the DCSA equipment line it falls in (counted from 1 in `requestedEquipments` order, `equipmentLineOf`), the partner code of the
+  customer we book for (`adapter.partnerIdType` on the principal, else the shipper) and `bookingForName`. `hubStatusFor(booking)`: what
+  a connector with no notifications needs to read the state (the state kept, the request reference, what the carrier holds, an
+  amendment not yet answered, a cancellation asked, the carrier's last query and body, the send time). Send, Send update and cancel
+  call `prepareBooking` first (its `problems` refuse with 400 before anything is recorded; its `warnings` go to the screen as
+  `carrierWarnings`); the poll, Check status and the comparison pass `{ status }` to `getBookingStatus`; `applyCarrierState` and the
+  roll detection record `carrierRaw`. A connector's refusal in its answer (`result.rejected`) goes through `applyCarrierState` as
+  REJECTED (source `answer`, message type `booking_answer`), escalation included. `GET /api/shipments/:id/carrier-booking/preview`
+  runs the same checks without sending (the research document: "the operator sees the list before sending").
+- **The CMA connector (H3–H5), `lib/carrier-integrations/cmacgm/`**, adapter key `cmacgm-bookingrequest-v1`:
+  - `extension.js`, `cmacgm.bookingrequest.v1` v1: booking `behalfOf`; per container `imdgAmendment`, `dangerousGoods[{ unNumber,
+    variation, comment }]`, `reefer { ventilatedOpenPercentage, comment }`, `emptyPickup { meanOfTransport, inlandOperatorName }`,
+    `outOfGaugeDetails`. Value-added services and remarks left out (question 5).
+  - `mapper.js` (pure): `lookupsNeeded`, `buildCmaBooking(dcsa, input, refs)` → `{ body, query, extension, warnings, problems }`.
+    Haulage: SD → Carrier/Door (the door's address, the shipper's contact, the earliest positioning as `collectionDate`; a mode of
+    truck, rail or barge required), a PRE away from a door → Carrier/Ramp, else Merchant/Port. Parties: SHP, CEE, N1 → NOT, N2 → NO2,
+    our booking agent as 3BA; `behalfOf` required (question 4: CargoDesk books as a third party). One CMA cargo line per DCSA
+    equipment line (the containers of a line must agree on their CMA values). CMA's rules: HZ1/HZ2 by construction, HZ3 (amendment,
+    UN number, PSN, both weights), HZ4, SOC_ERR, EPU_ERR (empty pick-up only with merchant haulage: else dropped with a warning),
+    reefer −40..30 °C, CO₂/O₂ ≤ 20 %, dehumidity ≥ 55 % (= DCSA's humidity set point, question 9), no CO₂/O₂ with open vents, open
+    vents need the percentage (question 10). Every DCSA value CMA can't take is a warning, never sent.
+  - `schema.js`: CargoDesk's own closed JSON Schema of the request it sends (CMA's OpenAPI files state no licence: not copied into this
+    public repository); `tests/cmacgm-spec-drift.test.js` downloads CMA's current file and fails on a field gone, a changed type or a
+    new required field (skipped offline).
+  - `client.js`: each API under the gateway (`/shipping/bookingrequest/v1`, `/shipping/shipment/v3`, `/referential/location/v3`,
+    `/referential/shipping/company/v1`, `/commercial/customer/partner/v1`), its scope or the KeyId key; look-ups cached 24 h:
+    shipping company by SCAC, location by UN/LOCODE (more than one → refused, question 8), `behalfOf` checked against the customers
+    we may book for. CMA's packaging list has no UN/ECE Rec 21 field: `goodsPackaging` is left out (optional).
+  - `status.js` (pure): `GET /shipments/{ref}` → DCSA: 404 PRC_BKG = still received; Confirmed / Draft BL / Final BL issued =
+    CONFIRMED; Cancelled = CANCELLED (we withdrew), CANCELLATION_CONFIRMED (we asked, confirmed), else REJECTED / DECLINED. No
+    amendment status at CMA: AMENDMENT_RECEIVED until the shipment shows the amendment's containers (and voyage), then CONFIRMED.
+    Journey legs → `transportPlan`, equipment → `confirmedEquipments`, so Requested vs Carrier, L1 and L4 work unchanged.
+  - `index.js`: 201 → CMA's `bookingReference` as the request reference, its allocation check and messages as `carrierNotes`; 202 →
+    `cma-ecr:<our reference>`, found later in the contract's bookings (`GET /agreements/{ref}/shipments`, scope
+    `shipmentlist:read:be`); AC2/AC5/AC7 → rejected; cancel `PUT …/cancellation?reason=&behalfOf=`; no amendment withdrawal, no
+    notifications (`verifyCallback` false).
+- **The DG net weight.** CMA requires it (HZ3_ERR) and CargoDesk didn't record it: `netWeightKg` in `containers.dg_details`
+  (`lib/dangerous-goods.js` = `src/utils/dangerousGoods.js`), sent as DCSA `netWeight` (Booking 2.0.4, SI/TD and eBL issuance 3.0.3
+  all define it); the booking sums it across a line's containers only when every one states it.
+- **The partner code (H6).** Customer identifier type "CMA CGM partner code" → `lib/dcsa/parties.js` identifyingCodes `{ ZZZ, "CMA CGM
+  partner code" }`.
+- **The demo CMA CGM (H7).** `lib/cma-simulator/` under `/cma-sim` (on wherever the DCSA demo carrier is): token service, booking
+  requests, shipment API, the reference lists; CMA's documented rules checked on its own, not through the mapper; tables
+  `cma_sim_bookings`, `cma_sim_config` (client credentials and key made once). `routes/cma-simulator.js`: Test Tools
+  `GET /api/test-tools/cma-sim/status`, `POST|DELETE …/connect` (admin: the CMDU connection to the demo; never over a CMDU connection
+  of its own), `GET …/bookings`, `POST …/bookings/:ref/confirm|cancel` (then polled at once, `ctx.pollCarrierBooking`),
+  `POST …/next-answer`.
+- **Screens (H8, built 2026-12-01, mockup https://claude.ai/code/artifact/77800e4c-c55a-49cf-96ad-cba0bcb859b2; the user's three
+  answers "as recommended"):**
+  - Master Data → Carrier Integrations in Trade Horizon Next (`src/pages/mdm/MdmCarrierIntegrationsPage.jsx`): the connector, the
+    address, how CargoDesk signs in (one fixed header, or OAuth2 client credentials with Basic or the form body), an API key, "Used
+    for" limited to what the connector can do (`GET /api/carrier-integrations/adapters/details`: carrierName, ownApi, capabilities,
+    notifications; the CMA connector declares `capabilities: ["booking"]`), no webhook secret for a carrier with no notifications,
+    Test sign-in, a Sign-in column. Secrets stay write-only.
+  - Carrier Booking → Details: the "CMA CGM booking details" fold (`src/components/shared/CarrierExtensionFold.jsx`). Decision 1: per
+    equipment line, as the request groups the containers (`GET …/carrier-extensions` now returns `lines`, from `ctx.bookingLinesFor`
+    in routes/edi.js); one edit writes every container of the line. Decision 2: the empty pick-up's operator is the Pickup service's
+    trucker (`vendor_name`) unless typed (`input.emptyPickupOperatorDefault` in the mapper); the empty's fields show only with
+    merchant haulage at origin. The partner code: from the principal's (else the shipper's) identifiers, or typed for one booking,
+    with "Add it to <customer>". Vents %, the IMDG amendment and DG notes, out-of-gauge sizes where they apply.
+  - "Before you send" (`src/components/shared/BeforeYouSend.jsx`). Decision 3: always on the Details page beside Send Booking Request
+    for a carrier with its own API (Send lives there); needed items (Send waits for none), what the carrier has no field for, what
+    it may ask about, and the carrier's request beside the DCSA booking (the preview now returns `dcsaRequest`). After sending, the
+    carrier's reference and first notes.
+  - The DG facts panel takes the net weight; Customers → Identifiers lists "CMA CGM partner code"; Test Tools has a "Demo CMA CGM"
+    tab (`src/pages/CmaCarrierPanel.jsx`: connect, the next answer, confirm, on another voyage, fewer containers, turn down); the
+    message list switches between the DCSA message and what the carrier received (`EdiMessageList`). Test Tools and Carrier
+    Integrations are Trade Horizon pages (App.jsx `horizonPage`).
+- **Tests:** `tests/cmacgm-connector.test.js` (in the chain): the document's example field for field, CMA's rules, the status mapping,
+  the extension schema, OAuth2 (Basic, form body, per scope, a refused client), and against the demo: refused until stated, the
+  preview, sent and kept twice, received, confirmed, a roll, an amendment, a cancellation, AC5_ERR, the 202 path.
+  `tests/cmacgm-spec-drift.test.js` (in the chain). `src/utils/dangerousGoods.parity.test.js` (the net weight).
+
+### 8.61 Booking 2.0.4's state transition diagram, checked use case by use case (2026-12-01)
+
+The user: "check this DCSA diagram and ensure that we have no gaps in the carrier booking process" (DCSA's Booking 2.0.4 State
+Transition Diagram: 14 use cases; booking, amendment and cancellation states). Each use case against CargoDesk:
+
+| UC | DCSA | CargoDesk |
+|---|---|---|
+| 1 | Submit booking request → RECEIVED | Send Booking Request (`validateOutbound` + Conditions first) |
+| 2 | Carrier asks for an update → PENDING_UPDATE (from RECEIVED, UPDATE_RECEIVED, and again from PENDING_UPDATE) | Banner, High task, no-answer time again from the update (L2). **Fixed:** a second ask while still PENDING_UPDATE was dropped (no state change) |
+| 3 | Submit updated request (PUT) from RECEIVED, PENDING_UPDATE, UPDATE_RECEIVED → UPDATE_RECEIVED | Send update to carrier on a Pending booking |
+| 4 | Reject → REJECTED | Rejected, space freed, escalation |
+| 5 | Confirm → CONFIRMED (also again from CONFIRMED, with changes) | Confirmed, booking number, space, milestone, Requested vs Carrier; a re-confirmation that moves the booking = the carrier's change (L1) |
+| 6 | Carrier asks to amend → PENDING_AMENDMENT (again from PENDING_AMENDMENT) | As UC2 (L2). **Fixed:** the repeated ask |
+| 7 | Amendment (shipper, consignee or endorsee) → AMENDMENT_RECEIVED; a new one replaces a waiting one (the PUT's "co-exist until a new amendment") | Send update to carrier on a Confirmed booking, export side. **Fixed:** note (*), only while the Master B/L is DRAFT, ISSUED or PENDING_SURRENDER_FOR_AMENDMENT (`AMENDABLE_TD`). **Not now (the user, 2026-12-01):** the consignee or endorsee (the import side) can't amend; long run, TKT-0CMWR9 |
+| 8 | Process amendment → AMENDMENT_CONFIRMED (replaces the booking) / AMENDMENT_DECLINED | Confirmed: the comparison, drift and space follow the amendment; declined: the amendment message marked declined, the carrier holds the request before it |
+| 9 | Cancel amendment → AMENDMENT_CANCELLED | Withdraw the amendment (L5), export side |
+| 10 | Decline → DECLINED, with AMENDMENT_DECLINED when an amendment waits | Rejected, space freed, escalation. **Fixed:** with an amendment waiting the booking stayed Confirmed (only one changed state was read) |
+| 11 | Shipper cancels the request → CANCELLED | Cancel before confirmation: cancelled at once |
+| 12 | Completed → COMPLETED (only when the TD is surrendered for delivery, or an issued sea waybill) | **Fixed:** closed: Send update and Cancel refused (409, saying why), the 15-minute poll stops. **Not done:** a real carrier's COMPLETED isn't checked against the Master B/L's state |
+| 13 | Shipper cancels a confirmed booking → CANCELLATION_RECEIVED | Cancel on a Confirmed booking: waits for the carrier. **Fixed:** an update or amendment while it waits is refused |
+| 14 | Process cancellation → CANCELLATION_CONFIRMED + CANCELLED + AMENDMENT_CANCELLED / CANCELLATION_DECLINED | Cancelled (spot fee if any) / stays Confirmed, can be asked again |
+
+- **`applyCarrierState` (routes/edi.js).** The status follows every state that changed: REJECTED/DECLINED → Rejected, CANCELLED or
+  CANCELLATION_CONFIRMED → Cancelled, CONFIRMED on Created/Pending → Confirmed. It used to follow only the first of
+  cancellation, amendment, booking. The label names what matters most: a final booking state (REJECTED, DECLINED, CANCELLED,
+  COMPLETED), then the cancellation, then the amendment, then the booking. A repeated ask is recognised by a feedback message
+  differing from the one kept (a retried notification or a poll carries the same one, and isn't recorded twice).
+- **Send update / cancel (routes/edi.js).** COMPLETED (in `carrier_state`) refuses both; `cancellation_requested` /
+  CANCELLATION_RECEIVED refuses an update; on a Confirmed booking the latest MASTER transport document must be in `AMENDABLE_TD`
+  (or none yet). The poll sweep skips a booking whose carrier state is COMPLETED.
+- **The demo carrier (lib/dcsa-simulator).** It now plays every path. `requestUpdate` and `requestAmendment` work again while
+  still pending. `decline` also declines a waiting amendment and restores the request. `confirmCancellation` sets CANCELLED
+  and AMENDMENT_CANCELLED with CANCELLATION_CONFIRMED. A Master B/L surrendered for delivery completes its booking
+  (`completeBooking`, from the SI's `carrierBookingReference`s).
+- **CMA CGM (§8.60).** CMA's API has no PENDING_UPDATE, PENDING_AMENDMENT, UPDATE_RECEIVED, COMPLETED or amendment decline, so
+  UC2, UC6, UC8 decline and UC12 never arrive from it.
+- **Decided by the user (2026-12-01):**
+  - Amendments by the consignee or endorsee, the import side (UC7, UC9): not for now, a nice-to-have for the long run
+    (TKT-0CMWR9, Backlog).
+  - The screens: built with the carrier connection errors (§8.62): a completed booking shows "Completed by <carrier>" and no
+    booking actions; Send update shows only what the server accepts.
+  - DECLINED reads "rejected" on the booking, like REJECTED.
+- **Test:** `tests/dcsa-booking-states.test.js` (in the chain): UC2 and UC6 twice; UC10 with an amendment waiting; UC13 → UC14
+  with an amendment waiting; the note (*) on an approved and an issued Master B/L; UC12 after surrender for delivery.
+
+### 8.62 Carrier connection errors, the carrier health check and the archive (2026-12-01/02, story TKT-CDKTEN)
+
+The user, answering how a completed booking should look: "I would add a dedicated error status there to give the users clarity
+without having to bombard the support team with tickets of a functionality to which they have no control over. The error should
+have details explaining exactly what went wrong - timeouts, connection rejection, invalid credentials etc." Then: an error code the
+admin can trace in the server logs, the user told briefly what didn't work; a health check; Send update only when something changed
+(B5 folded in); records archived after 90 days and kept forever, and readable again. Mockup
+https://claude.ai/code/artifact/da469eb5-2a56-4dd6-9303-20e383ddf128 (version 2); every question answered "as recommended".
+
+- **Cause codes (`lib/carrier-integrations/call-errors.js`, pure).** `failureOf` classifies a failed call: CARRIER-TIMEOUT (no answer
+  in time; received "maybe"), CARRIER-UNREACHABLE (refused, not found, certificate; the network code instead of "fetch failed"),
+  CARRIER-AUTH (sign-in refused, 401/403, a missing secret), CARRIER-REFUSED (the carrier read it and refused it, with its words),
+  CARRIER-DOWN (5xx, 429), CARRIER-BAD-ANSWER (an answer that doesn't follow the spec). The HTTP layers attach it as `failure`:
+  `dcsa-http.js`, `cmacgm/client.js`, `auth.js` (the token service); `CARRIER_CALL_TIMEOUT_MS` (default 15000) sets the timeout.
+  A message CargoDesk refuses before sending (`invalid`) is not a connection error.
+- **The record (`lib/carrier-connections.js`, `ctx.carrierConnections`).** `failed()` writes `carrier_call_errors` under a new
+  reference (CE- and six letters and digits without 0/O/1/I; decision 1), or counts one more try on the same open failure (same
+  shipment, area, operation and code); logs one line starting with the reference (`ERROR carrier-call ref=… code=… carrier=…
+  connector=… op=… shipment=… http=… ms=… detail=…`, never a secret); updates `carrier_connection_health`. `worked()` settles the
+  area's open failures and marks the connection healthy. Areas: booking (request, update, amendment, cancellation, status check), si,
+  vgm (decision 7), health. Wired in routes/edi.js (send, update, cancel, `pollCarrierBooking`), routes/shipping-instructions.js and
+  routes/shipments.js (`sendVgm`).
+- **What the user sees.** `GET /api/shipments/:id/carrier-connection?area=` → the open failure's brief (title, brief, fix, words only
+  where they help, the reference) and a known problem on the connection. `ConnectionLine.jsx` on Carrier Booking → Details and
+  Review, Shipping Instructions and the VGM page; beside the booking's DCSA status, never in it. A refused update, cancellation, SI or
+  VGM answers 502 with `connectionError` and an error naming the reference.
+- **Health (decisions 4–6).** Failing after two failures in a row, one admin alert until it works again, then a "works again" note
+  (`GET /api/carrier-connection-health`, `/alerts`; the bell, admins). `POST /api/carrier-connection-health/:key/check` signs in and
+  asks for a booking that can't exist (`healthCheck` in both connectors; 404 = reached). An idle connection is checked every 30
+  minutes. During a known outage (AUTH or UNREACHABLE) Booking & Review turns Send update and Cancel off and offers Check again.
+  System Health has a Carriers group. (Not under `/api/carrier-connections/`: that path is how a carrier is connected.)
+- **The admin's lookup.** `GET /api/carrier-call-errors?ref=` (admins): the whole record, live or archived, with the log line;
+  `?limit=` the latest. Carrier Integrations → Connection errors (`ConnectionErrorsPanel.jsx`) with the six codes.
+- **B5, a booking request that times out.** The booking is Pending `send_unknown` ("Waiting to hear from <carrier>"); Send again is
+  refused for 30 minutes (decision 3, 409 WAITING_FOR_CARRIER), then only with `resendAfterTimeout` (409 DUPLICATE_RISK otherwise;
+  the screen asks first). A DCSA carrier's later notification names a request reference CargoDesk never got: the webhook reads that
+  booking (GET), and its CR reference names the waiting shipment (`adoptTimedOut`, routes/carrier-webhooks.js). CMA CGM: kept under
+  `cma-ecr:<shipment>`, found by the status check in the contract's bookings.
+- **Send update only when something changed.** 409 NOTHING_CHANGED unless "Changed since sent" finds a change (for a carrier with its
+  own API also its own fields: "<carrier> details"), or the carrier asked (PENDING_UPDATE / PENDING_AMENDMENT) or changed the booking
+  since our last request (`unchangedSendAllowed`). Not checkable (an old request) → not held back. Review's button follows the same
+  rule and says why it's off.
+- **Out-of-order notifications (found while testing, fixed).** A carrier notification older than the newest applied (CloudEvent
+  `time` vs `carrier_bookings.carrier_event_time`) is acknowledged and ignored; the demo carrier stamps `time` with the state's own
+  time. A late "cancellation received" no longer undoes a "cancellation confirmed".
+- **The archive (`lib/archive.js`).** The user: archive after 90 days, keep forever, pull back whenever needed. A database of its own
+  (`ARCHIVE_DATABASE_URL`, else pglite in `pgdata-archive/`, same lock as lib/db.js; closed in `gracefulShutdown`; ignored by git and
+  Docker; back it up with the live one; docker-compose `MONOLITH_ARCHIVE_DATABASE_URL`). `archived_records` is append-only: `put`
+  (idempotent), `get`, `find`, `ids`, `move` (copy, read back, then delete from the live table, in batches). Only the connection
+  errors are archived (decision 8), daily and by `POST /api/archive/carrier-call-errors/run` (admins; under 90 days only outside
+  production). The lookup reads both.
+- **Test Tools.** The DCSA demo carrier's next booking answer: no answer in time, or its system down
+  (`POST /api/test-tools/dcsa-sim/next-answer`); the demo CMA CGM's: TIMEOUT, 503.
+- **Tests:** `tests/carrier-connection-errors.test.js` (in the chain); `tests/cmacgm-connector.test.js` (the CMA timeout);
+  `src/pages/CarrierConnectionScreens.test.jsx`, `src/utils/bookingBanner.test.js`, the Details page test.
+
 ## 9. Data Flow Diagrams
 
 The four diagrams in this section (shipment creation with auto-screening; contract recalculation;
@@ -5489,7 +5959,7 @@ because the host sets it and the Cypress binary then starts as plain Node and fa
 | ~~M9~~ | ~~ShipmentDetailPage section nav has no shared source of truth~~ | **RESOLVED** — see §8.11, `shipmentSections.js`. |
 | ~~M10~~ | ~~Two unrelated "document" systems~~ | **RESOLVED v0.65.0** (unchanged from last review). |
 | M11 | **Trade Horizon has two independent `HZ` token objects** (`shipmentDetailTheme.js` and `DashboardPage.jsx`) that must be kept visually consistent by hand, with two matching `apply…Theme` functions to call from `App.jsx` | Open (v0.91.5). Each edit to a shared token (a pill colour, a shadow) has to be made twice; nothing checks they haven't diverged. Consolidating them is a small refactor but was out of scope for a theming pass. |
-| M12 | **Non-portaled `position: fixed` dropdowns inside glass cards** — `CommodityCombobox`, `PortCombobox`, `CarrierCombobox` still position from viewport coordinates | Open (v0.91.5). Same defect class as the Equipment Type and HS Code dropdowns that were just fixed with portals (§4). Not checked individually inside a glass card; the defect follows from how the CSS containing block works, so any placement under a `backdrop-filter` ancestor should be assumed affected until verified. **Update (v0.91.6): the same defect hit modals.** `ShipmentHeaderBar` rendered its Loop route, compliance, contract-mismatch and tracking-link modals and its Messages/Tickets drawers *inside* `#shphdr`, which has `backdrop-filter`; the overlay shrank to the header card and the Loop modal's × sat off the top of the screen, so it could not be closed. All overlays now render as siblings of the card (`ShipmentHeaderBar.test.jsx` guards it). A static scan of every component's JSX for a `<Modal>` or `position: fixed` element nested inside an element styled with `backdropFilter`/`filter`/`transform` finds no other same-component case; an overlay reached through a child component is not covered by it, so the rule stands: never render an overlay inside such an element. **Update (2026-10-21): `DatePicker` was a live case.** Its calendar was not on this list, and the SI Cutoff picker sits directly in a glass card on the Shipping Instructions page, so the calendar opened at the bottom-right of the screen. It now portals to `<body>` (checked in a real browser: it opens 6px under the field, a day click picks it, an outside click closes it). The full list still unportaled is `CommodityCombobox`, `PortCombobox`, `CarrierCombobox`, `CustomerCombobox`, `OfficeCombobox` and `ActionMenu`. A static scan finds none of them placed directly inside a glass card today: where a page has both, the dropdown is in a modal rendered outside the card. |
+| M12 | **Non-portaled `position: fixed` dropdowns inside glass cards** — `CommodityCombobox`, `PortCombobox`, `CarrierCombobox` still position from viewport coordinates | Open (v0.91.5). Same defect class as the Equipment Type and HS Code dropdowns that were just fixed with portals (§4). Not checked individually inside a glass card; the defect follows from how the CSS containing block works, so any placement under a `backdrop-filter` ancestor should be assumed affected until verified. **Update (v0.91.6): the same defect hit modals.** `ShipmentHeaderBar` rendered its Loop route, compliance, contract-mismatch and tracking-link modals and its Messages/Tickets drawers *inside* `#shphdr`, which has `backdrop-filter`; the overlay shrank to the header card and the Loop modal's × sat off the top of the screen, so it could not be closed. All overlays now render as siblings of the card (`ShipmentHeaderBar.test.jsx` guards it). A static scan of every component's JSX for a `<Modal>` or `position: fixed` element nested inside an element styled with `backdropFilter`/`filter`/`transform` finds no other same-component case; an overlay reached through a child component is not covered by it, so the rule stands: never render an overlay inside such an element. **Update (2026-10-21): `DatePicker` was a live case.** Its calendar was not on this list, and the SI Cutoff picker sits directly in a glass card on the Shipping Instructions page, so the calendar opened at the bottom-right of the screen. It now portals to `<body>` (checked in a real browser: it opens 6px under the field, a day click picks it, an outside click closes it). The full list still unportaled is `CommodityCombobox`, `PortCombobox`, `CarrierCombobox`, `OfficeCombobox` and `ActionMenu`. A static scan finds none of them placed directly inside a glass card today: where a page has both, the dropdown is in a modal rendered outside the card. **Update (2026-11-25): `CustomerCombobox` portals to `<body>`** (the leg's "Pick up at" puts it in the Route legs card; checked in Edge by `carrier-booking-fixes.cy.js`). |
 | M13 | **Two implementations of the list-endpoint filter/sort/search/page logic** — `routes/shipments.js` (inline, comma-joined params) and `lib/tableQuery.js` (repeated params) | Open (v0.91.5). Deliberate for now: the shared module was proven on Quotes first. Migrating Shipments would remove the drift risk and the wire-format inconsistency, at the cost of touching the app's most heavily used route. |
 | M14 | **Five of six seeded loop codes have unverified port lists** (AL5, ME9, PL2, PL7, TP3) | Open (v0.91.5). Only AL1 was checked against a public rotation. The others show a plausible, correctly directional structure but are illustrative until researched. |
 | M15 | **Gaps in the new finance integrations (§8.28–§8.29)**, found by reading the code on 2026-09-29. Only the first three were known when the features shipped; none is verified live. (a) **Reverse-charge purchases are not self-assessed**: the VAT Liability report shows their base amount only, because a reverse-charged line carries no rate. (b) **Consolidated statements carry no VAT**. (c) **GL Export posts no VAT lines**: revenue and cost are exported net, with nothing to VAT control accounts. (d) **Statement-billed revenue never reaches GL Export, the VAT Liability report or FX Revaluation**: all three read only `shipment_documents`, and a statement lives in `customer_statements`. (e) **Statement eligibility is one-directional** — confirmed by reading, not reproduced live: a statement excludes lines already on an issued per-shipment invoice, but `generateInvoices()` bills every SELL line on the shipment and `POST /api/shipments/:id/documents/generate` never reads `customer_statement_lines`, so a statement-billed line goes onto the next per-shipment invoice too. (f) **A GL export run is not atomic**: `runGlExport` marks the rows and inserts the batch in separate statements with no transaction, and it has no lock. Two concurrent runs could both select the same unexported rows. (g) **Statement reads ignore shipment scope**: `GET /api/customer-statements`, `/:id`, `/:id/download` and `/eligible-lines` have only the global login check, with no `applyShipmentAccessFilter`. An office- or lane-scoped user, viewer included, can list and download every statement and query any customer's billable lines company-wide. This is the same class as TKT-Z6C81S (carrier invoices). Showing Statements to every role in the navigation is deliberate (`financialsNav.js`); the missing scope is not. | Epic **TKT-XV4UHD** — **all seven closed 2026-09-30** (after v0.91.9, unreleased). Bugs (§8.28): (g) TKT-6T97DY, (e) TKT-2F19XD, (f) TKT-OBCQH7. (g) and (e) were reproduced live first; (f) can't happen on the dev pglite database, so a unit test interleaves two runs. Stories (§8.29): (b) TKT-1E55AR, (d) TKT-02776W, (a) TKT-MQAXQX, (c) TKT-AEPGWA. The follow-ups found on the way were fixed the same day at the user's request (§8.29, TKT-1V9GYU): receivables are gross and confirmed statements count as receivables; issued invoices and credit notes can't be deleted, sent back to draft or re-confirmed after voiding; and a shipment that billed its customer can't be deleted. |
@@ -6139,6 +6609,25 @@ here:
 empty, through `ctx.resolveShipmentOffices`: `POST /api/shipments` (an empty EMO or IMO) and `POST /api/quotes/:id/convert`
 (the side the quote's office doesn't cover). Neither ever replaces an office that was sent.
 
+**Added 2026-11-24 (the carrier booking fixes, §8.59).** No new timer or sweep.
+
+- **`carrierChangedConfirmation`** (routes/edi.js, inside `applyCarrierState`). Trigger: a notification or the 15-minute poll
+  carrying the same three DCSA states for a Confirmed booking. Records a changed confirmation once; idempotent, since the
+  next run compares with the confirmation it kept.
+- **`ctx.carrierTasks.open/close`** (routes/edi.js). Opens `carrier_booking_update_required` (PENDING_UPDATE /
+  PENDING_AMENDMENT) or `carrier_booking_changed` (a counted L1 change) through `ensureOpsTicket`; closes it through
+  `resolveOpsTickets` on the carrier's next answer, Send update, the cancellation, a new request, accepting the carrier's
+  version or a `changed` escalation. One open task per booking (`carrier_bookings.carrier_task`).
+- **Send update after PENDING_UPDATE** clears `carrier_bookings.decided_at` and sets `requested_at`, so `sweepNoAnswer`
+  measures the carrier's silence from the update.
+- **`runBookingDriftSweep()`** (routes/edi.js, L3). Every 30 minutes, and on `POST /api/carrier-bookings/drift-sweep` (admin),
+  over Pending/Confirmed bookings of open, non-imported shipments: rebuilds each request and stores `carrier_bookings.drift`.
+  It reads only; it never sends anything to a carrier. `GET …/carrier-booking/drift` does the same for one booking.
+- **An amendment the carrier declines** marks the amendment's outbound message `declined` (inside `applyCarrierState`).
+- **`carrier_bookings.confirmed_teu`** (2026-11-25, L4) is written wherever `applyCarrierState` keeps the carrier's
+  confirmation (and reset by a new request); when it changes, `recomputeSpacePool(shipmentId)` runs, so the pool's badges
+  count what the carrier confirmed.
+
 ---
 
 ## Appendix A — Codebase Metrics (measured directly, 2026-08-13)
@@ -6176,3 +6665,17 @@ cover that release's trade-lane override authorization model and grace-window de
 (a) the next major structural change (a new microservice extraction, a routing framework
 change, a data-store migration) or (b) six months from the 2026-08-13 full pass — whichever is
 sooner, so this doesn't repeat a 39-release gap.*
+
+**Added 2026-12-02 (carrier connection errors and the archive, §8.62).**
+
+- **`ctx.carrierConnections.failed()` / `worked()`** (lib/carrier-connections.js). Triggered by every carrier call that goes or
+  fails: booking request, update, cancellation, status check (incl. the 15-minute poll), Shipping Instructions, VGM, the
+  connection check. Writes `carrier_call_errors` (or one more try on the same open failure) and `carrier_connection_health`; the
+  second failure in a row marks the connection failing (one admin alert). A later call that works settles the area's failures.
+- **The idle connection check** (lib/carrier-connections.js `start`). Every 30 minutes, for a connection with no call in that time:
+  sign in and ask for a booking that can't exist. Same records as above.
+- **The archive move** (lib/carrier-connections.js `archiveOld` → lib/archive.js `move`). Daily (first run 10 minutes after start)
+  and `POST /api/archive/carrier-call-errors/run`: connection errors older than 90 days are copied to the archive database, read
+  back, then deleted from the live table. Idempotent: an archived record is never written twice; a record not read back stays live.
+- **`adoptTimedOut`** (routes/carrier-webhooks.js). Triggered by a booking notification naming a request reference CargoDesk doesn't
+  hold: a booking waiting after a timeout whose carrier booking carries our CR reference takes that reference.

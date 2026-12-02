@@ -8,6 +8,13 @@
 import { fmtCurr, _esc, _invShell, partyByRole, buildFreightInvoiceHtml, buildLoadingPlanHtml, buildHaulagePlanHtml, fmtHaulageTime } from "./invoiceGenerator";
 import { freightTermOf } from "./paymentTerms";
 
+// The sea legs’ ports on every printed “Port of Loading” / “Port of Discharge” (send audit, 2026-11-24): GET /api/shipments/:id
+// gives seaPol/seaPod (lib/sea-route.js) beside pol/pod, the route’s first and last leg — a Pick-up leg printed the pick-up
+// town as the port of loading. The shipment’s own pol/pod when not given (a list row, a test).
+const polOf = sh => (sh.seaPol ? { code: sh.seaPol, name: sh.seaPolName || "" } : { code: sh.pol, name: sh.polName || "" });
+const podOf = sh => (sh.seaPod ? { code: sh.seaPod, name: sh.seaPodName || "" } : { code: sh.pod, name: sh.podName || "" });
+const portLine = p => `${_esc(p.code || "")}${p.name ? " · " + _esc(p.name) : ""}`;
+
 const DOC_TYPES = [
   { code: "BL01", label: "Bill of Lading" },
   { code: "MB01", label: "Master Bill of Lading" },
@@ -98,8 +105,8 @@ const buildCommercialInvoiceHtml = ({ shipment: sh, invNumber, invDate, notes, c
 
   const detailItems = [
     ["Shipment ID", sh.id], ["B/L Number", sh.blNumber || "—"],
-    ["Origin (POL)", `${sh.pol}${sh.polName ? " · " + sh.polName : ""}`],
-    ["Destination (POD)", `${sh.pod}${sh.podName ? " · " + sh.podName : ""}`],
+    ["Origin (POL)", portLine(polOf(sh))],
+    ["Destination (POD)", portLine(podOf(sh))],
     ["Carrier", sh.carrierCode || "—"],
     ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).join(" / ") || "—"],
     ["Incoterm", sh.incoterm || "—"],
@@ -188,11 +195,11 @@ const buildBillOfLadingHtml = ({ shipment: sh, invNumber, invDate, notes, contai
   const onBoard = houseBl ? houseBl.shippedOnBoard !== false : true;
   const statementDate = onBoard ? houseBl?.onBoardDate : (houseBl?.receivedDate || invDate);
   // Freight is payable where it is earned: prepaid at the port of loading, collect at discharge.
-  const payableAt = freightTermOf(sh.freightTerms) === "COL" ? (sh.podName || sh.pod) : (sh.polName || sh.pol);
+  const payableAt = freightTermOf(sh.freightTerms) === "COL" ? (podOf(sh).name || podOf(sh).code) : (polOf(sh).name || polOf(sh).code);
   const fcl = (sh.movementType || "FCL") !== "LCL";
   // The carriage (gap G16): the first sea-going vessel, any transshipment onto later vessels, and the
   // pre-/on-carriage when the carrier does it. Without routing, the shipment's own vessel.
-  const vessels = routing?.vessels?.length ? routing.vessels : [{ vessel: sh.vessel, voyage: sh.voyage, pol: sh.pol, pod: sh.pod }];
+  const vessels = routing?.vessels?.length ? routing.vessels : [{ vessel: sh.vessel, voyage: sh.voyage, pol: polOf(sh).code, pod: podOf(sh).code }];
   const first = vessels[0] || {};
   const transshipments = vessels.slice(1).map(v => `at ${_esc(v.pol)} on ${_esc(v.vessel)} / ${_esc(v.voyage)}${v.role === "MOTHER" ? " (mother vessel)" : ""}`);
   const carriageBy = by => ({ TRUCK: "Truck", RAIL: "Rail", BARGE: "Barge", VESSEL: "Vessel" }[by] || by);
@@ -206,7 +213,7 @@ const buildBillOfLadingHtml = ({ shipment: sh, invNumber, invDate, notes, contai
   const terms = (sh.freightTerms || "Prepaid").toUpperCase();
   const placeOfIssue = issuer?.placeName
     ? `${_esc(issuer.placeName)}${issuer.unlocode ? ` (${_esc(issuer.unlocode)})` : ""}`
-    : _esc(sh.pol || "—");
+    : _esc(polOf(sh).code || "—");
   const rows = containers.length === 0
     ? `<tr><td colspan="7" style="text-align:center;color:#9ca3af;padding:16px">No containers recorded</td></tr>`
     : containers.map(c => `<tr>
@@ -263,9 +270,9 @@ const buildBillOfLadingHtml = ({ shipment: sh, invNumber, invDate, notes, contai
         ...(routing?.preCarriageBy ? [["Pre-carriage By", _esc(carriageBy(routing.preCarriageBy))]] : preCarrier ? [["Pre-carriage By", _esc(preCarrier.customerName)]] : []),
         ["Place of Receipt", _esc(sh.placeOfReceipt || "—")],
         ["Ocean Vessel / Voyage", [first.vessel, first.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
-        ["Port of Loading", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
+        ["Port of Loading", portLine(polOf(sh))],
         ...transshipments.map((t, i) => [transshipments.length > 1 ? `Transshipment ${i + 1}` : "Transshipment", t]),
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Discharge", portLine(podOf(sh))],
         ...(routing?.onCarriageBy ? [["On-carriage By", _esc(carriageBy(routing.onCarriageBy))]] : []),
         ["Place of Delivery", _esc(sh.placeOfDelivery || "—")],
         ["ETD", sh.etd ? new Date(sh.etd).toLocaleDateString("en-GB") : "—"],
@@ -407,9 +414,13 @@ const _partyDetails = door => {
 const _doorBlock = (door, which) => {
   if (!door) return "";
   const origin = which === "origin";
-  const title = origin ? "Carrier's pick-up at the shipper's door · receipt: store door (SD)" : "Carrier's delivery to the consignee's door · delivery: store door (SD)";
+  // A door of someone else's (the leg's "Pick up at" / "Deliver at", 2026-11-25): named in the title; DCSA sends no contact
+  // for a place, so its contact is printed as ours only.
+  const other = door.atParty === false && door.customerName;
+  const title = other ? `Carrier's ${origin ? "pick-up at" : "delivery to"} ${_esc(door.customerName)} · ${origin ? "receipt" : "delivery"}: store door (SD)`
+    : origin ? "Carrier's pick-up at the shipper's door · receipt: store door (SD)" : "Carrier's delivery to the consignee's door · delivery: store door (SD)";
   if (!door.location) return `<div class="shp-block" style="border:2px solid #dc2626"><div class="block-label" style="color:#dc2626">${title}</div>
-    <div style="font-size:12px;color:#dc2626">The address or the contact is missing on the customer profile: the request can't be sent until it's added.</div></div>`;
+    <div style="font-size:12px;color:#dc2626">The door's address is missing or doesn't match the leg's place: the request can't be sent until it's corrected.</div></div>`;
   const loc = door.location;
   const positioning = Object.entries(door.positioning || {}).map(([type, at]) => `${_esc(type)} · ${_esc(fmtHaulageTime(String(at).slice(0, 16)))} (${_esc(String(at).slice(19) || "local")})`).join("<br>");
   return `<div class="shp-block" style="border:2px solid #0f766e;background:#f0fdfa"><div class="block-label" style="color:#0f766e">${title}</div>
@@ -417,7 +428,7 @@ const _doorBlock = (door, which) => {
       <div><div class="detail-key">${origin ? "Place of receipt" : "Place of delivery"}</div><div class="detail-val">${_esc(loc.locationName || "—")}</div>
         <div style="font-size:11px;color:#4b5563">${[..._doorAddressLines(loc), loc.UNLocationCode].filter(Boolean).map(_esc).join("<br>")}</div></div>
       ${origin ? `<div><div class="detail-key">Containers positioned</div><div class="detail-val">${positioning || "No time in the Loading plan"}</div></div>` : "<div></div>"}
-      <div><div class="detail-key">Contact at the door</div><div class="detail-val">${_esc(door.contact?.name || "—")}</div>
+      <div><div class="detail-key">Contact at the door${other ? " (not in the DCSA message)" : ""}</div><div class="detail-val">${_esc(door.contact?.name || "—")}</div>
         <div style="font-size:11px;color:#4b5563">${[door.contact?.phone, door.contact?.email].filter(Boolean).map(_esc).join("<br>")}</div></div>
     </div></div>`;
 };
@@ -445,8 +456,8 @@ const buildCarrierBookingRequestHtml = ({ shipment: sh, invNumber, invDate, note
     <div class="shp-block"><div class="block-label">Booking Details</div>
       <div class="details-grid">${_detailGrid([
         ["Carrier", _esc(sh.carrierCode || "—")],
-        ["Port of Loading", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Loading", portLine(polOf(sh))],
+        ["Port of Discharge", portLine(podOf(sh))],
         ...(bookingDoors ? [["Receipt", origin ? "Store door (SD): the carrier collects" : "At the terminal (CY)"],
           ["Delivery", destination ? "Store door (SD): the carrier delivers" : "At the terminal (CY)"]] : []),
         ...(sh.placeOfReceipt && !origin ? [["Place of Receipt", _esc(sh.placeOfReceipt)]] : []),
@@ -495,8 +506,8 @@ const buildBookingConfirmationHtml = ({ shipment: sh, invNumber, invDate, notes,
         ["Carrier's Booking Reference", `<span class="code">${_esc(booking?.bookingRef || "—")}</span>`],
         ["Confirmed", booking?.confirmedAt ? new Date(booking.confirmedAt).toLocaleDateString("en-GB") : "—"],
         ["Carrier", _esc(sh.carrierCode || "—")],
-        ["Port of Loading", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Loading", portLine(polOf(sh))],
+        ["Port of Discharge", portLine(podOf(sh))],
         ...(sh.placeOfReceipt ? [["Place of Receipt", _esc(sh.placeOfReceipt)]] : []),
         ...(sh.placeOfDelivery ? [["Place of Delivery", _esc(sh.placeOfDelivery)]] : []),
         ["ETD", sh.etd ? new Date(sh.etd).toLocaleDateString("en-GB") : "—"],
@@ -547,8 +558,8 @@ const buildShippingInstructionsHtml = ({ shipment: sh, invNumber, invDate, notes
         ["Submitted", si?.submittedAt ? new Date(si.submittedAt).toLocaleDateString("en-GB") : "—"],
         ["SI Cutoff", si?.siCutoff ? new Date(si.siCutoff).toLocaleDateString("en-GB") : "—"],
         ["Carrier", _esc(sh.carrierCode || "—")],
-        ["Port of Loading", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Loading", portLine(polOf(sh))],
+        ["Port of Discharge", portLine(podOf(sh))],
         ["Vessel", _esc(sh.vessel || "—")], ["Voyage", _esc(sh.voyage || "—")],
         ["B/L Number", _esc(sh.blNumber || "—")], ["Booking Ref", _esc(sh.bookingRef || "—")],
       ])}</div>
@@ -608,8 +619,8 @@ const buildPackingListHtml = ({ shipment: sh, invNumber, invDate, notes, contain
     <div class="shp-block"><div class="block-label">Shipment Reference</div>
       <div class="details-grid">${_detailGrid([
         ["Shipment ID", sh.id], ["B/L Number", _esc(sh.blNumber || "—")], ["Booking Ref", _esc(sh.bookingRef || "—")],
-        ["Origin (POL)", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Destination (POD)", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Origin (POL)", portLine(polOf(sh))],
+        ["Destination (POD)", portLine(podOf(sh))],
         ["Carrier", _esc(sh.carrierCode || "—")],
         ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
         ["ETD", sh.etd ? new Date(sh.etd).toLocaleDateString("en-GB") : "—"],
@@ -659,8 +670,8 @@ const buildCertOriginHtml = ({ shipment: sh, invNumber, invDate, notes, containe
     <div class="shp-block"><div class="block-label">Transport</div>
       <div class="details-grid">${_detailGrid([
         ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
-        ["Port of Loading", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Loading", portLine(polOf(sh))],
+        ["Port of Discharge", portLine(podOf(sh))],
         ["Carrier", _esc(sh.carrierCode || "—")], ["B/L Number", _esc(sh.blNumber || "—")],
         ["ETD", sh.etd ? new Date(sh.etd).toLocaleDateString("en-GB") : "—"],
       ])}</div>
@@ -708,8 +719,8 @@ const buildInsuranceCertHtml = ({ shipment: sh, invNumber, invDate, notes, conta
     <div class="shp-block"><div class="block-label">Shipment Details</div>
       <div class="details-grid">${_detailGrid([
         ["Shipment ID", sh.id], ["B/L Number", _esc(sh.blNumber || "—")],
-        ["Origin (POL)", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Destination (POD)", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Origin (POL)", portLine(polOf(sh))],
+        ["Destination (POD)", portLine(podOf(sh))],
         ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
         ["Carrier", _esc(sh.carrierCode || "—")],
         ["ETD", sh.etd ? new Date(sh.etd).toLocaleDateString("en-GB") : "—"],
@@ -754,13 +765,27 @@ const buildDGDeclHtml = ({ shipment: sh, invNumber, invDate, notes, containers, 
   const ec = shipper?.dgEmergencyContact || null;
   const rows = dgCtrs.length === 0
     ? `<tr><td colspan="7" style="text-align:center;color:#dc2626;padding:16px;font-weight:600">No containers flagged as DG — verify cargo details</td></tr>`
-    : dgCtrs.map(c => `<tr>
+    : dgCtrs.map(c => {
+        // The container's own declaration (2026-11-24, TKT-L1QKHY, mockup 4623b3c4 question 2): UN number, proper shipping name
+        // (+ technical name), packing group, subsidiary risks, flash point, EmS and the facts stated yes, as the booking sends
+        // them. It used to print "—" and "As per SDS" though the UN number and the name were on the container.
+        const d = c.dgDetails || {};
+        const risks = [d.subsidiaryRisk1, d.subsidiaryRisk2].filter(Boolean);
+        const marks = [d.marinePollutant && "MARINE POLLUTANT", d.limitedQuantity && "LIMITED QUANTITY", d.exceptedQuantity && "EXCEPTED QUANTITY",
+          d.waste && "WASTE", d.hot && "HOT", d.emptyUncleanedResidue && "EMPTY UNCLEANED", d.salvagePackings && "SALVAGE PACKAGING",
+          d.reportableQuantity && "REPORTABLE QUANTITY (RQ)"].filter(Boolean);
+        const facts = [d.flashPointC != null && d.flashPointC !== "" ? `Flash point ${_esc(d.flashPointC)} °C` : "", d.emsNumber ? `EmS ${_esc(d.emsNumber)}` : "",
+          d.competentAuthorityApproval ? `Approval: ${_esc(d.competentAuthorityApproval)}` : "", ...marks].filter(Boolean);
+        return `<tr>
         <td><span class="code">${_esc(c.containerNumber || "TBC")}</span></td>
-        <td><span class="dg">DG ${_esc(c.dgClass)}</span></td>
-        <td>—</td><td>As per SDS</td><td>—</td>
+        <td><span class="dg">DG ${_esc(c.dgClass)}</span>${risks.length ? ` <span style="font-size:10px">(${risks.map(_esc).join(", ")})</span>` : ""}</td>
+        <td>${c.dgUnNumber ? `UN ${_esc(c.dgUnNumber)}` : "—"}</td>
+        <td>${c.dgProperShippingName ? _esc(c.dgProperShippingName) : "As per SDS"}${d.technicalName ? ` (${_esc(d.technicalName)})` : ""}</td>
+        <td>${d.packingGroup ? ["", "I", "II", "III"][d.packingGroup] : "—"}</td>
         <td class="num">${c.grossWeightKg != null ? Number(c.grossWeightKg).toLocaleString() + " kg" : "—"}</td>
-        <td>${_esc(c.cargoDescription || "—")}</td>
-      </tr>`).join("");
+        <td>${_esc(c.cargoDescription || "—")}${facts.length ? `<div style="font-size:10px;color:#7f1d1d;margin-top:3px">${facts.join(" · ")}</div>` : ""}</td>
+      </tr>`;
+      }).join("");
 
   const body = `
     <div style="background:#fef2f2;border:2px solid #dc2626;border-radius:8px;padding:12px 16px;margin-bottom:20px;display:flex;align-items:center;gap:12px">
@@ -783,8 +808,8 @@ const buildDGDeclHtml = ({ shipment: sh, invNumber, invDate, notes, containers, 
     <div class="shp-block"><div class="block-label">Transport Details</div>
       <div class="details-grid">${_detailGrid([
         ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
-        ["Port of Loading", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Loading", portLine(polOf(sh))],
+        ["Port of Discharge", portLine(podOf(sh))],
         ["Carrier", _esc(sh.carrierCode || "—")], ["B/L Number", _esc(sh.blNumber || "—")],
         ["ETD", sh.etd ? new Date(sh.etd).toLocaleDateString("en-GB") : "—"],
       ])}</div>
@@ -792,7 +817,7 @@ const buildDGDeclHtml = ({ shipment: sh, invNumber, invDate, notes, containers, 
     <div class="section-label">Dangerous Goods Details</div>
     <table><thead><tr>
       <th>Container #</th><th>DG Class</th><th>UN Number</th><th>Proper Shipping Name</th>
-      <th>Packing Group</th><th style="text-align:right">Net Weight</th><th>Description</th>
+      <th>Packing Group</th><th style="text-align:right">Gross Weight</th><th>Description</th>
     </tr></thead><tbody>${rows}</tbody></table>
     <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:14px 16px;margin-bottom:20px;font-size:11px;color:#374151;line-height:1.7">
       I hereby declare that the contents of this consignment are fully and accurately described above by the proper shipping name,
@@ -854,8 +879,8 @@ const buildCustomsDeclHtml = ({ shipment: sh, invNumber, invDate, notes, contain
     <div class="shp-block"><div class="block-label">Shipment Reference</div>
       <div class="details-grid">${_detailGrid([
         ["Declaration Ref", _esc(invNumber)], ["B/L Number", _esc(sh.blNumber || "—")],
-        ["Origin (POL)", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Destination (POD)", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Origin (POL)", portLine(polOf(sh))],
+        ["Destination (POD)", portLine(podOf(sh))],
         ["Carrier", _esc(sh.carrierCode || "—")],
         ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
         ["Incoterm", _esc(sh.incoterm || "—")],
@@ -931,7 +956,7 @@ const buildArrivalNoticeHtml = ({ shipment: sh, invNumber, invDate, notes, conta
         ["B/L Number", _esc(sh.blNumber || "—")], ["Booking Ref", _esc(sh.bookingRef || "—")],
         ["Vessel", _esc(sh.vessel || "—")], ["Voyage", _esc(sh.voyage || "—")],
         ["Carrier", _esc(sh.carrierCode || "—")],
-        ["Port of Discharge", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Port of Discharge", portLine(podOf(sh))],
         ["ETA", eta ? long(eta) : "—"],
         [carrierLastFree ? "Last Free Day (carrier)" : "Est. Last Free Day", lastFreeDay ? long(lastFreeDay) : "To be confirmed on discharge"],
       ])}</div>
@@ -1026,8 +1051,8 @@ const buildVgmDeclarationHtml = ({ shipment: sh, container: c, declaration: d, i
         ["Declared", d.declaredAt ? new Date(d.declaredAt).toLocaleString("en-GB") : "—"],
         ["Carrier", _esc(sh.carrierCode || d.carrierCode || "—")],
         ["Booking", _esc(sh.bookingRef || "—")],
-        ["Vessel / voyage", _esc([sh.vessel, sh.voyage].filter(Boolean).join(" ") || "—")],
-        ["Port of loading", _esc(sh.pol || "—")],
+        ["Vessel / voyage", _esc((d.vessel ? [d.vessel, d.voyage] : [sh.vessel, sh.voyage]).filter(Boolean).join(" ") || "—")],
+        ["Port of loading", _esc(d.portOfLoading || polOf(sh).code || "—")],
         ["Declaration reference", `<span class="code">${_esc(d.declarationReference)}</span>`],
       ])}</div>
     </div>
@@ -1044,8 +1069,8 @@ const buildGenericDocHtml = ({ shipment: sh, invNumber, invDate, notes }) => {
     <div class="shp-block"><div class="block-label">Shipment Details</div>
       <div class="details-grid">${_detailGrid([
         ["Shipment ID", sh.id], ["B/L Number", _esc(sh.blNumber || "—")], ["Booking Ref", _esc(sh.bookingRef || "—")],
-        ["Origin (POL)", `${_esc(sh.pol)}${sh.polName ? " · " + _esc(sh.polName) : ""}`],
-        ["Destination (POD)", `${_esc(sh.pod)}${sh.podName ? " · " + _esc(sh.podName) : ""}`],
+        ["Origin (POL)", portLine(polOf(sh))],
+        ["Destination (POD)", portLine(podOf(sh))],
         ["Carrier", _esc(sh.carrierCode || "—")],
         ["Vessel / Voyage", [sh.vessel, sh.voyage].filter(Boolean).map(_esc).join(" / ") || "—"],
         ["Shipper", _esc(sh.shipperName || "—")], ["Consignee", _esc(sh.consigneeName || "—")],

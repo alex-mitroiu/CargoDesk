@@ -900,6 +900,50 @@ const cellInput = () => ({
   padding: 0,
 });
 
+// The carrier's door on a leg (the user's P2 option A, 2026-11-25): a Carrier's Haulage Pick-up from a Door names who is
+// there ("Pick up at"), a Delivery to one likewise ("Deliver at"). Empty = the shipper / the consignee, as before. The
+// customer's address goes to the carrier as the place of receipt / delivery (routes/edi.js dcsaBookingExtras); the server
+// keeps it only on such a leg (routes/shipments.js legValues). → "pol" | "pod" | null.
+const CH_MOVEMENT = "Carrier's Haulage";
+const doorEndOf = leg => {
+  if (leg?.movementType !== CH_MOVEMENT) return null;
+  if (leg.legType === "Pick-up" && leg.polLocType === "Door") return "pol";
+  if (leg.legType === "Delivery" && leg.podLocType === "Door") return "pod";
+  return null;
+};
+const DoorCustomerLine = ({ leg, end, editable, onPick, indent, T }) => {
+  const label = end === "pol" ? "Pick up at" : "Deliver at";
+  const who = end === "pol" ? "shipper" : "consignee";
+  const id = leg[`${end}CustomerId`] || "", name = leg[`${end}CustomerName`] || "";
+  // What's typed stays here until a customer is picked: only a customer profile has an address to send.
+  const [typed, setTyped] = useState({ id, name });
+  useEffect(() => setTyped({ id, name }), [id, name]);
+  return (
+    // Stacked: the note sits under the field, inside the From column's reach (beside it, it ran off into the table's
+    // horizontal scroll and was cut).
+    <div data-testid={`shipment-form-leg-${leg.id}-door`} style={{ display: "flex", flexDirection: "column", gap: 4,
+      padding: `2px 10px 10px ${indent}px`, fontFamily: T.body, fontSize: 12, color: T.textMuted }}>
+      {editable ? (
+        <div style={{ width: 340, maxWidth: "100%" }}>
+          <CustomerCombobox label={label} value={typed} testId={`shipment-form-leg-${leg.id}-door-customer`}
+            placeholder={`The ${who} (default)`}
+            onChange={v => {
+              setTyped(v);
+              if (v.id) onPick({ id: v.id, name: v.name });
+              else if (!v.name && id) onPick({ id: "", name: "" });
+            }} />
+        </div>
+      ) : (
+        <span><span style={{ fontWeight: 600, color: T.text }}>{label}:</span> {name || `the ${who}`}</span>
+      )}
+      <span style={{ maxWidth: 340, lineHeight: 1.4 }}>
+        {id ? `The carrier gets this customer's address for the ${end === "pol" ? "pick-up" : "delivery"}.`
+          : `Empty: the ${who}'s address. Name another customer when the goods are ${end === "pol" ? "collected" : "delivered"} elsewhere.`}
+      </span>
+    </div>
+  );
+};
+
 // seaRole: "MAIN" or "FEEDER" on a SEA leg of a transshipment (lib/mainLeg.js rule, 2026-10-21), else null.
 const LegRow = ({ leg, onSave, canEdit, widths, inheritedContractType, inheritedContractRef, loopCode = "", showContractCols = true, locked = false, onUpdateSchedule = null, theme = T, seaRole = null, variant = "classic" }) => {
   // Local shadows of the module-level T/cellInput/legTypeColor — every existing T.xxx,
@@ -965,10 +1009,13 @@ const LegRow = ({ leg, onSave, canEdit, widths, inheritedContractType, inherited
   const MONO_KEYS = new Set(["pol", "pod", "voyage", "carrierCode"]);
 
   const visibleCols = showContractCols ? LEG_COLS : LEG_COLS.slice(0, -2);
+  const doorEnd = doorEndOf(d);
+  const doorIndent = LEG_LEAD_COL_W + (widths[0] || 0) + (widths[1] || 0);
 
   if (!canEdit || locked) {
     return (
-      <div style={{ display: "flex", borderBottom: `1px solid ${T.border}` }}
+      <div style={{ borderBottom: `1px solid ${T.border}` }}>
+      <div style={{ display: "flex" }}
         title={locked && canEdit ? "Locked — linked to an assigned schedule. Remove this leg to unlink and edit again." : undefined}>
         {/* Always LEG_LEAD_COL_W wide, lock icon or not — a variable-width leading column here
             (0/18/40px depending on locked+onUpdateSchedule) was shifting every column after it
@@ -1045,12 +1092,15 @@ const LegRow = ({ leg, onSave, canEdit, widths, inheritedContractType, inherited
           );
         })}
       </div>
+      {doorEnd && d[`${doorEnd}CustomerId`] && <DoorCustomerLine leg={d} end={doorEnd} editable={false} indent={doorIndent} T={T} />}
+      </div>
     );
   }
 
   return (
-    <div style={{ display: "flex", borderBottom: `1px solid ${T.border}`, padding: pill ? "6px 0" : 0 }}
+    <div style={{ borderBottom: `1px solid ${T.border}` }}
       onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) flush(); }}>
+    <div style={{ display: "flex", padding: pill ? "6px 0" : 0 }}>
 
       {/* Blank — same LEG_LEAD_COL_W the locked/read-only row's own lock-icon column reserves,
           so an editable row's columns land at the exact same x-position as a locked row's (and
@@ -1297,6 +1347,11 @@ const LegRow = ({ leg, onSave, canEdit, widths, inheritedContractType, inherited
         </>
       )}
 
+    </div>
+    {doorEnd && (
+      <DoorCustomerLine leg={d} end={doorEnd} editable indent={doorIndent} T={T}
+        onPick={c => { const newD = { ...d, [`${doorEnd}CustomerId`]: c.id, [`${doorEnd}CustomerName`]: c.name }; setD(newD); onSave(newD); }} />
+    )}
     </div>
   );
 };

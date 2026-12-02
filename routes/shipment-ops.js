@@ -1942,6 +1942,7 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     eta:           r.eta           || "",
     transitDays:   r.transit_days  || 0,
     isMock:        !!r.is_mock,
+    routingReference: r.routing_reference || "",
     savedAt:       r.saved_at,
     savedBy:       r.saved_by      || "",
     vesselImo:     r.vessel_imo    || "",
@@ -1977,7 +1978,7 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     if (await blockIfWrongSide(req, res, shipmentRow, 'export')) return;
     const { carrier = "", vesselName = "", vesselImo = "", voyageNumber = "", service = "",
             pol = "", pod = "", etd = "", eta = "", transitDays = 0, isMock = false,
-            templateId = null, legs = null } = req.body;
+            templateId = null, legs = null, routingReference = "" } = req.body;
     const id = `SCHED-${uid()}`;
     const savedAt = new Date().toISOString();
     const savedBy = req.user?.name || req.user?.email || "";
@@ -1989,6 +1990,10 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
       [id, req.params.id, carrier, vesselName, vesselImo, voyageNumber, service, pol, pod, etd, eta,
            Number(transitDays), !!isMock, savedAt, savedBy, templateId]);
+    // The carrier's routing reference from its Commercial Schedules (F2, 2026-11-25): the search result carries it and the
+    // booking request sends it (routes/edi.js). Kept as given, up to the spec's 5,000 characters.
+    const routing = String(routingReference || "").trim().slice(0, 5000);
+    if (routing) await query("UPDATE shipment_schedules SET routing_reference=$1 WHERE id=$2", [routing, id]);
     // The picked sailing's own legs[] (when it's a multi-leg catalog/mock/live match) already
     // arrives in this body — commitSailing() (ShipmentSchedulesPage.jsx) spreads the whole sailing
     // object it received from search, this just wasn't reading `legs` before. Without this, a

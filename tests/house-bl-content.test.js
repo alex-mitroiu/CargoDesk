@@ -133,7 +133,7 @@ const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
     const legs = [
       { legType: "SEA", movementType: "SEA", pol: "NLRTM", pod: "ESALG", etd: inDays(3), eta: inDays(6), carrierCode: "MAEU", vessel: "MAERSK KENSINGTON", voyage: "443W" },
       { legType: "SEA", movementType: "SEA", pol: "ESALG", pod: "USNYC", etd: inDays(7), eta: inDays(17), carrierCode: "MAEU", vessel: "MAERSK EDMONTON", voyage: "445W" },
-      { legType: "Delivery", movementType: "Carrier's Haulage", movementBy: "Truck", pol: "USNYC", pod: "USNYC", polLocType: "Terminal", podLocType: "Terminal",
+      { legType: "Delivery", movementType: "Carrier's Haulage", movementBy: "Truck", pol: "USNYC", pod: "USEWR", podName: "Newark", polLocType: "Terminal", podLocType: "Container Yard",
         etd: inDays(18), eta: inDays(19), carrierCode: "MAEU" },
     ];
     for (const leg of legs) {
@@ -150,6 +150,12 @@ const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
     assert("DCSA: first sea-going feeder, then the mother vessel, on-carriage by truck, valid",
       vv.length === 2 && vv[0].vesselName === "MAERSK KENSINGTON" && vv[0].role === "FIRST_SEA_GOING" && vv[1].vesselName === "MAERSK EDMONTON" && vv[1].role === "MOTHER"
       && doc.document.transports.onCarriageBy === "TRUCK" && doc.errors === "", JSON.stringify({ vv, on: doc.document.transports.onCarriageBy, errors: doc.errors }));
+    // The send audit (2026-11-24, TKT-K7ICYT): the ports are the sea legs' (the delivery leg ends at Newark), and the House B/L
+    // names no service contract (the shipment's is CargoDesk's own with the ocean carrier).
+    assert("…its ports are the sea legs' (NLRTM → USNYC, not the delivery's Newark), payable at NLRTM, and no carrier service contract on it",
+      doc.document.transports.portOfLoading?.UNLocationCode === "NLRTM" && doc.document.transports.portOfDischarge?.UNLocationCode === "USNYC"
+        && doc.document.invoicePayableAt?.UNLocationCode === "NLRTM" && !("serviceContractReference" in doc.document),
+      JSON.stringify({ pol: doc.document.transports.portOfLoading, pod: doc.document.transports.portOfDischarge, pay: doc.document.invoicePayableAt, sc: doc.document.serviceContractReference }));
 
     console.log("\nG17 — reefer and dangerous goods");
     const r = await ready("OR");

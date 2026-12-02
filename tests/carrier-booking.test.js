@@ -717,7 +717,7 @@ async function testDgCargoSummary(token) {
   const paint = { size: "40", type: "HC", isDg: true, dgClass: "3", grossWeightKg: 16200, numberOfPackages: 80, packageCode: "DR",
     hsCode: "320890", cargoDescription: "Paint, solvent based" };
   const first = (await request("POST", "/api/containers", { shipmentId, ...paint }, token)).body;
-  await request("POST", "/api/containers", { shipmentId, ...paint, dgUnNumber: "1263", dgProperShippingName: "PAINT" }, token);
+  const second = (await request("POST", "/api/containers", { shipmentId, ...paint, dgUnNumber: "1263", dgProperShippingName: "PAINT" }, token)).body;
   await request("POST", "/api/containers", { shipmentId, size: "20", type: "GP", grossWeightKg: 9000 }, token); // not DG
 
   const refused = await request("POST", `/api/shipments/${shipmentId}/edi-messages/booking-request`, {}, token);
@@ -731,6 +731,21 @@ async function testDgCargoSummary(token) {
   const saved = await request("PUT", `/api/customers/${shipper.id}`, { ...shipperBase, dgEmergencyContact: contact }, token);
   assert("the shipper's DG emergency contact saves with all four DCSA fields",
     saved.status === 200 && JSON.stringify(saved.body.dgEmergencyContact) === JSON.stringify(contact), JSON.stringify(saved.body?.dgEmergencyContact));
+
+  // The nine yes/no facts DCSA Booking 2.0 requires (2026-11-24, TKT-L1QKHY, the gap review's B3): unknown on both drum
+  // containers, so the send is refused, naming them, instead of telling the carrier "no" to all nine.
+  const noFacts = await request("POST", `/api/shipments/${shipmentId}/edi-messages/booking-request`, {}, token);
+  assert("…still refused (400) until the nine DCSA yes/no facts are stated, naming them",
+    noFacts.status === 400 && /a yes or no for marine pollutant, limited quantity, excepted quantity/.test(noFacts.body?.error || ""), JSON.stringify(noFacts.body).slice(0, 300));
+  // Zinc-rich solvent paint: UN 1263 PAINT, class 3, packing group II, flash point 5 °C, EmS F-E S-E, a marine pollutant.
+  const facts = { packingGroup: "II", flashPointC: 5, emsNumber: "F-E S-E", marinePollutant: true, limitedQuantity: false, exceptedQuantity: false,
+    salvagePackings: false, emptyUncleanedResidue: false, waste: false, hot: false, competentAuthorityApprovalRequired: false, reportableQuantity: false };
+  const firstNow = (await request("GET", `/api/containers?shipmentId=${shipmentId}`, null, token)).body;
+  const asList = Array.isArray(firstNow) ? firstNow : firstNow?.results || [];
+  for (const c of [first, second]) {
+    const row = asList.find(x => x.id === c.id) || c;
+    await request("PUT", `/api/shipments/${shipmentId}/containers/${c.id}`, { ...row, seals: undefined, dgDetails: facts }, token);
+  }
 
   const send = await request("POST", `/api/shipments/${shipmentId}/edi-messages/booking-request`, {}, token);
   assert("booking-request returns 201", send.status === 201, JSON.stringify(send.body).slice(0, 300));
@@ -754,6 +769,10 @@ async function testDgCargoSummary(token) {
     decl?.UNNumber === "1263" && decl.properShippingName === "PAINT" && decl.imoClass === "3" && decl.grossWeight?.value === 32400
       && dgItem.outerPackaging.numberOfPackages === 160 && dgItem.outerPackaging.packageCode === "DR" && !!decl.emergencyContactDetails?.phone,
     JSON.stringify(line?.commodities));
+  assert("…with the facts the containers state, not nine guessed \"no\"s: a marine pollutant, PG II, EmS F-E S-E, flash point 5 °C",
+    decl?.isMarinePollutant === true && decl.isLimitedQuantity === false && decl.isWaste === false && decl.isReportableQuantity === false
+      && decl.packingGroup === 2 && decl.EMSNumber === "F-E S-E" && decl.limits?.flashPoint === 5 && decl.limits?.temperatureUnit === "CEL",
+    JSON.stringify(decl));
   assert("…the emergency contact is the shipper's: name, 24-hour phone, provider and reference",
     JSON.stringify(decl?.emergencyContactDetails) === JSON.stringify({ contact: "Van Wijk DG Desk", phone: "+31 10 437 2299", provider: "CHEMTREC", referenceNumber: "CCN-204417" }),
     JSON.stringify(decl?.emergencyContactDetails));

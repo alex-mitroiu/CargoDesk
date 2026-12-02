@@ -257,6 +257,10 @@ export const RouteRail = ({ legs, ports, today = todayIso() }) => {
                 </div>
                 <div style={{ fontFamily: HZ_MONO, fontSize: 11.5, color: HZ.textMuted, marginTop: 3, display: "flex", gap: "6px 14px", flexWrap: "wrap", alignItems: "center" }}>
                   {isSea ? <CarrierChip code={leg.carrierCode} /> : <span>{leg.movementType || "Haulage"}{leg.movementBy ? ` by ${leg.movementBy}` : ""}</span>}
+                  {/* The carrier's door when it isn't the shipper's / consignee's (P2, 2026-11-25). */}
+                  {!isSea && (leg.polCustomerName || leg.podCustomerName) && (
+                    <span data-testid="shipment-schedules-rail-door">{leg.polCustomerName ? "Pick up at" : "Deliver at"} <b style={{ color: HZ.text }}>{leg.polCustomerName || leg.podCustomerName}</b></span>
+                  )}
                   {isSea && (leg.vessel || leg.voyage
                     ? <span><b style={{ color: HZ.text }}>{leg.vessel || "—"}</b> / {leg.voyage || "—"}</span>
                     : <span style={{ color: HZ.textFaint }}>no vessel yet</span>)}

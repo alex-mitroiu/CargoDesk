@@ -124,6 +124,14 @@ const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
     assert("the manual confirm route is gone (404)", (await request("PATCH", `/api/shipments/${A}/carrier-booking/confirm`, { bookingRef: "X" }, token)).status === 404);
 
     console.log("\nAmendment and cancellation");
+    // Send update only goes when the carrier would receive something new (story TKT-CDKTEN, 2026-12-01): a real correction first,
+    // a container weighed again.
+    const reweigh = async id => {
+      const ctrs = await request("GET", `/api/containers?shipmentId=${id}`, null, token);
+      const c = (Array.isArray(ctrs.body) ? ctrs.body : ctrs.body?.results || [])[0];
+      if (c) await request("PUT", `/api/shipments/${id}/containers/${c.id}`, { ...c, seals: undefined, grossWeightKg: (Number(c.grossWeightKg) || 10000) + 25 }, token);
+    };
+    await reweigh(A);
     const upd = await request("POST", `/api/shipments/${A}/carrier-booking/send-update`, {}, token);
     assert("send update → amendment requested", upd.status === 200 && upd.body?.booking?.lastResponseStatus === "amendment_requested", JSON.stringify(upd.body).slice(0, 200));
     await sleep(600);

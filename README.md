@@ -510,7 +510,7 @@ CargoDesk/
 
 ## Database Schema
 
-140 tables in the monolith — schema declared in `lib/schema.js` at startup, migrations applied automatically. See the About page's **Architectural Details** tab for the full domain-grouped list; the table below covers the core/most-referenced ones.
+144 tables in the monolith (plus the archive database's archived_records, lib/archive.js) — schema declared in `lib/schema.js` at startup, migrations applied automatically. See the About page's **Architectural Details** tab for the full domain-grouped list; the table below covers the core/most-referenced ones.
 
 | Table | Purpose |
 |---|---|

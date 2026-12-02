@@ -3,6 +3,14 @@ import { T } from "../../tokens";
 import { api, TOKEN_KEY } from "../../api";
 import { Modal } from "../primitives/Modal";
 import Btn from "../primitives/Btn";
+import { useAuth } from "../../AuthContext";
+
+// The carrier connections' states (story TKT-CDKTEN, 2026-12-01, mockup da469eb5 screen 5): from every real call, and from the
+// active check (sign in, ask for a booking that can't exist). Failing after two failures in a row.
+const CARRIER_STATE = { ok: ["Working", "success"], failing: ["Failing", "danger"], unknown: ["Not used yet", "textMuted"], off: ["Off", "textMuted"] };
+const OP_LABEL = { "booking-request": "booking request", "booking-update": "update", "booking-amendment": "amendment", "booking-cancel": "cancellation",
+  "status-check": "status check", "si-submit": "Shipping Instructions", "si-update": "Shipping Instructions update", vgm: "VGM", "health-check": "check" };
+const fmtShort = iso => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
 // ─── Health Modal ─────────────────────────────────────────────────────────────
 
@@ -54,6 +62,16 @@ const HealthModal = ({ onClose }) => {
   const [results,  setResults]  = useState({});
   const [running,  setRunning]  = useState(false);
   const [settings, setSettings] = useState({});
+  const { isAdmin } = useAuth();
+  const [carriers, setCarriers] = useState(null); // null = loading; [] = none
+  const [checking, setChecking] = useState("");
+  const loadCarriers = () => api.carrierConnection.health().then(setCarriers).catch(() => setCarriers([]));
+  const checkCarrier = async key => {
+    setChecking(key);
+    try { await api.carrierConnection.check(key); } catch { /* the row shows the result */ }
+    await loadCarriers();
+    setChecking("");
+  };
 
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -64,6 +82,7 @@ const HealthModal = ({ onClose }) => {
   const runChecks = async () => {
     setRunning(true);
     setResults({});
+    loadCarriers();
     const token   = localStorage.getItem(TOKEN_KEY);
     const authHdr = token ? { Authorization: `Bearer ${token}` } : {};
 
@@ -211,6 +230,46 @@ const HealthModal = ({ onClose }) => {
             </div>
           </div>
         ))}
+
+        {/* The carrier connections (story TKT-CDKTEN): every connection to a carrier's API, and the built-in demo carrier. */}
+        <div data-testid="health-carriers">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+            <span style={{ fontFamily: T.mono, fontSize: 10, fontWeight: 700, color: T.accent, textTransform: "uppercase", letterSpacing: ".1em" }}>Carriers</span>
+            {carriers?.some(c => c.state === "failing") && (
+              <span style={{ fontFamily: T.mono, fontSize: 10, fontWeight: 700, color: T.danger }}>{carriers.filter(c => c.state === "failing").length} FAILING</span>
+            )}
+          </div>
+          <div style={{ background: T.bg, borderRadius: 8, border: `1px solid ${T.border}`, overflow: "hidden" }}>
+            {carriers === null ? <div style={{ padding: "10px 14px", fontFamily: T.body, fontSize: 12.5, color: T.textMuted }}>Checking…</div>
+              : carriers.length === 0 ? <div style={{ padding: "10px 14px", fontFamily: T.body, fontSize: 12.5, color: T.textMuted }}>No carrier connections.</div>
+              : carriers.map((c, i) => {
+                const [label, tone] = CARRIER_STATE[c.state] || CARRIER_STATE.unknown;
+                const color = T[tone] || T.textMuted;
+                const detail = c.state === "failing"
+                  ? `Since ${fmtShort(c.failingSince)} · ${c.lastFailureCode}${c.lastFailureRef ? ` · ${c.lastFailureRef}` : ""}`
+                  : c.lastSuccessAt ? `Last worked ${fmtShort(c.lastSuccessAt)}${c.lastSuccessOp ? ` (${OP_LABEL[c.lastSuccessOp] || c.lastSuccessOp})` : ""}`
+                  : c.state === "off" ? "The connection is switched off" : "No call yet";
+                return (
+                  <div key={c.key} data-testid={`health-carrier-${c.key}`} data-state={c.state} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px",
+                    borderBottom: i === carriers.length - 1 ? "none" : `1px solid ${T.border}22` }}>
+                    <div style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: color, boxShadow: c.state === "ok" || c.state === "failing" ? `0 0 6px ${color}77` : "none" }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontFamily: T.body, fontSize: 13, color: T.text }}>{c.label}</div>
+                      <div style={{ fontFamily: T.mono, fontSize: 10.5, color: T.textMuted, overflowWrap: "anywhere" }}>{detail}</div>
+                    </div>
+                    <span style={{ fontFamily: T.mono, fontSize: 11, color }}>{label}</span>
+                    {isAdmin && c.state !== "off" && (
+                      <Btn variant="secondary" size="sm" onClick={() => checkCarrier(c.key)} disabled={!!checking}>{checking === c.key ? "Checking…" : "Check now"}</Btn>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+          <div style={{ fontFamily: T.body, fontSize: 11.5, color: T.textMuted, marginTop: 6, lineHeight: 1.5 }}>
+            Every real call to a carrier keeps this up to date. Check now signs in and asks for a booking that can't exist: "not found" means CargoDesk
+            reaches the carrier and is signed in. A connection is failing after two failures in a row; admins are told once.
+          </div>
+        </div>
 
         {/* Help note */}
         <div style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted, lineHeight: 1.7,

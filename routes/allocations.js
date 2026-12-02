@@ -111,16 +111,19 @@ module.exports = function allocationsRoutes(app, ctx) {
   // Each configuration's buckets come as a whole-period total plus one set per ISO week (the
   // week of the shipment's ETD, else its cargo-ready date): weekly space reads its week's.
   async function loadTeuBuckets() {
+    // Per shipment: a Confirmed booking the carrier confirmed only in part counts what it confirmed (carrier_bookings.confirmed_teu,
+    // the gap review's L4, the user's option A, 2026-11-25); the containers it left out count nowhere until they're booked.
     const rows = await query(`
       SELECT s.allocation_id AS allocation_id, cb.status AS booking_status, s.etd AS etd, s.cargo_ready_date AS cargo_ready_date,
-             COALESCE(SUM(${TEU_EXPR("c")}), 0) AS teu
+             CASE WHEN cb.status = 'Confirmed' AND cb.confirmed_teu IS NOT NULL
+                  THEN LEAST(COALESCE(SUM(${TEU_EXPR("c")}), 0), cb.confirmed_teu) ELSE COALESCE(SUM(${TEU_EXPR("c")}), 0) END AS teu
       FROM containers c
       JOIN shipments s ON s.id = c.shipment_id
       LEFT JOIN carrier_bookings cb ON cb.shipment_id = s.id
       WHERE s.allocation_id IS NOT NULL AND s.allocation_id != ''
         AND COALESCE(s.status, '') <> 'Cancelled' -- no demand left, booked or not (a never-booked one used to stay "pending")
         AND ${countsSql("s", "cb")} -- a hold that ended unsent went back to the pool (lib/space-holds.js, TKT-K1RODK)
-      GROUP BY s.allocation_id, cb.status, s.etd, s.cargo_ready_date
+      GROUP BY s.id, s.allocation_id, cb.status, cb.confirmed_teu, s.etd, s.cargo_ready_date
     `);
     const map = new Map();
     const add = (bucket, status, teu) => {

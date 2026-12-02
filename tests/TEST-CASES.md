@@ -1619,6 +1619,244 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-127: when a carrier call fails, and the archive (2026-12-02, TKT-CDKTEN)
+**Feature:** carrier connection errors (ARCHITECTURE.md §8.62): lib/carrier-integrations/call-errors.js, lib/carrier-connections.js, lib/archive.js, routes/carrier-connections.js; routes/edi.js (send, update, cancel, the status check, NOTHING_CHANGED, the timeout's wait), routes/carrier-webhooks.js (a late notification matched by our reference; older notifications ignored); the connection line, System Health → Carriers, the bell, Carrier Integrations → Connection errors, Test Tools' next answers
+**Precondition:** not in production (MAEU played by the demo carrier); an admin; a Rotterdam exporter and a New Jersey importer; for the outage, a ZIMU connection pointed at a closed port
+**Steps:**
+1. Book a ZIMU shipment (two 40' HC of furniture) on the closed port; send it again
+2. Look the first reference up in Carrier Integrations → Connection errors, in lower case
+3. Open System Health; open the bell; Check now on ZIMU
+4. Switch ZIMU to OAuth2 with a wrong client secret; send again
+5. Test Tools → DCSA Carrier: next answer "System down"; book a MAEU shipment; send it again
+6. Confirm it at the demo carrier; Send update to carrier; weigh a container again; Send update to carrier
+7. Another MAEU shipment the carrier asks to update: Send update to carrier without changing anything
+8. Next answer "No answer in time"; book a MAEU shipment; Send again at once; wait for the carrier
+9. Archive now (admin, outside production: older than 0 days); look the first reference up again
+
+**Expected Result:**
+- 1: "The booking request didn't reach ZIMU", CARRIER-UNREACHABLE, ECONNREFUSED, a reference; the booking "Not received"; the second failure counts a try on the same reference and the connection turns failing
+- 2: the whole record and the log line starting with the reference
+- 3: ZIMU failing in System Health and in the bell (one alert); the check fails the same way
+- 4: CARRIER-AUTH, "invalid_client"
+- 5: CARRIER-DOWN (503); sent again it goes; the demo carrier healthy, its check "not found" as expected
+- 6: unchanged: refused (NOTHING_CHANGED) and Review's button off, saying why; after the change the amendment goes
+- 7: it goes (it answers the carrier's ask)
+- 8: CARRIER-TIMEOUT, "Waiting to hear from MAEU"; Send again refused (WAITING_FOR_CARRIER); the carrier's late notification gives the booking its reference and settles the failure
+- 9: the errors move to the archive; the lookup still finds them, marked archived
+
+**Status:** PASS (2026-12-02, automated: tests/carrier-connection-errors.test.js 28/28 and tests/cmacgm-connector.test.js (the CMA timeout) on the CI replica; Vitest src/pages/CarrierConnectionScreens.test.jsx, bookingBanner, the Details page; Edge pass dark and light)
+
+---
+
+### TC-126: the CMA CGM screens (2026-12-01, TKT-88BNTD H8)
+**Feature:** mockup 77800e4c, the user's three answers: Carrier Integrations in Trade Horizon Next (sign-in, "Used for" per connector, Test sign-in), the CMA CGM booking details fold per equipment line (CarrierExtensionFold), "Before you send" beside Send (BeforeYouSend), the DG net weight, the "CMA CGM partner code" identifier type, Test Tools → Demo CMA CGM, the message list's carrier payload
+**Precondition:** not in production; an admin; a Fos exporter with a CMA CGM partner code, a CMDU contract; a Pickup service with a trucker
+**Steps:**
+1. Test Tools → Demo CMA CGM → Connect; Carrier Integrations → CMDU → Edit; Test sign-in
+2. A CMDU shipment Fos → Shanghai with two 40' HC: Carrier Booking → Details; set "Empty collected by" Road; type another operator, then the trucker's name back
+3. Before you send: switch between CMA CGM's request and the DCSA booking; Send Booking Request
+4. View the sent message's payload, as CMA CGM received it
+5. Test Tools: next answer "No space"; Fewer containers… on a booking; Turn down… another
+
+**Expected Result:**
+- 1: OAuth2 · key set; only Booking can be ticked; no webhook secret; "SIGNED IN"
+- 2: one line, 2 × 45G1; the choice writes both containers; the operator defaults to the Pickup service's trucker, a typed one wins, the trucker's name typed back stores nothing
+- 3: nothing needed, the Incoterm named as not sent; Send goes; CMA CGM's reference and "Route available (1)"
+- 4: the POST with behalfOf and CMA's body
+- 5: the next request refused AC5; the booking confirmed with fewer containers; the turned-down one Rejected
+
+**Status:** PASS (2026-12-01, automated: tests/cmacgm-connector.test.js H8 section on the CI replica; Vitest CarrierExtensionFold.test.jsx, CarrierApiScreens.test.jsx; Edge pass dark and light)
+
+---
+
+### TC-125: the booking against DCSA Booking 2.0.4's state diagram (2026-12-01)
+**Feature:** routes/edi.js applyCarrierState (every changed state sets the status; a repeated ask), Send update and Cancel guards (COMPLETED, a cancellation asked, AMENDABLE_TD), the poll sweep (COMPLETED skipped); the demo carrier (lib/dcsa-simulator: repeated asks, decline with an amendment, the full UC14, COMPLETED on surrender for delivery); ARCHITECTURE.md §8.61
+**Precondition:** MAEU played by the demo carrier; an export office with a legal entity that has an e-mail and phone; the consignee with an LEI
+**Steps:**
+1. Book a Rotterdam → New York shipment (two 40' HC of furniture). Demo carrier: Ask for an update ("state the cargo volume"), then again ("add the HS code of the second container"); Check status now
+2. Another: Confirm; Ask for an amendment twice with different messages; Send update to carrier; demo carrier: Decline
+3. Another: Confirm; Send update to carrier (an amendment); Cancel the booking; Send update to carrier; demo carrier: Confirm cancellation
+4. Another: Confirm; submit the Shipping Instructions; demo carrier drafts the Master B/L; approve it; Send update to carrier; demo carrier issues it; Send update to carrier; Confirm amendment; demo carrier surrenders it for delivery; Send update to carrier; Cancel the booking
+
+**Expected Result:**
+- 1: both asks recorded, each its own message, the latest quoted (still Pending, PENDING_UPDATE); Check status adds nothing
+- 2: both amendment asks recorded; the amendment waits (AMENDMENT_RECEIVED); declined: the booking Rejected (DECLINED + AMENDMENT_DECLINED), the amendment marked declined
+- 3: cancellation asked; the update refused (409, wait for the carrier's answer); confirmed: Cancelled (CANCELLED, CANCELLATION_CONFIRMED, AMENDMENT_CANCELLED)
+- 4: with the B/L approved the amendment is refused (409, "Master B/L is approved"); issued, it goes; after surrender for delivery the booking is COMPLETED (still Confirmed, label completed); Send update and Cancel refused (409, "completed this booking")
+
+**Status:** PASS (2026-12-01, automated: tests/dcsa-booking-states.test.js 15/15 on the CI replica)
+
+---
+
+### TC-124: CMA CGM booked through its own API, beside the DCSA booking (2026-11-27, TKT-88BNTD)
+**Feature:** the CarrierBooking API Hub (ARCHITECTURE.md §8.60): lib/carrier-integrations/auth.js (OAuth2 client credentials, API key), extensions.js, cmacgm/ (mapper, schema, client, status, index), lib/cma-simulator, routes/carrier-extensions.js, routes/cma-simulator.js, routes/edi.js hubInputFor / hubStatusFor / the preview, edi_messages.carrier_payload, the DG net weight (lib/dangerous-goods.js), the "CMA CGM partner code" identifier
+**Precondition:** not in production (the demo CMA CGM is on where the demo carrier is); an admin; a CMDU contract allowing IMDG class 3
+**Steps:**
+1. Test Tools: connect CMA CGM to the demo CMA CGM; Carrier Integrations → CMDU → Test sign-in
+2. A Marseille exporter with a "CMA CGM partner code" identifier and a DG emergency contact; a shipment FRFOS → CNSHA on CMDU (FCA, prepaid), principal = the shipper: a 40' RH at 2 °C, humidity 85 %, vents open, genset; a 20' GP of UN 1263 PAINT, class 3, PG III, flash point 23 °C, EmS F-E S-E, the nine facts stated, net weight 12,800 kg
+3. Preview, then Send Booking Request
+4. Save CMA details with a misspelt field; then vents 30 % and a comment on the reefer, IMDG amendment 42 and a variation on the paint. Preview, then Send
+5. Check status; Test Tools: confirm; confirm again on another voyage
+6. Add a third reefer: Send update; give it the same CMA details: Send update; Check status
+7. Cancel the booking; Check status
+8. Another shipment: Test Tools next answer No space (AC5); Send. Another: next answer No reference yet (202); Send; Test Tools: confirm it
+9. Test Tools: disconnect
+
+**Expected Result:**
+- 1: connected (OAuth2 + API key, secrets shown only as set); the sign-in issues a token
+- 2: the paint keeps its net weight; Carrier Booking's CMA details show the extension, both containers and behalfOf from the shipper's partner code
+- 3: the preview and Send both refuse (400), naming the vents' percentage and the IMDG amendment; nothing is recorded
+- 4: the misspelt field is refused by name; the preview has no problems and shows CMA's request with behalfOf; sent (201): Pending under CMA's reference (DEM…); the message keeps the valid DCSA body (with the paint's netWeight) and what CMA received (POST, behalfOf, the reefer at 2 °C with vents 30 %, dehumidity 85, genset; the paint with amendment 42, net weight, variation); CMA's allocation check reaches the screen
+- 5: still Pending (404 PRC_BKG); Confirmed with CMA's reference as the booking number, the inbound message keeping CMA's shipment beside its DCSA translation, Requested vs Carrier available; the other voyage is caught as the carrier's change (L1)
+- 6: the first update is refused (the line's containers disagree); the second goes as CMA's PUT; the amendment counts as confirmed once CMA's shipment shows three reefers
+- 7: CMA's cancellation PUT with the reason and behalfOf; then Cancelled
+- 8: AC5_ERR: the booking Rejected with CMA's words, kept as CMA's answer; 202: kept under cma-ecr:<shipment>, then Confirmed under CMA's reference found in the contract's bookings
+- 9: the CMDU connection removed
+
+**Status:** PASS (2026-11-27, automated: tests/cmacgm-connector.test.js 74/74 on the CI replica, tests/cmacgm-spec-drift.test.js against CMA's live portal (1.12.0, unchanged), src/utils/dangerousGoods.parity.test.js; the screens wait for mockup https://claude.ai/code/artifact/77800e4c-c55a-49cf-96ad-cba0bcb859b2)
+
+---
+
+### TC-123: F1–F4's screens: shipper-owned and non-operating containers, reefer settings, the booking request options, "Signed by" (2026-11-25, TKT-K7ICYT)
+**Feature:** containers.is_shipper_owned / tare_weight_kg / is_non_operating_reefer / reefer_settings (lib/reefer-settings.js = src/utils/reeferSettings.js), routes/edi.js equipmentLineOf / equipmentMissing / dcsaBookingExtras, lib/booking-request-options.js (equipmentSubstitution, arrivalFrom/To, purchaseOrders, eblPlatform + eblPlatformId), the empty pick-up from the Pickup plan, contracts.signed_by_branch_id / _name, the SI's eBL and SOC (dcsa-ebl-v3.js), the VGM's SOC (dcsa-vgm-v1.js); screens: the container form ("Whose container", "Reefer: Operating / Non-operating", ReeferSettingsPanel), TransportDocumentCard, the contract form's "Signed by"; ARCHITECTURE.md §8.59 fifth round
+**Precondition:** MAEU played by the demo carrier; at least one legal entity (branch); a Central contract
+**Steps:**
+1. On the contract, set "Signed by" to a company that isn't one of our legal entities, then to one that is
+2. On a shipment on that contract (Rotterdam avocado exporter → New York importer, NLRTM → USNYC): a 20' GP Shipper-owned with no tare; a 40' RH at 5 °C with humidity 85 %, air exchange 25 m³/h, Genset and Pre-cool ticked; a 40' RH Non-operating (as a dry box); try Non-operating on a 40' HC
+3. Send Booking Request; give the shipper-owned container its tare (2,230 kg); add a 40' RH with humidity 90 % and no set temperature; send again
+4. Remove that reefer. On Carrier Booking → Details: "Another equipment type is fine", "Must arrive between" two days, shipper's and consignee's purchase orders, Electronic B/L platform ESSD; then WAVE with no ID; then WAVE with our ID. Send Booking Request
+5. Build the Shipping Instructions for it; and for a sea waybill
+6. Another shipment: a sailing saved with the carrier's routing reference, and an arrival window. Send Booking Request
+7. Another shipment: a Pickup service with the usual stops, its empty pick-up at a depot (BIC code) at NLRTM planned 07:30. Send Booking Request
+8. Declare the VGM of the shipper-owned container
+
+**Expected Result:**
+- 1: the outsider is refused (400, "legal entities"); our entity is kept with its name
+- 2: all save (the SOC without its tare, the reefer with its settings, the dry box with no temperature); Non-operating on the 40' HC is refused (400, "only a reefer")
+- 3: refused while the SOC has no tare ("shipper-owned: add its tare weight"), then while a reefer has settings but no set temperature
+- 4: ESSD and a platform with no ID are refused (400); sent (201), valid Booking 2.0.4: the SOC on its own line (22G1, 1 unit, its number, tareWeight 2,230 kg, isShipperOwned); the reefer isNonOperatingReefer false with 5 °C, humidity 85, 25 MQH, genset and pre-cooling and nothing unticked; the dry box isNonOperatingReefer true with no settings and no missing-temperature warning; isEquipmentSubstitutionAllowed true; the arrival window; serviceContractOwner = the signing entity; both parties' purchaseOrderReferences; issueTo names us only, with no platform
+- 5: valid eBL 3.0.3 SI: isElectronic, one original, issueTo us on WAVE with our ID; the SOC named by its equipment (22G1, tare); the sea waybill stays paper, with no issueTo
+- 6: the routing reference goes, the arrival window doesn't (DCSA forbids it beside one), with a warning; the card says "Not sent now"
+- 7: originEmptyContainerPickup: the depot as a BIC facility at NLRTM and 07:30 in Rotterdam's zone
+- 8: valid VGM 1.0, isShipperOwned with its tare
+
+**Status:** PASS (2026-11-25, automated: tests/booking-request-equipment.test.js 26/26, cypress/e2e/carrier-booking-fixes.cy.js (the F1–F4 screens), src/utils/reeferSettings.parity.test.js; full backend rerun on the CI replica 2026-11-27: see SYSTEM-TEST-RESULTS.md)
+
+---
+
+### TC-122: F1, F2, F5: what the booking carries from what CargoDesk holds, and the request's format (2026-11-25, TKT-K7ICYT)
+**Feature:** routes/edi.js dcsaBookingExtras (otherParties, commodityByLine volume / Schedule B / licence, carriage modes, departure from the place of receipt, routing reference), lib/carrier-integrations/dcsa-bkg-v2.js buildBookingRequest, REQUEST_FORMAT / FORMAT_KEYS / carrier_bookings.drift_baseline, shipment_schedules.routing_reference; ARCHITECTURE.md §8.59 fourth round
+**Precondition:** MAEU played by the demo carrier; a Central contract with a named account
+**Steps:**
+1. A shipment on that contract with a notify party, an Also Notify Party, a carrier's Pick-up by truck from an inland terminal (ESZAZ) and a carrier's Delivery by rail to an inland container yard (USCHI), two 40' HC with volumes, a package with a Schedule B number and License Required; a sailing saved with a routing reference. Send Booking Request
+2. GET …/carrier-booking/drift right after
+3. A shipment with merchant's haulage, no notify party, a contract typed in: Send Booking Request
+4. On a copy of a database with open bookings sent before 2026-11-25: run the drift sweep twice
+
+**Expected Result:**
+- 1: valid Booking 2.0.4; documentParties.other N1 (the notify party, its address and contact), N2, NAC (the named account); serviceContractOwner = the booking agent's legal entity when the contract has no "Signed by" (none before the fifth round, TC-123); pre-carriage TRUCK, on-carriage RAIL; expectedDepartureFromPlaceOfReceiptDate = the Pick-up leg's date; the routing reference; the line's cargoGrossVolume (115.6 MTQ), extendedHSCodes with HSCodes, SCHEDULE_B US, exportLicense required with its number; the message records requestFormat 3 (2 before the fifth round)
+- 2: nothing changed
+- 3: none of those fields is sent
+- 4: no booking flagged for CargoDesk's format change; one whose sailing or contract changed since it was sent still shows (on the user's data copy: 0 of 193 by format, 12 real)
+
+**Status:** PASS (2026-11-25, automated: tests/booking-request-fields.test.js on the CI replica; step 4 on a copy of the user's database)
+
+---
+
+### TC-121: Round 3: "Pick up at", a partial confirmation, the changed-since-sent card, withdrawing an amendment on screen (2026-11-25, TKT-K7ICYT)
+**Feature:** shipment_legs.pol/pod_customer_* (LegsTable's DoorCustomerLine, the route view), routes/edi.js dcsaBookingExtras (doorPlaceCheck), carrier_bookings.confirmed_teu (partialConfirmation, space), the demo carrier's Confirm in part, Carrier Booking → Details' drift card, Booking & Review's withdraw button; ARCHITECTURE.md §8.59 third round
+**Precondition:** MAEU played by the demo carrier; mockup 4623b3c4 version 2 approved (Q7–Q10)
+**Steps:**
+1. A shipment with a Carrier's Haulage Pick-up leg from a Door at PTLEI, the shipper's address in Vigo (ES): Send Booking Request
+2. Contracts & Schedules → ✎ Edit route: under the Pick-up leg, "Pick up at" a cold store in Matosinhos (PT) saved as a customer; Save route; Send Booking Request
+3. Change that leg's From type to Terminal and save
+4. Two 40' high cubes: Send Booking Request; Test Tools → DCSA Carrier → Confirm in part; open Booking & Review
+5. Change a container's weight; open Carrier Booking → Details; click Send update to carrier in the card
+6. Booking & Review: Withdraw the amendment, with a reason
+7. A request of one container: the demo carrier's actions
+
+**Expected Result:**
+- 1: refused (400): the pick-up is at PTLEI but the shipper's address is in ES; the answer points to "Pick up at"
+- 2: sent: the place of receipt (Store Door) and every container's positioning are the cold store (its name, Matosinhos address, PTLEI); the shipper party keeps its Vigo address and contact; BR01 titles the door with the cold store's name; the route view says "Pick up at <cold store>"
+- 3: "Pick up at" is cleared (only a carrier's door pick-up keeps it)
+- 4: the booking is Confirmed; the banner: "MAEU confirmed 1 of the 2 × 45G1 you asked for", space counts 2 TEU (the shipment's confirmed TEU 2, its containers 4)
+- 5: "Changed since MAEU got it", Equipment and cargo: 2 × 45G1 · 41,500 kg sent, 44,300 kg now; after sending, "Amendment sent" and the card goes
+- 6: "Amendment withdrawn"; the booking stays Confirmed, the carrier's state AMENDMENT_CANCELLED
+- 7: Confirm offered, Confirm in part not
+
+**Status:** PASS (2026-11-25, automated: tests/carrier-booking-fixes.test.js on the CI replica, cypress/e2e/carrier-booking-fixes.cy.js in Edge)
+
+---
+
+### TC-120: Round 2: the screens, the carrier's pick-up place, changed since sent, withdrawing an amendment (2026-11-25, TKT-K7ICYT)
+**Feature:** DgFactsPanel (Cargo), the Booking & Review banner (src/utils/bookingBanner.js), Test Tools → DCSA Carrier "What the carrier received", DG01, lib/booking-doors.js carrierPlaceLegs / doorPlaceMismatch, routes/edi.js bookingDrift / withdraw-amendment / carrierRefOf; ARCHITECTURE.md §8.59
+**Precondition:** MAEU played by the demo carrier; a shipper with a DG emergency contact on its profile
+**Steps:**
+1. Cargo → a DG container (UN 1263 PAINT, class 3): answer the nine facts, packing group II, flash point 5, EmS F-E S-E; Save
+2. Send Booking Request; Test Tools → DCSA Carrier → the booking
+3. The demo carrier asks for an update with a reason; open Booking & Review; click the banner's action
+4. Send update; the demo carrier confirms, then Roll to the next sailing; open Booking & Review
+5. A route with a Carrier's Haulage Pick-up from a Terminal (ESZAZ) and a Delivery to a Container Yard (USCHI): Send Booking Request
+6. A carrier's door pick-up at PTLEI for a shipper whose address is in Spain: Send Booking Request
+7. After the carrier confirmed: change a reefer's set point, then GET …/carrier-booking/drift; send an amendment and withdraw it
+
+**Expected Result:**
+- 1: "9 to state" and "Booking request: refused" until all nine are answered; then "Booking request: ready", "Nothing missing" once the flash point is in; the facts are saved on the container
+- 2: "What MAEU received": the 45R1 line at −18 °C with its goods, UN 1263 PAINT with PG II, EmS and "marine pollutant", desk check "nothing missing"
+- 3: the banner quotes the carrier's words and says a High task is on the board; its action, Send update to carrier, sends the update from Booking & Review (since 2026-11-25; it used to open Details)
+- 4: "MAEU changed booking … after confirming it", rolled to the next vessel, the shipment keeps its sailing until accepted
+- 5: the request's place of receipt is ESZAZ with its name and its place of delivery USCHI; receipt and delivery CY
+- 6: refused since 2026-11-25 (TC-121): the pick-up is in PT but the address sent is in ES (it was a warning in round 2)
+- 7: Equipment and cargo, sent −20 °C, now −22 °C; the withdrawal goes under the booking number, the carrier answers AMENDMENT_CANCELLED and the booking stays confirmed
+
+**Status:** PASS (2026-11-25, automated: cypress/e2e/carrier-booking-fixes.cy.js 4/4 in Edge, tests/carrier-booking-fixes.test.js 72/72, src/components/shared/DgFactsPanel.test.jsx, src/utils/bookingBanner.test.js, dangerousGoods.parity.test.js, dgDeclaration.test.js on the CI replica)
+
+---
+
+### TC-119: The send audit: what the SI, VGM, House B/L and printed documents carry (2026-11-24, TKT-4AZSZA)
+**Feature:** lib/sea-route.js, the SI (routes/shipping-instructions.js, dcsa-ebl-v3.js), the VGM (dcsa-vgm-v1.js), the House B/L (lib/house-bl.js), the Master B/L check (routes/master-bl.js), src/utils/documentBuilders.js; ARCHITECTURE.md §8.59
+**Precondition:** MAEU played by the demo carrier
+**Steps:**
+1. A shipment with a Pick-up leg (Merchant's Haulage, ESHOS → ESBCN), a feeder SEAGO ISTANBUL ESBCN → ESALG, the main leg MAERSK KENSINGTON ESALG → USNYC and an NVOCC party: mark a container's VGM Submitted (Method 2)
+2. Open the shipment and generate a document with a Port of Loading
+3. A booked shipment with a fully declared DG container (UN 1263): submit the Shipping Instructions with the booking's transport document set to sea waybill and no Master B/L release type
+4. Set the booking's transport document to sea waybill and the Master B/L release type to Original; Send Booking Request
+5. Issue a House B/L on a transshipment whose delivery leg ends at Newark
+
+**Expected Result:**
+- 1: the carrier's VGM names SEAGO ISTANBUL 512S, loaded at ESBCN, discharged at USNYC, the NVOCC as responsible party; the VGM list (VG01) says the same
+- 2: Port of Loading ESBCN (the shipment's own POL stays ESHOS)
+- 3: the SI goes (201), with no dangerous goods in it, for a sea waybill (SWB)
+- 4: refused: "the booking asks for a sea waybill … but the Master B/L release type is Original (Conditions): make them agree"
+- 5: the House B/L's DCSA document: NLRTM → USNYC, payable at NLRTM, no service contract reference
+
+**Status:** PASS (2026-11-24, automated: tests/carrier-booking-fixes.test.js, tests/house-bl-content.test.js, src/utils/houseBlPrint.test.js on the CI replica)
+
+---
+
+### TC-118: The gap review's High bugs: reefers, sea ports, DG facts, a rolled booking, update required (2026-11-24, TKT-K7ICYT)
+**Feature:** routes/edi.js (equipmentLineOf, seaPortsOf, dcsaBookingExtras, applyCarrierState, carrierChangedConfirmation, ctx.carrierTasks), lib/dangerous-goods.js, the demo carrier (rollOver, deskCheck); ARCHITECTURE.md §8.59
+**Precondition:** MAEU played by the demo carrier; a shipper with a DG emergency contact on its profile
+**Steps:**
+1. A shipment with 2 × 40RH at −18 °C, 1 × 40RH at −25 °C and a 40HC: Send Booking Request
+2. A shipment with a Pick-up leg before the sea leg ESBCN → USNYC: Send Booking Request
+3. A DG container (UN 3163, class 2.2) with no facts stated: send; then state the nine facts (and EmS) and send again
+4. Have the demo carrier confirm the first shipment, then Roll to the next sailing; then Check status now; then accept the carrier's version
+5. On a shipment with a 40RH without a set point: the demo carrier asks for an update with nothing typed; set the temperature and Send update
+6. Once confirmed, the demo carrier asks for an amendment with a reason; Send update
+
+**Expected Result:**
+- 1: three equipment lines, 2 × 45R1 at −18 °C, 1 × 45R1 at −25 °C, 1 × 45G1 with none; each line names its own goods and HS codes
+- 2: the request's port of loading is ESBCN, not the pick-up town
+- 3: first refused, naming the container and all nine facts; then sent with the facts as stated and a warning for the missing technical name (N.O.S.)
+- 4: Confirmed with changes (vessel, departure), one "changed by carrier" message, History CARRIER_BOOKING_CHANGED, a High task on the board; the status check adds nothing; accepting puts the new vessel on the shipment and closes the task
+- 5: the carrier's reason names the reefer's missing set point and is kept on the booking; a High task quotes it; Send update closes it and the no-answer time starts again
+- 6: the booking stays Confirmed with the reason kept; a task to amend; Send update goes as an amendment and closes it
+
+**Status:** PASS (2026-11-24, automated: tests/carrier-booking-fixes.test.js on the CI replica; the screens wait for mockup 4623b3c4)
+
+---
+
 ### TC-117: The 0.91.18 audit: Freight Terms follows the Incoterm, a refused send saves nothing (2026-11-24, epic TKT-T3QZ6Z)
 **Feature:** Freight Terms on shipments and quotes (lib/payment-terms.js, routes/shipments.js, routes/quotes.js, ShipmentFormPage, QuotesPage), the booking request (routes/edi.js), the payment terms and transport document cards; ARCHITECTURE.md §8.58
 **Precondition:** MAEU played by the demo carrier; a shipper whose profile has a DG emergency contact

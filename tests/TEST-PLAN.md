@@ -62,7 +62,13 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
 - The demo carrier's own API (`/dcsa-sim/*`) needs its token: read `accessToken` from
   `GET /api/dcsa-simulator/status` as admin and send it as the Bearer token.
 
-**Latest full run:** 2026-11-24, for v0.91.18 "Notation": the CI replica on an empty database with no seed step, backend 140/140 files (138 in the full run; its 2 freight-audit files, failing on a name clash in routes/carrier-invoices.js, pass 96/96 after the fix),
+**Latest full run:** 2026-12-02, the CMA CGM screens and carrier connection errors (unreleased): backend 147/147 files on the CI replica (empty database; the new `carrier-connection-errors.test.js` 28/28), Vitest 661/661 (TC-126, TC-127).
+**2026-11-27, the CarrierBooking API Hub and the CMA CGM connector, server side (unreleased): backend 145/145 files on the CI replica (empty database), the new `cmacgm-connector.test.js` 74/74 after the last changes, `cmacgm-spec-drift.test.js` against CMA's live OpenAPI file (1.12.0), Vitest 630/630 (TC-124). Cypress waits for the screens.
+**2026-11-27, earlier, F1–F4’s screens of the carrier booking gap review (unreleased):** backend 143/143 files on the CI replica (142/143 in the full run; the one failure was the new `booking-request-equipment.test.js` leaving a saved sailing on NLRTM → USNYC, fixed, then 26/26 and 41/41 run in order), Vitest 630/630, Cypress `carrier-booking-fixes.cy.js` 12/12 in Edge (TC-123).
+**2026-11-25, F1–F5 of the carrier booking gap review (unreleased):** backend 142/142 on the CI replica (the new `booking-request-fields.test.js` 18/18), the "changed since sent" baseline on a copy of the user's database (TC-122). Before it the same day, round 3: backend 141/141, Vitest 627/627, Cypress `carrier-booking-fixes.cy.js` 8/8 and 5 neighbouring specs 26/26 in Edge (TC-121).
+**2026-11-24, the carrier booking fixes and the send audit:** backend 141/141 files on the CI replica,
+Vitest 612/612; no Cypress (no screen changed yet); TC-118, TC-119.
+**2026-11-24, for v0.91.18 "Notation":** the CI replica on an empty database with no seed step, backend 140/140 files (138 in the full run; its 2 freight-audit files, failing on a name clash in routes/carrier-invoices.js, pass 96/96 after the fix),
 Vitest 610/610 in 58 files, Cypress 42/42 specs, 308 of 309 tests (1 pending by design), one spec per run in Edge; see SYSTEM-TEST-RESULTS.md. The manual test cases for
 the booking request, D1, the House B/L screens and the audit are TC-114–TC-117 in TEST-CASES.md.
 **2026-11-22, for v0.91.17 "Gazetteer":** the CI replica on an empty database with no seed step, backend 138/138 files (4,601 checks), Vitest
@@ -159,6 +165,7 @@ All protected-endpoint tests first obtain a JWT via `POST /api/auth/login` with 
 | P1 | Shipments CRUD | Critical | Core business domain |
 | P1 | Containers | Critical | Auto cost-line creation for Central contracts |
 | P2 | Contracts: routing lines with typed legs | High | The Leg type, places, kind and mode on contract lines decide which contracts a shipment's carrier haulage is offered (TC-093–TC-094, TC-097) |
+| P1 | The carrier booking fixes and the send audit (2026-11-24) | Critical | What the carrier is told: reefer set points per line, the sea ports, the nine DCSA DG facts (refused until stated), a rolled booking caught, the carrier's update request with a task; the SI, VGM, House B/L and printed documents' ports and vessel (TC-118, TC-119) |
 | P1 | The 0.91.18 audit: Freight Terms and a refused booking request (2026-11-24) | High | Freight Terms follows the Incoterm until picked and takes only its three values; a booking request refused before it goes saves no payment terms; a locked shipment's cards are read-only (TC-117) |
 | P1 | The DCSA booking request's parties, goods, reference and warnings (2026-11-23) | High | Every booking carries the shipper's and consignee's profile (address, contact, LEI/DUNS, tax numbers), a FAK shipment its cargo descriptions, our shipment number as CR; a missing account number or agent contact warns, never refuses; the transport document fields go only when stated (TC-114) |
 | P1 | Carrier Booking → Details: the freight term's source and the transport document (2026-11-23) | High | Until the payment terms are saved, the freight follows Freight Terms and the rest the Incoterm, and sending saves them as shown; the Transport document and loading fold saves each field and previews the request (TC-115) |

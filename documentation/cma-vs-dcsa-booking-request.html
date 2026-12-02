@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CMA CGM vs DCSA Booking Request</title>
+<style>
+/* Layout: one reading column (prose ~72ch), tables, code and the diagram wider, each scrolling in its own box. Offline: system fonts only. */
+:root{
+  --bg:#f5f7f8; --surface:#ffffff; --code-bg:#eef2f3; --border:#d5dcdf; --rule:#e3e8ea;
+  --text:#152024; --muted:#56656b; --accent:#006970; --accent-bg:rgba(0,105,112,.09); --axis:#8a979c;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","Cascadia Code",Consolas,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --bg:#0d1416; --surface:#131d20; --code-bg:#172327; --border:#2a3a3f; --rule:#21302f;
+  --text:#e4ecee; --muted:#9aabb0; --accent:#4fd1d9; --accent-bg:rgba(79,209,217,.12); --axis:#6f8287;}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --bg:#0d1416; --surface:#131d20; --code-bg:#172327; --border:#2a3a3f; --rule:#21302f;
+  --text:#e4ecee; --muted:#9aabb0; --accent:#4fd1d9; --accent-bg:rgba(79,209,217,.12); --axis:#6f8287;}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 var(--sans);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 72px}
+main{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+main > p, main > ul, main > ol{max-width:72ch}
+h1,h2,h3{margin:0;line-height:1.25;text-wrap:balance}
+h1{font-size:28px;letter-spacing:-.01em}
+h2{font-size:20px;margin-top:30px;padding-top:18px;border-top:1px solid var(--rule)}
+h3{font-size:15.5px;margin-top:14px}
+p,ul,ol{margin:0}
+ul,ol{padding-left:22px;display:flex;flex-direction:column;gap:6px}
+li > ul, li > ol{margin-top:6px}
+li > p{margin:0}
+a{color:var(--accent);text-underline-offset:2px;overflow-wrap:anywhere}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+strong{font-weight:650}
+.meta{color:var(--muted);font-size:13.5px}
+code{font-family:var(--mono);font-size:.87em;background:var(--code-bg);border-radius:4px;padding:.08em .35em}
+pre{margin:0;background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:14px 16px;overflow-x:auto;max-height:640px;overflow-y:auto}
+pre code{background:none;padding:0;font-size:12.5px;line-height:1.55;white-space:pre}
+.scroll{overflow-x:auto;max-width:100%}
+table{border-collapse:collapse;width:100%;min-width:640px;background:var(--surface);border:1px solid var(--border);border-radius:8px;font-size:13.5px;line-height:1.45}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--rule)}
+th{font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);background:var(--code-bg)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600}
+td p, th p{margin:0}
+td code{font-size:.85em;overflow-wrap:anywhere}
+figure.diagram{margin:6px 0 0;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:12px}
+figure.diagram svg{display:block;width:100%;min-width:640px;height:auto;font-family:var(--sans)}
+figcaption{margin-top:6px;font-size:12.5px;color:var(--muted)}
+.d-title{font-size:15px;font-weight:650;fill:var(--text)}
+.d-name{font-size:13px;font-weight:650;fill:var(--text)}
+.d-ink{font-size:11.5px;fill:var(--text)}
+.d-quiet{font-size:11.5px;fill:var(--muted)}
+.d-box{fill:none;stroke:var(--axis);stroke-width:1.25}
+.d-main{fill:var(--accent-bg);stroke:var(--accent);stroke-width:2}
+.d-line{fill:none;stroke:var(--axis);stroke-width:1.25}
+.d-head{fill:var(--axis)}
+@media print{body{background:#fff;padding:0} pre{max-height:none} h2{break-after:avoid} table,figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<h1 id="cma-cgm-vs-dcsa-booking-request">CMA CGM vs DCSA Booking Request</h1>
+<p class="meta">Research document · 2026-11-25, updated 2026-11-27 · offline copy of the Claude Doc <a href="https://claude.ai/artifact/HAv1rXfpxuTUpDXwSeEzhq">https://claude.ai/artifact/HAv1rXfpxuTUpDXwSeEzhq</a></p>
+<h2 id="summary">Summary</h2>
+<p>CMA CGM&#39;s Booking Request API is CMA&#39;s own model, not DCSA. Its portal lists &quot;DCSA standard alignment&quot; under &quot;scheduled for future releases&quot;. So a hub that books CMA CGM from a DCSA booking needs a real mapper plus a CMA-only extension, not a pass-through.</p>
+<ul><li><p><strong>Compared:</strong> CMA CGM <a href="https://api-portal.cma-cgm.com/products/api/shipping.bookingrequest.v1">shipping.bookingrequest.v1</a> version 1.12.0 (2026-09-15, <code>POST /bookingRequests</code>), against DCSA Booking 2.0.4 <code>POST /v2/bookings</code>, the version CargoDesk sends today.</p></li><li><p><strong>Method:</strong> I took CMA&#39;s own POST example (the one from the portal&#39;s Swagger, pasted in the chat) and rebuilt the same booking as a DCSA request with the same values. The DCSA version passes CargoDesk&#39;s spec check (Booking 2.0.4, no undefined fields) and its Condition rules.</p></li><li><p><strong>What carries over:</strong> the core booking maps field for field with code conversions: contract, ports, parties, equipment, commodity, weights, volumes, dangerous goods, non-operating reefers and shipper-owned containers. The conversions include CMA&#39;s own location and party codes to UN/LOCODE and identifying codes, country names to ISO codes, <code>C</code> to <code>CEL</code> and <code>LBS</code> to <code>LBR</code>.</p></li><li><p><strong>CMA only (about 25 fields):</strong> CMA&#39;s partner and location codes, <code>behalfOf</code>, journey legs with CMA call ids, value-added services, out-of-gauge dimensions, booking remarks, the IMDG amendment, the trucker&#39;s name for the empty pick-up, and reefer vents as a percentage. These belong in a CMA extension.</p></li><li><p><strong>DCSA only, with no CMA field:</strong></p><ul><li><p>seven of the nine dangerous goods yes/no facts;</p></li><li><p>the inner packaging&#39;s material;</p></li><li><p>a shipper-owned container&#39;s tare weight;</p></li><li><p>the vessel name;</p></li><li><p>pre-cooling, cold treatment, bulb mode and drain holes;</p></li><li><p>purchase orders, the B/L issue party, the service contract owner, the carrier booking office;</p></li><li><p>the transport document type and count, and customs references.</p></li></ul><p>The hub must drop each of these for CMA and say so, never send it invented.</p></li><li><p><strong>Behaviour also differs:</strong> CMA answers <code>201</code> with its booking reference straight away and has no GET or notification in this API. DCSA answers <code>202</code> and confirms later, by notification or by GET.</p></li></ul>
+<p><strong>Recommendation:</strong> keep DCSA Booking 2.0.4 as the hub&#39;s one canonical booking. Each carrier gets a connector made of a mapper, its auth, and a namespaced extension object for its own fields. The extension never goes inside the DCSA body. Section 6 draws it.</p>
+<h2 id="the-two-apis-at-a-glance">The two APIs at a glance</h2>
+<p>The same job, two different contracts. Everything around the payload differs too: authentication, the answer, and how the confirmation comes back.</p>
+<div class="scroll"><table><thead><tr><th></th><th>CMA CGM Booking Request 1.12.0</th><th>DCSA Booking 2.0.4</th></tr></thead><tbody><tr><td>Standard</td><td>CMA&#39;s own model; its REST form mirrors the EDIFACT IFTMBF message</td><td>DCSA open standard, the same for every carrier that implements it</td></tr><tr><td>Base URL</td><td><code>https://apis.cma-cgm.net/shipping/bookingrequest/v1</code></td><td>the carrier&#39;s own, e.g. <code>/v2/bookings</code></td></tr><tr><td>Authentication</td><td>OAuth2 client credentials; token at <code>auth.cma-cgm.com/as/token.oauth2</code>, scope <code>shipmentrequest:write:be</code></td><td>not set by the standard; each carrier chooses</td></tr><tr><td>Create</td><td><code>POST /bookingRequests</code></td><td><code>POST /v2/bookings</code></td></tr><tr><td>Update</td><td><code>PUT /bookingRequests/{bookingReference}</code>, the whole booking again</td><td><code>PUT /v2/bookings/{reference}</code>, the whole booking again (update before confirmation, amendment after)</td></tr><tr><td>Cancel</td><td><code>PUT /bookingRequests/{bookingReference}/cancellation?reason=…</code>, no body</td><td><code>PATCH /v2/bookings/{reference}</code> with the cancellation status and a reason</td></tr><tr><td>Booking for a customer</td><td>query <code>behalfOf</code> = the end customer&#39;s CMA partner code (mandatory for a third party)</td><td><code>documentParties.bookingAgent</code> beside the shipper, each with identifying codes</td></tr><tr><td>Answer</td><td><code>201</code> with <code>bookingReference</code> (CMA&#39;s), <code>technicalControlNumber</code>, an allocation check (<code>availabilityBookingCode</code>), <code>messages</code> (WARN or INFO codes); <code>202</code> when no reference yet</td><td><code>202</code> with <code>carrierBookingRequestReference</code>; the carrier&#39;s states follow</td></tr><tr><td>Confirmation and changes</td><td>none in this API: no GET, no notification</td><td>notifications to the booker&#39;s endpoint, and <code>GET /v2/bookings/{reference}</code></td></tr><tr><td>Errors</td><td><code>Fault</code> { reason, code e.g. <code>AGR_ERR_UKN</code>, description }</td><td>DCSA error response with error details</td></tr><tr><td>Reference data</td><td>CMA referentials: location <code>internalCode</code>, partner <code>code</code>, packaging codes, VAS codes, shipping company <code>0001</code></td><td>public codes: UN/LOCODE, SMDG/BIC, SCAC (NMFTA), ISO 6346, UN/ECE Rec 21</td></tr><tr><td>Units</td><td>weight <code>KGM</code>, <code>TNE</code>, <code>LBS</code>, <code>TON</code>; volume <code>MTQ</code>, <code>FTQ</code>; temperature <code>C</code>, <code>F</code></td><td>weight <code>KGM</code>, <code>LBR</code>; volume <code>MTQ</code>, <code>FTQ</code>; temperature <code>CEL</code>, <code>FAH</code></td></tr><tr><td>Versioning</td><td>one product version; release notes on the portal (1.2.1 in 2022 to 1.12.0 in 2026)</td><td>semantic versions of the standard; Booking 2.0.5 exists behind DCSA membership</td></tr></tbody></table></div>
+<p><code>shippingCompany: &quot;0001&quot;</code> is CMA CGM itself, SCAC <code>CMDU</code>, per CMA&#39;s <a href="https://api-portal.cma-cgm.com/products/api/referential.shipping.company.v1">Shipping Company referential</a>. Other group brands have other codes.</p>
+<h2 id="field-by-field">Field by field</h2>
+<p>Most of the booking maps with a conversion; the Mapping column says which. &quot;CMA only&quot; goes to the CMA extension (section 5); &quot;DCSA only&quot; has no CMA field and is dropped for CMA, with a warning.</p>
+<div class="scroll"><table><thead><tr><th>Area</th><th>CMA CGM field</th><th>DCSA Booking 2.0.4 field</th><th>Mapping</th></tr></thead><tbody><tr><td>Carrier</td><td><code>shippingCompany</code> &quot;0001&quot;</td><td><code>carrierCode</code> &quot;CMDU&quot; + <code>carrierCodeListProvider</code> &quot;NMFTA&quot;</td><td>CMA referential code from the SCAC</td></tr><tr><td>Contract</td><td><code>agreementReference</code> (a quotation or a US contract)</td><td><code>serviceContractReference</code> or <code>contractQuotationReference</code></td><td>one of the two, by what the agreement is</td></tr><tr><td>Our reference</td><td><code>electronicCustomerReference</code></td><td><code>references[]</code> type <code>CR</code></td><td>same value</td></tr><tr><td>Third party</td><td>query <code>behalfOf</code> (end customer&#39;s partner code)</td><td><code>documentParties.bookingAgent</code> + the shipper</td><td>CMA only as a code</td></tr><tr><td>Port of loading / discharge</td><td><code>portOfLoading</code> / <code>portOfDischarge</code>: <code>name</code>, CMA <code>internalCode</code>, <code>locationCodifications[]</code> (UN/Locode, GLN, Coordinate), <code>facility</code></td><td><code>shipmentLocations[]</code> <code>POL</code> / <code>POD</code>: <code>UNLocationCode</code>, <code>facility</code> { code ≤ 6, SMDG or BIC }, <code>locationName</code>, address or coordinates</td><td>UN/LOCODE carries over; CMA&#39;s facility code <code>FRMRSTERS</code> (9 characters) doesn&#39;t fit DCSA&#39;s 6-character <code>facilityCode</code>; CMA&#39;s <code>internalCode</code> is CMA only</td></tr><tr><td>Haulage at origin</td><td><code>exportTransport</code> { <code>haulageMode</code> Carrier or Merchant, <code>movementType</code> Door, Port or Ramp, <code>placeOfReceipt</code> with address, contact and <code>collectionDate</code>, <code>meanOfTransport</code> }</td><td><code>receiptTypeAtOrigin</code> (SD, CY, CFS), <code>PRE</code> location, <code>containerPositionings[]</code> { date-time, location }, <code>requestedPreCarriageModeOfTransport</code></td><td>Carrier + Door = SD with the door; Port = CY; the contact goes on the party in DCSA (no contact on a place)</td></tr><tr><td>Haulage at destination</td><td><code>importTransport</code> { … <code>placeOfDelivery</code> with <code>deliveryDate</code> }</td><td><code>deliveryTypeAtDestination</code>, <code>PDE</code> location, <code>requestedOnCarriageModeOfTransport</code></td><td>DCSA has no delivery date and time at the door; the nearest is the arrival window</td></tr><tr><td>Mode of transport</td><td>free words: Intermodal, Road, Rail/Road, Barge/Road, Mixed, Rail, Barge, Rail/Barge, Vessel</td><td><code>VESSEL</code>, <code>RAIL</code>, <code>TRUCK</code>, <code>BARGE</code>, <code>RAIL_TRUCK</code>, <code>BARGE_TRUCK</code>, <code>BARGE_RAIL</code>, <code>MULTIMODAL</code></td><td>code table; Road = TRUCK, Rail/Road = RAIL_TRUCK</td></tr><tr><td>Routing</td><td><code>journeyLegs[]</code> { pointFrom, pointTo, CMA <code>callId</code>, local dates, vehicle IMO, voyage, service }</td><td>booking level: <code>vessel</code> { name required, IMO }, <code>carrierExportVoyageNumber</code>, <code>carrierServiceCode</code>, or a <code>routingReference</code></td><td>the first sea leg&#39;s voyage and service; the legs and call ids are CMA only; DCSA needs the vessel name, CMA sends only its IMO</td></tr><tr><td>Dates</td><td><code>journeyDate</code> { departureDate, arrivalDate }</td><td><code>expectedDepartureDate</code>, <code>expectedArrivalAtPlaceOfDeliveryStart/EndDate</code></td><td>arrival = a one-day window</td></tr><tr><td>Freight</td><td><code>freightPaymentMode</code> Prepaid or Collect, <code>freightPayableAt</code></td><td><code>freightPaymentTermCode</code> PRE or COL, <code>invoicePayableAt</code></td><td>code table; DCSA also has origin and destination charge terms</td></tr><tr><td>Parties</td><td><code>parties[]</code> { CMA <code>code</code>, <code>bookingParty</code>, <code>role</code>, name, address lines 1–3 + country name, <code>localLegalIdentifiers[]</code>, <code>vatNumber</code>, contact, <code>reference</code> ≤ 20, <code>externalPartnerReference</code> }</td><td><code>documentParties</code> { bookingAgent, shipper, consignee, serviceContractOwner, issueTo, other[] by party function } with structured address, <code>identifyingCodes[]</code>, <code>taxLegalReferences[]</code>, <code>reference</code> ≤ 35, <code>purchaseOrderReferences[]</code></td><td>roles: SHP = shipper, CEE = consignee, NOT = N1, NO2 = N2, FOR = DDR or DDS; DCD (deciding party), PAY (payer) and 3BA (third-party booking agent) have no DCSA function; country name to ISO code; free address lines to structured fields</td></tr><tr><td>Equipment</td><td><code>cargos[]</code> { <code>equipmentIsoCode</code> or <code>equipmentGroupIsoCode</code>, <code>equipmentQuantity</code>, <code>shipperOwnedContainer</code>, <code>equipmentReferences[]</code> }</td><td><code>requestedEquipments[]</code> { <code>ISOEquipmentCode</code>, <code>units</code>, <code>isShipperOwned</code>, <code>equipmentReferences[]</code>, <code>tareWeight</code> }</td><td>DCSA requires the tare for a shipper-owned container; CMA has no tare field</td></tr><tr><td>Commodity</td><td>per cargo line: <code>commodityCode</code> (HS, required), <code>commodityDescription</code>, <code>weight</code> (required), <code>volume</code>, units</td><td><code>commodities[]</code> per equipment line: <code>commodityType</code>, <code>HSCodes</code> / <code>extendedHSCodes</code>, <code>cargoGrossWeight</code>, <code>cargoGrossVolume</code></td><td>one CMA cargo line = one DCSA equipment line with one commodity</td></tr><tr><td>Packages</td><td><code>cargoItems[]</code> { <code>goodsPackaging</code> (CMA code e.g. JER), number, weight, volume }</td><td><code>outerPackaging</code> { <code>packageCode</code> (UN/ECE Rec 21, 2 characters), number, description }</td><td>no conversion exists (CMA&#39;s packaging list has no Rec 21 field): left out, optional at CMA</td></tr><tr><td>Dangerous goods</td><td>per cargo item: UN number, PSN, technical name, packing group, <code>variation</code>, class, EmS, flash point (unit <code>C</code>), marine pollutant, limited quantity, gross and net weight, outer packaging, one inner packaging { quantity, description }, emergency contact, <code>segregationGroup</code>, <code>comment</code>; per cargo: <code>hazardous</code>, <code>imdgAmendment</code></td><td>per outer packaging: the same core plus nine required yes/no facts, <code>innerPackagings[]</code> { quantity, <strong>material</strong>, description }, <code>limits</code> { CEL, flashPoint }, <code>segregationGroups[]</code>, subsidiary risks, competent authority approval</td><td>DCSA requires seven facts CMA doesn&#39;t carry (excepted quantity, salvage packaging, residue, waste, hot, approval required, reportable quantity) and the inner packaging&#39;s material; CMA&#39;s <code>variation</code>, <code>comment</code> and <code>imdgAmendment</code> have no DCSA field</td></tr><tr><td>Reefer</td><td><code>reeferRequirement</code> { carriage temperature, unit C or F, <code>ventilatedOpenPercentage</code>, <code>dehumidityPercentage</code> (≥ 55), CO₂ % (≤ 20), O₂ % (≤ 20), comment, genset } + <code>nonOperatingReefer</code></td><td><code>activeReeferSettings</code> { set point, CEL or FAH, O₂, CO₂, humidity, air exchange + unit, vents open, drain holes, bulb mode, cold treatment, controlled atmosphere, pre-cooling, genset } + <code>isNonOperatingReefer</code></td><td>vents: CMA a percentage, DCSA yes/no plus an air exchange rate; dehumidity vs humidity set point; pre-cooling, cold treatment, bulb mode and drain holes are DCSA only; the comment is CMA only</td></tr><tr><td>Empty pick-up</td><td><code>emptyPickupRequirements</code> { location, <code>requiredDate</code> (a date), mean of transport, <code>inlandOperatorName</code> }</td><td><code>originEmptyContainerPickup</code> { <code>dateTime</code> (a date-time), <code>depotReleaseLocation</code> }</td><td>CMA gives a date, DCSA a date-time: the hub never makes up the time; the trucker&#39;s name is CMA only</td></tr><tr><td>Out of gauge</td><td><code>outOfGaugeDetails</code> { height, length, width in m }</td><td>none in Booking 2.0.4</td><td>CMA only</td></tr><tr><td>Value-added services</td><td><code>blLevelVas[]</code>, <code>vasTailorMadeValues[]</code> (cargo value, deductible), <code>cargoLevelVas[]</code></td><td>none</td><td>CMA only</td></tr><tr><td>Remarks</td><td><code>bookingRemarks</code> (free text)</td><td>none</td><td>CMA only</td></tr><tr><td>Shipment type</td><td><code>shippingtype</code> Laden (only Laden handled)</td><td>none: every booking is laden</td><td>CMA only, always Laden</td></tr><tr><td>DCSA only</td><td>—</td><td><code>serviceContractOwner</code>, <code>issueTo</code>, <code>purchaseOrderReferences</code>, <code>carrierBookingOffice</code>, <code>transportDocumentTypeCode</code>, <code>requestedNumberOfTransportDocuments</code>, <code>placeOfBLIssue</code>, <code>isPartialLoadAllowed</code>, <code>customsReferences</code>, <code>declaredValue</code>, <code>incoTerms</code>, <code>isExportDeclarationRequired</code></td><td>dropped for CMA, each named in a warning</td></tr></tbody></table></div>
+<p>Source: CMA&#39;s OpenAPI file behind the portal&#39;s &quot;Wire Swagger&quot; view, fetched 2026-11-25; DCSA: the Booking 2.0.4 OpenAPI file in CargoDesk (<code>lib/dcsa/specs/BKG_v2.0.0.yaml</code>).</p>
+<h2 id="the-same-booking-in-both-formats">The same booking in both formats</h2>
+<p>One booking, the real values from CMA CGM&#39;s example as it was tried on the portal: SMITH export LTD books two 45G0 on CMA CGM&#39;s FAL2 service, voyage 2ETD45MA, Marseille to Marseille, contract ABC123456, freight collect, 1,200 kg of alloy steel powders with UN 1950 aerosols.</p>
+<p>The DCSA version was built from it and checked the way CargoDesk checks every booking it sends: against the Booking 2.0.4 OpenAPI file, with no field the spec doesn&#39;t define, and against the spec&#39;s written Conditions. It passes both.</p>
+<h3 id="cma-cgm-post-bookingrequests-booking-request-1120">CMA CGM: POST /bookingRequests (Booking Request 1.12.0)</h3>
+<pre><code class="language-json">{
+  &quot;electronicCustomerReference&quot;: &quot;ABCDEF-1234R5&quot;,
+  &quot;shippingCompany&quot;: &quot;0001&quot;,
+  &quot;agreementReference&quot;: &quot;ABC123456&quot;,
+  &quot;portOfLoading&quot;: {
+    &quot;name&quot;: &quot;Marseille&quot;,
+    &quot;internalCode&quot;: &quot;FRMRS&quot;,
+    &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+    &quot;facility&quot;: {
+      &quot;facilityType&quot;: &quot;Terminal&quot;,
+      &quot;internalCode&quot;: &quot;FRMRSTRS&quot;,
+      &quot;facilityCodifications&quot;: [{ &quot;codificationType&quot;: &quot;SMDG&quot;, &quot;codification&quot;: &quot;FRMRSTERS&quot; }],
+      &quot;name&quot;: &quot;Marseille Terminal Roulier Sud&quot;
+    }
+  },
+  &quot;portOfDischarge&quot;: {
+    &quot;name&quot;: &quot;Marseille&quot;,
+    &quot;internalCode&quot;: &quot;FRMRS&quot;,
+    &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+    &quot;facility&quot;: {
+      &quot;facilityType&quot;: &quot;Terminal&quot;,
+      &quot;internalCode&quot;: &quot;FRMRSTRS&quot;,
+      &quot;facilityCodifications&quot;: [{ &quot;codificationType&quot;: &quot;SMDG&quot;, &quot;codification&quot;: &quot;FRMRSTERS&quot; }],
+      &quot;name&quot;: &quot;Marseille Terminal Roulier Sud&quot;
+    }
+  },
+  &quot;exportTransport&quot;: {
+    &quot;haulageMode&quot;: &quot;Merchant&quot;,
+    &quot;movementType&quot;: &quot;Port&quot;,
+    &quot;placeOfReceipt&quot;: {
+      &quot;name&quot;: &quot;Marseille&quot;,
+      &quot;internalCode&quot;: &quot;FRMRS&quot;,
+      &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+      &quot;collectionDate&quot;: &quot;2023-03-15T09:17:35Z&quot;,
+      &quot;address&quot;: {
+        &quot;fullName&quot;: &quot;Global Transaction Company&quot;,
+        &quot;address1&quot;: &quot;Boulevard Jacques Saadé&quot;,
+        &quot;address2&quot;: &quot;4 quai d&#39;Arenc&quot;,
+        &quot;address3&quot;: &quot;French Line Tower&quot;,
+        &quot;zipCode&quot;: &quot;13235&quot;,
+        &quot;stateOrProvince&quot;: &quot;Bouches du Rhône&quot;,
+        &quot;city&quot;: &quot;Marseille&quot;,
+        &quot;country&quot;: &quot;France&quot;
+      },
+      &quot;contact&quot;: {
+        &quot;name&quot;: &quot;Paul Smith&quot;,
+        &quot;faxNumber&quot;: &quot;33123456789&quot;,
+        &quot;emailAddress&quot;: &quot;paul.smtih@example.com&quot;,
+        &quot;telephone&quot;: &quot;33123456789&quot;,
+        &quot;mobilephone&quot;: &quot;33123456789&quot;,
+        &quot;website&quot;: &quot;https://example.com&quot;
+      }
+    },
+    &quot;meanOfTransport&quot;: &quot;Rail&quot;
+  },
+  &quot;importTransport&quot;: {
+    &quot;haulageMode&quot;: &quot;Merchant&quot;,
+    &quot;movementType&quot;: &quot;Port&quot;,
+    &quot;placeOfDelivery&quot;: {
+      &quot;name&quot;: &quot;Marseille&quot;,
+      &quot;internalCode&quot;: &quot;FRMRS&quot;,
+      &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+      &quot;deliveryDate&quot;: &quot;2023-05-15T09:17:35Z&quot;,
+      &quot;address&quot;: {
+        &quot;fullName&quot;: &quot;Global Transaction Company&quot;,
+        &quot;address1&quot;: &quot;Boulevard Jacques Saadé&quot;,
+        &quot;address2&quot;: &quot;4 quai d&#39;Arenc&quot;,
+        &quot;address3&quot;: &quot;French Line Tower&quot;,
+        &quot;zipCode&quot;: &quot;13235&quot;,
+        &quot;stateOrProvince&quot;: &quot;Bouches du Rhône&quot;,
+        &quot;city&quot;: &quot;Marseille&quot;,
+        &quot;country&quot;: &quot;France&quot;
+      }
+    },
+    &quot;meanOfTransport&quot;: &quot;Rail&quot;
+  },
+  &quot;shippingtype&quot;: &quot;Laden&quot;,
+  &quot;freightPayableAt&quot;: {
+    &quot;name&quot;: &quot;Marseille&quot;,
+    &quot;internalCode&quot;: &quot;FRMRS&quot;,
+    &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+    &quot;facility&quot;: {
+      &quot;facilityType&quot;: &quot;Terminal&quot;,
+      &quot;internalCode&quot;: &quot;FRMRSTRS&quot;,
+      &quot;facilityCodifications&quot;: [{ &quot;codificationType&quot;: &quot;SMDG&quot;, &quot;codification&quot;: &quot;FRMRSTERS&quot; }],
+      &quot;name&quot;: &quot;Marseille Terminal Roulier Sud&quot;
+    }
+  },
+  &quot;freightPaymentMode&quot;: &quot;Collect&quot;,
+  &quot;parties&quot;: [
+    {
+      &quot;code&quot;: &quot;342391&quot;,
+      &quot;bookingParty&quot;: true,
+      &quot;role&quot;: &quot;SHP&quot;,
+      &quot;name&quot;: &quot;SMITH export LTD&quot;,
+      &quot;address&quot;: {
+        &quot;address1&quot;: &quot;Boulevard Jacques Saadé&quot;,
+        &quot;address2&quot;: &quot;4 quai d&#39;Arenc&quot;,
+        &quot;address3&quot;: &quot;French Line Tower&quot;,
+        &quot;zipCode&quot;: &quot;13235&quot;,
+        &quot;stateOrProvince&quot;: &quot;Bouches du Rhône&quot;,
+        &quot;city&quot;: &quot;Marseille&quot;,
+        &quot;country&quot;: &quot;France&quot;
+      },
+      &quot;externalPartnerReference&quot;: &quot;PartiesReferences&quot;,
+      &quot;localLegalIdentifiers&quot;: [{ &quot;lliCode&quot;: &quot;5&quot;, &quot;lliDescription&quot;: &quot;SIREN&quot;, &quot;lliValue&quot;: &quot;FR12345678901&quot; }],
+      &quot;vatNumber&quot;: &quot;IM-00004-45&quot;,
+      &quot;contact&quot;: {
+        &quot;name&quot;: &quot;Paul Smith&quot;,
+        &quot;faxNumber&quot;: &quot;33123456789&quot;,
+        &quot;emailAddress&quot;: &quot;paul.smtih@example.com&quot;,
+        &quot;telephone&quot;: &quot;33123456789&quot;,
+        &quot;mobilephone&quot;: &quot;33123456789&quot;,
+        &quot;website&quot;: &quot;https://example.com&quot;
+      },
+      &quot;reference&quot;: &quot;BKG00012234&quot;
+    }
+  ],
+  &quot;journeyLegs&quot;: [
+    {
+      &quot;legSequence&quot;: 1,
+      &quot;pointFrom&quot;: {
+        &quot;location&quot;: {
+          &quot;name&quot;: &quot;Marseille&quot;,
+          &quot;internalCode&quot;: &quot;FRMRS&quot;,
+          &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+          &quot;facility&quot;: {
+            &quot;facilityType&quot;: &quot;Terminal&quot;,
+            &quot;internalCode&quot;: &quot;FRMRSTRS&quot;,
+            &quot;facilityCodifications&quot;: [{ &quot;codificationType&quot;: &quot;SMDG&quot;, &quot;codification&quot;: &quot;FRMRSTERS&quot; }],
+            &quot;name&quot;: &quot;Marseille Terminal Roulier Sud&quot;
+          }
+        },
+        &quot;callId&quot;: &quot;6794834094&quot;,
+        &quot;departureDateLocal&quot;: &quot;2023-03-15T00:00:00+08:00&quot;
+      },
+      &quot;pointTo&quot;: {
+        &quot;location&quot;: {
+          &quot;name&quot;: &quot;Marseille&quot;,
+          &quot;internalCode&quot;: &quot;FRMRS&quot;,
+          &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }],
+          &quot;facility&quot;: {
+            &quot;facilityType&quot;: &quot;Terminal&quot;,
+            &quot;internalCode&quot;: &quot;FRMRSTRS&quot;,
+            &quot;facilityCodifications&quot;: [{ &quot;codificationType&quot;: &quot;SMDG&quot;, &quot;codification&quot;: &quot;FRMRSTERS&quot; }],
+            &quot;name&quot;: &quot;Marseille Terminal Roulier Sud&quot;
+          }
+        },
+        &quot;callId&quot;: &quot;6794834094&quot;,
+        &quot;arrivalDateLocal&quot;: &quot;2023-05-15T12:00:00+02:00&quot;
+      },
+      &quot;transportation&quot;: {
+        &quot;meanOfTransport&quot;: &quot;Vessel&quot;,
+        &quot;vehicule&quot;: { &quot;vehiculeType&quot;: &quot;Vessel&quot;, &quot;reference&quot;: &quot;9454436&quot;, &quot;referenceType&quot;: &quot;IMO&quot; },
+        &quot;voyage&quot;: { &quot;voyageReference&quot;: &quot;2ETD45MA&quot;, &quot;service&quot;: { &quot;code&quot;: &quot;FAL2&quot;, &quot;internalCode&quot;: &quot;FAL2&quot; } }
+      }
+    }
+  ],
+  &quot;journeyDate&quot;: { &quot;departureDate&quot;: &quot;2023-03-15&quot;, &quot;arrivalDate&quot;: &quot;2023-05-15&quot; },
+  &quot;bookingRemarks&quot;: &quot;Please add this remark to my booking&quot;,
+  &quot;blLevelVas&quot;: &quot;CVS08&quot;,
+  &quot;vasTailorMadeValues&quot;: [{ &quot;value&quot;: 15000, &quot;valueType&quot;: &quot;C&quot;, &quot;valueCurrencyCode&quot;: &quot;USD&quot; }],
+  &quot;cargos&quot;: [
+    {
+      &quot;equipmentIsoCode&quot;: &quot;45G0&quot;,
+      &quot;equipmentGroupIsoCode&quot;: &quot;45GP&quot;,
+      &quot;equipmentQuantity&quot;: 2,
+      &quot;shipperOwnedContainer&quot;: false,
+      &quot;equipmentReferences&quot;: [&quot;TCLO2012345&quot;],
+      &quot;commodityCode&quot;: &quot;72052100&quot;,
+      &quot;commodityDescription&quot;: &quot;Alloy steel powders&quot;,
+      &quot;hazardous&quot;: false,
+      &quot;imdgAmendment&quot;: &quot;41&quot;,
+      &quot;weight&quot;: 1200,
+      &quot;weightUOM&quot;: &quot;KGM&quot;,
+      &quot;volume&quot;: 35,
+      &quot;volumeUOM&quot;: &quot;MTQ&quot;,
+      &quot;outOfGaugeDetails&quot;: { &quot;height&quot;: 2.7, &quot;length&quot;: 12.06, &quot;width&quot;: 2.35 },
+      &quot;cargoItems&quot;: [
+        {
+          &quot;goodsPackaging&quot;: &quot;JER&quot;,
+          &quot;numberOfPackages&quot;: 45,
+          &quot;weight&quot;: 1200,
+          &quot;weightUOM&quot;: &quot;KGM&quot;,
+          &quot;volume&quot;: 25,
+          &quot;dangerousGoods&quot;: [
+            {
+              &quot;unNumber&quot;: &quot;1950&quot;,
+              &quot;properShippingName&quot;: &quot;AEROSOLS&quot;,
+              &quot;technicalName&quot;: &quot;Details of the chemical substances contained in aerosols&quot;,
+              &quot;packingGroup&quot;: 3,
+              &quot;variation&quot;: &quot;Flammable, containing substances of class 8, max. 1L.&quot;,
+              &quot;imoClass&quot;: &quot;2.1&quot;,
+              &quot;emsNumber&quot;: &quot;F-D S-U&quot;,
+              &quot;flashPoint&quot;: { &quot;value&quot;: 32, &quot;unit&quot;: &quot;C&quot; },
+              &quot;marinePollutant&quot;: false,
+              &quot;grossWeight&quot;: { &quot;value&quot;: 345.3, &quot;unit&quot;: &quot;KGM&quot; },
+              &quot;netWeight&quot;: { &quot;value&quot;: 305.3, &quot;unit&quot;: &quot;KGM&quot; },
+              &quot;outerPackaging&quot;: { &quot;numberOfPackages&quot;: 18, &quot;description&quot;: &quot;1A2 Steel drums, removable head&quot; },
+              &quot;innerPackaging&quot;: { &quot;quantity&quot;: 20, &quot;description&quot;: &quot;Aerosols&quot; },
+              &quot;limitedQuantity&quot;: true,
+              &quot;emergencyContactDetails&quot;: { &quot;contact&quot;: &quot;Henrik Larsen&quot;, &quot;phone&quot;: &quot;+45 70262970&quot; },
+              &quot;segregationGroup&quot;: &quot;12&quot;,
+              &quot;comment&quot;: &quot;this is a comment related to the Hazardous transportation&quot;
+            }
+          ],
+          &quot;volumeUOM&quot;: &quot;MTQ&quot;
+        }
+      ],
+      &quot;nonOperatingReefer&quot;: false,
+      &quot;reeferRequirement&quot;: {
+        &quot;carriageTemperature&quot;: 0,
+        &quot;temperatureUom&quot;: &quot;C&quot;,
+        &quot;ventilatedOpenPercentage&quot;: 100,
+        &quot;dehumidityPercentage&quot;: 100,
+        &quot;carbonDioxidePercentage&quot;: 100,
+        &quot;oxygenPercentage&quot;: 100,
+        &quot;comment&quot;: &quot;Please add this comment to my reefer&quot;,
+        &quot;gensetRequired&quot;: true
+      },
+      &quot;emptyPickupRequirements&quot;: {
+        &quot;customerPickupLocation&quot;: {
+          &quot;name&quot;: &quot;Marseille&quot;,
+          &quot;internalCode&quot;: &quot;FRMRS&quot;,
+          &quot;locationCodifications&quot;: [{ &quot;codificationType&quot;: &quot;UN/Locode&quot;, &quot;codification&quot;: &quot;FRFOS&quot; }]
+        },
+        &quot;requiredDate&quot;: &quot;2023-03-15&quot;,
+        &quot;meanOfTransport&quot;: &quot;Road&quot;,
+        &quot;inlandOperatorName&quot;: &quot;Move Forward Transportation.&quot;
+      },
+      &quot;cargoLevelVas&quot;: [2]
+    }
+  ]
+}</code></pre>
+<h3 id="dcsa-post-v2bookings-booking-204-same-values">DCSA: POST /v2/bookings (Booking 2.0.4), same values</h3>
+<pre><code class="language-json">{
+  &quot;carrierCode&quot;: &quot;CMDU&quot;,
+  &quot;carrierCodeListProvider&quot;: &quot;NMFTA&quot;,
+  &quot;receiptTypeAtOrigin&quot;: &quot;CY&quot;,
+  &quot;deliveryTypeAtDestination&quot;: &quot;CY&quot;,
+  &quot;cargoMovementTypeAtOrigin&quot;: &quot;FCL&quot;,
+  &quot;cargoMovementTypeAtDestination&quot;: &quot;FCL&quot;,
+  &quot;serviceContractReference&quot;: &quot;ABC123456&quot;,
+  &quot;freightPaymentTermCode&quot;: &quot;COL&quot;,
+  &quot;invoicePayableAt&quot;: { &quot;UNLocationCode&quot;: &quot;FRFOS&quot; },
+  &quot;carrierServiceCode&quot;: &quot;FAL2&quot;,
+  &quot;carrierExportVoyageNumber&quot;: &quot;2ETD45MA&quot;,
+  &quot;expectedDepartureDate&quot;: &quot;2023-03-15&quot;,
+  &quot;expectedArrivalAtPlaceOfDeliveryStartDate&quot;: &quot;2023-05-15&quot;,
+  &quot;expectedArrivalAtPlaceOfDeliveryEndDate&quot;: &quot;2023-05-15&quot;,
+  &quot;requestedPreCarriageModeOfTransport&quot;: &quot;RAIL&quot;,
+  &quot;requestedOnCarriageModeOfTransport&quot;: &quot;RAIL&quot;,
+  &quot;isEquipmentSubstitutionAllowed&quot;: false,
+  &quot;references&quot;: [{ &quot;type&quot;: &quot;CR&quot;, &quot;value&quot;: &quot;ABCDEF-1234R5&quot; }],
+  &quot;documentParties&quot;: {
+    &quot;bookingAgent&quot;: {
+      &quot;partyName&quot;: &quot;SMITH export LTD&quot;,
+      &quot;partyContactDetails&quot;: [{ &quot;name&quot;: &quot;Paul Smith&quot;, &quot;email&quot;: &quot;paul.smtih@example.com&quot;, &quot;phone&quot;: &quot;33123456789&quot; }]
+    },
+    &quot;shipper&quot;: {
+      &quot;partyName&quot;: &quot;SMITH export LTD&quot;,
+      &quot;address&quot;: {
+        &quot;street&quot;: &quot;Boulevard Jacques Saadé&quot;,
+        &quot;postCode&quot;: &quot;13235&quot;,
+        &quot;city&quot;: &quot;Marseille&quot;,
+        &quot;stateRegion&quot;: &quot;Bouches du Rhône&quot;,
+        &quot;countryCode&quot;: &quot;FR&quot;
+      },
+      &quot;addressLines&quot;: [&quot;Boulevard Jacques Saadé&quot;, &quot;4 quai d&#39;Arenc&quot;, &quot;French Line Tower&quot;],
+      &quot;partyContactDetails&quot;: [{ &quot;name&quot;: &quot;Paul Smith&quot;, &quot;email&quot;: &quot;paul.smtih@example.com&quot;, &quot;phone&quot;: &quot;33123456789&quot; }],
+      &quot;identifyingCodes&quot;: [{ &quot;codeListProvider&quot;: &quot;ZZZ&quot;, &quot;partyCode&quot;: &quot;342391&quot;, &quot;codeListName&quot;: &quot;CMA CGM partner code&quot; }],
+      &quot;taxLegalReferences&quot;: [
+        { &quot;type&quot;: &quot;SIREN&quot;, &quot;countryCode&quot;: &quot;FR&quot;, &quot;value&quot;: &quot;FR12345678901&quot; },
+        { &quot;type&quot;: &quot;VAT&quot;, &quot;countryCode&quot;: &quot;FR&quot;, &quot;value&quot;: &quot;IM-00004-45&quot; }
+      ],
+      &quot;reference&quot;: &quot;BKG00012234&quot;
+    }
+  },
+  &quot;shipmentLocations&quot;: [
+    { &quot;locationTypeCode&quot;: &quot;POL&quot;, &quot;location&quot;: { &quot;locationName&quot;: &quot;Marseille&quot;, &quot;UNLocationCode&quot;: &quot;FRFOS&quot; } },
+    { &quot;locationTypeCode&quot;: &quot;POD&quot;, &quot;location&quot;: { &quot;locationName&quot;: &quot;Marseille&quot;, &quot;UNLocationCode&quot;: &quot;FRFOS&quot; } }
+  ],
+  &quot;requestedEquipments&quot;: [
+    {
+      &quot;ISOEquipmentCode&quot;: &quot;45G0&quot;,
+      &quot;units&quot;: 2,
+      &quot;originEmptyContainerPickup&quot;: {
+        &quot;depotReleaseLocation&quot;: { &quot;locationName&quot;: &quot;Marseille&quot;, &quot;UNLocationCode&quot;: &quot;FRFOS&quot; }
+      },
+      &quot;equipmentReferences&quot;: [&quot;TCLO2012345&quot;],
+      &quot;isShipperOwned&quot;: false,
+      &quot;cargoGrossWeight&quot;: { &quot;value&quot;: 1200, &quot;unit&quot;: &quot;KGM&quot; },
+      &quot;commodities&quot;: [
+        {
+          &quot;commodityType&quot;: &quot;Alloy steel powders&quot;,
+          &quot;HSCodes&quot;: [&quot;72052100&quot;],
+          &quot;extendedHSCodes&quot;: [&quot;72052100&quot;],
+          &quot;cargoGrossWeight&quot;: { &quot;value&quot;: 1200, &quot;unit&quot;: &quot;KGM&quot; },
+          &quot;cargoGrossVolume&quot;: { &quot;value&quot;: 35, &quot;unit&quot;: &quot;MTQ&quot; },
+          &quot;outerPackaging&quot;: {
+            &quot;numberOfPackages&quot;: 45,
+            &quot;description&quot;: &quot;Jerricans&quot;,
+            &quot;dangerousGoods&quot;: [
+              {
+                &quot;UNNumber&quot;: &quot;1950&quot;,
+                &quot;properShippingName&quot;: &quot;AEROSOLS&quot;,
+                &quot;technicalName&quot;: &quot;Details of the chemical substances contained in aerosols&quot;,
+                &quot;imoClass&quot;: &quot;2.1&quot;,
+                &quot;packingGroup&quot;: 3,
+                &quot;EMSNumber&quot;: &quot;F-D S-U&quot;,
+                &quot;isMarinePollutant&quot;: false,
+                &quot;isLimitedQuantity&quot;: true,
+                &quot;isExceptedQuantity&quot;: false,
+                &quot;isSalvagePackings&quot;: false,
+                &quot;isEmptyUncleanedResidue&quot;: false,
+                &quot;isWaste&quot;: false,
+                &quot;isHot&quot;: false,
+                &quot;isCompetentAuthorityApprovalRequired&quot;: false,
+                &quot;isReportableQuantity&quot;: false,
+                &quot;segregationGroups&quot;: [&quot;12&quot;],
+                &quot;innerPackagings&quot;: [{ &quot;quantity&quot;: 20, &quot;material&quot;: &quot;Metal&quot;, &quot;description&quot;: &quot;Aerosols&quot; }],
+                &quot;emergencyContactDetails&quot;: { &quot;contact&quot;: &quot;Henrik Larsen&quot;, &quot;phone&quot;: &quot;+45 70262970&quot; },
+                &quot;grossWeight&quot;: { &quot;value&quot;: 345.3, &quot;unit&quot;: &quot;KGM&quot; },
+                &quot;netWeight&quot;: { &quot;value&quot;: 305.3, &quot;unit&quot;: &quot;KGM&quot; },
+                &quot;limits&quot;: { &quot;temperatureUnit&quot;: &quot;CEL&quot;, &quot;flashPoint&quot;: 32 }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}</code></pre>
+<p>The reefer part. DCSA takes reefer settings only on reefer equipment, so on CMA&#39;s 45G0 they can&#39;t go. Here they are on the same line as a 45R1, a 40&#39; high-cube reefer; this variant passes the same checks:</p>
+<pre><code class="language-json">{
+  &quot;ISOEquipmentCode&quot;: &quot;45R1&quot;,
+  &quot;units&quot;: 2,
+  &quot;isShipperOwned&quot;: false,
+  &quot;isNonOperatingReefer&quot;: false,
+  &quot;activeReeferSettings&quot;: {
+    &quot;temperatureSetpoint&quot;: 0,
+    &quot;temperatureUnit&quot;: &quot;CEL&quot;,
+    &quot;isVentilationOpen&quot;: true,
+    &quot;humiditySetpoint&quot;: 100,
+    &quot;o2Setpoint&quot;: 100,
+    &quot;co2Setpoint&quot;: 100,
+    &quot;isControlledAtmosphereRequired&quot;: true,
+    &quot;isGeneratorSetRequired&quot;: true
+  }
+}</code></pre>
+<h3 id="what-changed-on-the-way-and-why">What changed on the way, and why</h3>
+<p><strong>Values DCSA requires that CMA doesn&#39;t carry.</strong> The seven dangerous goods facts are set to false here, but CargoDesk refuses a booking until the shipper states each one. The inner packaging&#39;s material, Metal, is an assumption for aerosol cans. &quot;Jerricans&quot; spells out CMA&#39;s JER code.</p>
+<p><strong>Left out, because a value would have to be made up:</strong></p>
+<ul><li><p><strong>The vessel.</strong> DCSA needs its name, and CMA sends only IMO 9454436. The hub would look the name up in the vessel register.</p></li><li><p><strong>The terminal.</strong> CMA&#39;s SMDG code FRMRSTERS is 9 characters; DCSA&#39;s facility code is at most 6. Its prefix FRMRS also isn&#39;t the port&#39;s UN/LOCODE FRFOS.</p></li><li><p><strong>The empty pick-up date.</strong> CMA gives a date (2023-03-15); DCSA wants a date and time.</p></li><li><p><strong>The collection and delivery dates and addresses.</strong> On a merchant-haulage CY booking, DCSA has no place for them.</p></li></ul>
+<p><strong>Approximated.</strong> CMA&#39;s arrival date becomes a one-day arrival window. Paul Smith&#39;s fax, mobile and website have no DCSA field (DCSA&#39;s contact is name, email and phone).</p>
+<p><strong>CMA only.</strong> These go in the CMA extension (next section):</p>
+<ul><li><p>the value-added services and the remarks;</p></li><li><p>the out-of-gauge size;</p></li><li><p>shipment type Laden;</p></li><li><p>the dangerous goods <code>variation</code>, <code>comment</code> and <code>imdgAmendment</code>;</p></li><li><p>the reefer comment;</p></li><li><p>the trucker&#39;s name;</p></li><li><p>the call ids and the legs&#39; local times;</p></li><li><p><code>externalPartnerReference</code>.</p></li></ul>
+<h3 id="the-example-breaks-cmas-own-rules">The example breaks CMA&#39;s own rules</h3>
+<p>The example as it was tried doesn&#39;t follow CMA&#39;s own OpenAPI file and its written rules:</p>
+<ul><li><p><strong><code>blLevelVas</code> is a string.</strong> The schema says an array of codes (<code>[&quot;CVS08&quot;]</code>).</p></li><li><p><strong><code>cargoLevelVas</code> is <code>[2]</code>.</strong> The schema says objects with a required <code>vasCode</code> (<code>[{ &quot;vasCode&quot;: &quot;CVS03&quot;, &quot;numberOfContainers&quot;: 2 }]</code>).</p></li><li><p><strong>CO₂ 100 % and O₂ 100 %.</strong> CMA allows at most 20 % for each.</p></li><li><p><strong>Open vents plus CO₂ and O₂.</strong> CMA says CO₂ and O₂ must be empty when the vents are open: no controlled atmosphere on ventilated equipment. DCSA has no such rule, so the hub has to apply it for CMA.</p></li><li><p><strong>Reefer settings and an out-of-gauge size on a 45G0,</strong> a dry high-cube.</p></li><li><p><strong><code>hazardous: false</code> on a line that lists dangerous goods.</strong></p></li><li><p><strong>The packages disagree.</strong> The dangerous goods&#39; outer packaging is 18 steel drums, while the cargo item is 45 jerricans. DCSA has one outer packaging per commodity, so the DCSA version uses the cargo item&#39;s.</p></li></ul>
+<p>Whether CMA&#39;s sandbox accepted the example isn&#39;t known (see the questions).</p>
+<h2 id="the-cma-cgm-extension">The CMA CGM extension</h2>
+<p>The extension holds only what a DCSA booking can&#39;t say. Everything DCSA has a field for travels in the DCSA body and is never repeated in the extension, so there is one source for each value.</p>
+<h3 id="what-goes-in-it">What goes in it</h3>
+<p>These are the values from the example above that DCSA has no field for:</p>
+<pre><code class="language-json">{
+  &quot;cmacgm.bookingrequest.v1&quot;: {
+    &quot;behalfOf&quot;: &quot;342391&quot;,
+    &quot;shippingtype&quot;: &quot;Laden&quot;,
+    &quot;bookingRemarks&quot;: &quot;Please add this remark to my booking&quot;,
+    &quot;blLevelVas&quot;: [&quot;CVS08&quot;],
+    &quot;vasTailorMadeValues&quot;: [{ &quot;value&quot;: 15000, &quot;valueType&quot;: &quot;C&quot;, &quot;valueCurrencyCode&quot;: &quot;USD&quot; }],
+    &quot;journeyLegs&quot;: [{ &quot;legSequence&quot;: 1, &quot;fromCallId&quot;: &quot;6794834094&quot;, &quot;toCallId&quot;: &quot;6794834094&quot; }],
+    &quot;exportTransport&quot;: {
+      &quot;collectionDate&quot;: &quot;2023-03-15T09:17:35Z&quot;,
+      &quot;placeOfReceipt&quot;: { &quot;fullName&quot;: &quot;Global Transaction Company&quot;, &quot;addressLines&quot;: [&quot;Boulevard Jacques Saadé&quot;, &quot;4 quai d&#39;Arenc&quot;, &quot;French Line Tower&quot;], &quot;postCode&quot;: &quot;13235&quot;, &quot;city&quot;: &quot;Marseille&quot;, &quot;countryCode&quot;: &quot;FR&quot; }
+    },
+    &quot;importTransport&quot;: { &quot;deliveryDate&quot;: &quot;2023-05-15T09:17:35Z&quot; },
+    &quot;parties&quot;: {
+      &quot;shipper&quot;: { &quot;externalPartnerReference&quot;: &quot;PartiesReferences&quot;, &quot;faxNumber&quot;: &quot;33123456789&quot;, &quot;mobilephone&quot;: &quot;33123456789&quot;, &quot;website&quot;: &quot;https://example.com&quot; }
+    },
+    &quot;equipment&quot;: [
+      {
+        &quot;line&quot;: 1,
+        &quot;imdgAmendment&quot;: &quot;41&quot;,
+        &quot;outOfGaugeDetails&quot;: { &quot;height&quot;: 2.7, &quot;length&quot;: 12.06, &quot;width&quot;: 2.35 },
+        &quot;cargoLevelVas&quot;: [{ &quot;vasCode&quot;: &quot;CVS03&quot;, &quot;numberOfContainers&quot;: 2 }],
+        &quot;reefer&quot;: { &quot;ventilatedOpenPercentage&quot;: 100, &quot;comment&quot;: &quot;Please add this comment to my reefer&quot; },
+        &quot;emptyPickup&quot;: { &quot;requiredDate&quot;: &quot;2023-03-15&quot;, &quot;meanOfTransport&quot;: &quot;Road&quot;, &quot;inlandOperatorName&quot;: &quot;Move Forward Transportation.&quot; },
+        &quot;dangerousGoods&quot;: [
+          { &quot;unNumber&quot;: &quot;1950&quot;, &quot;variation&quot;: &quot;Flammable, containing substances of class 8, max. 1L.&quot;, &quot;comment&quot;: &quot;this is a comment related to the Hazardous transportation&quot; }
+        ]
+      }
+    ]
+  }
+}</code></pre>
+<h3 id="the-rules-for-any-carrier-extension">The rules for any carrier extension</h3>
+<ul><li><p><strong>Named and versioned after the carrier&#39;s API:</strong> <code>cmacgm.bookingrequest.v1</code>. A CMA v2 would be a new extension, and both can live side by side while the connector moves over.</p></li><li><p><strong>Tied to the DCSA body by position or by DCSA&#39;s own names.</strong> <code>line</code> is the place in <code>requestedEquipments</code>, counted from 1. Dangerous goods are matched by UN number within that line, and parties by their DCSA function (<code>shipper</code>, <code>consignee</code>, …).</p></li><li><p><strong>Checked like the DCSA body.</strong> Each extension has its own JSON Schema, and a field it doesn&#39;t define is refused, the same rule CargoDesk applies to DCSA messages.</p></li><li><p><strong>Business values only.</strong> The CMA codes the connector can look up don&#39;t go in the extension. The connector finds them in CMA&#39;s referential APIs and keeps them in a cache. A person never types them.</p></li><li><p><strong>Optional.</strong> A booking without the extension still goes to CMA with what DCSA gives. When CMA needs something only the extension can hold, such as the vents&#39; opening as a percentage, the connector refuses and says what&#39;s missing.</p></li></ul>
+<h3 id="what-the-connector-looks-up-not-the-extension">What the connector looks up, not the extension</h3>
+<div class="scroll"><table><thead><tr><th>CMA field</th><th>Looked up from</th><th>CMA API</th></tr></thead><tbody><tr><td><code>shippingCompany</code> (&quot;0001&quot;)</td><td>the DCSA <code>carrierCode</code> (CMDU)</td><td>referential.shipping.company.v1</td></tr><tr><td>location <code>internalCode</code> (&quot;FRMRS&quot;)</td><td>the UN/LOCODE</td><td>referential.location.v3</td></tr><tr><td>facility <code>internalCode</code></td><td>the SMDG terminal code</td><td>referential.location.v3</td></tr><tr><td>party <code>code</code> (&quot;342391&quot;)</td><td>the party&#39;s identifying code <code>ZZZ</code> &quot;CMA CGM partner code&quot;, kept on the customer in CargoDesk</td><td>commercial.customer.partner.v1 (to check it)</td></tr><tr><td><code>goodsPackaging</code> (&quot;JER&quot;)</td><td>nothing: CMA&#39;s packaging list has no UN/ECE Rec 21 field (checked 27 Nov), so the code is left out; it&#39;s optional in CMA&#39;s booking</td><td>referential.packaging.v2</td></tr><tr><td>service <code>internalCode</code>, the legs&#39; call ids</td><td>the service code, vessel and voyage</td><td>vesseloperation.route.v2</td></tr><tr><td>VAS codes (check only)</td><td>the codes in the extension</td><td>commercial.product.v2</td></tr></tbody></table></div>
+<p><code>behalfOf</code> can default to the partner code of the customer we book for; the extension&#39;s value wins when both exist.</p>
+<h3 id="cmas-own-rules-the-connector-applies-before-sending">CMA&#39;s own rules the connector applies before sending</h3>
+<p>These come from CMA&#39;s OpenAPI file and its 400 error list. DCSA has none of them, so a booking can be a valid DCSA booking and still be refused by CMA:</p>
+<ul><li><p>Hazardous flag and dangerous goods must agree (<code>HZ1_ERR</code>, <code>HZ2_ERR</code>). With dangerous goods, the IMDG amendment, UN number, proper shipping name and both weights are required (<code>HZ3_ERR</code>). The net weight can&#39;t exceed the gross (<code>HZ4_ERR</code>).</p></li><li><p><strong>Reefer:</strong></p><ul><li><p>temperature between −40 and 30 °C;</p></li><li><p>CO₂ and O₂ at most 20 %;</p></li><li><p>dehumidity at least 55 %;</p></li><li><p>no CO₂ or O₂ when the vents are open.</p></li></ul></li><li><p>An empty pick-up only with merchant haulage at origin (<code>EPU_ERR</code>).</p></li><li><p>No more equipment references than containers (<code>SOC_ERR</code>).</p></li><li><p>A party <code>reference</code> of at most 20 characters (DCSA allows 35).</p></li><li><p>VAS: known, subscribable, one per family, not already in the contract (<code>VCN_ERR</code>, <code>CHC_ERR</code>, <code>DFA_ERR</code>, <code>VAG_ERR</code>).</p></li></ul>
+<h3 id="dcsa-values-cma-cant-take-dropped-each-named-in-a-warning">DCSA values CMA can&#39;t take: dropped, each named in a warning</h3>
+<ul><li><p><strong>Document parties:</strong> service contract owner, issue-to party, carrier booking office, purchase orders.</p></li><li><p><strong>Transport document:</strong> type, number of originals, place of issue, partial loading, customs references, declared value, Incoterms, export declaration.</p></li><li><p><strong>Reefer:</strong> air exchange rate, pre-cooling, cold treatment, bulb mode, drain holes.</p></li><li><p><strong>Dangerous goods:</strong></p><ul><li><p>the seven yes/no facts (excepted quantity, salvage packaging, residue, waste, hot, approval required, reportable quantity);</p></li><li><p>the inner packaging&#39;s material;</p></li><li><p>subsidiary risks;</p></li><li><p>the competent authority approval.</p></li></ul></li></ul>
+<p>The operator sees the list before sending. A carrier-specific warning is never a refusal on CargoDesk&#39;s side.</p>
+<h3 id="cmas-api-behaviour-translated-into-dcsa-terms">CMA&#39;s API behaviour, translated into DCSA terms</h3>
+<div class="scroll"><table><thead><tr><th>DCSA operation</th><th>CMA call</th><th>What the hub reports</th></tr></thead><tbody><tr><td><code>POST /v2/bookings</code></td><td><code>POST /bookingRequests?behalfOf=…</code></td><td><strong>201:</strong> CMA&#39;s <code>bookingReference</code> is kept as the carrier&#39;s reference, the state is RECEIVED, and the allocation check and messages are shown. <strong>202:</strong> RECEIVED, with no reference yet. <strong>400</strong> <code>AC2_ERR</code> / <code>AC5_ERR</code> / <code>AC7_ERR</code> (no routing, no volume, too heavy): the carrier&#39;s refusal, with CMA&#39;s code.</td></tr><tr><td><code>PUT /v2/bookings/{ref}</code></td><td><code>PUT /bookingRequests/{bookingReference}</code>, the whole booking</td><td>as for the create</td></tr><tr><td><code>PATCH /v2/bookings/{ref}</code> (cancel)</td><td><code>PUT /bookingRequests/{bookingReference}/cancellation?reason=…</code></td><td>allowed until CMA&#39;s &quot;Export Closed&quot;</td></tr><tr><td><code>GET /v2/bookings/{ref}</code> and notifications</td><td>none in this API</td><td>a poll of CMA&#39;s <code>shipping.shipment.v3</code> (GET Shipments, &quot;live status updates&quot;); read 27 Nov: GET /shipments/{bookingReference} answers 404 PRC_BKG while the booking is processed, then shipmentStatus Confirmed, Draft BL, Final BL issued or Cancelled, with no declined status. CMA&#39;s Track &amp; Trace says shipment events &quot;are not covered yet&quot;.</td></tr></tbody></table></div>
+<p>Authentication is OAuth2 client credentials (<code>https://auth.cma-cgm.com/as/token.oauth2</code>, scope <code>shipmentrequest:write:be</code>). The token is cached until it expires. The client id and secret live in the connector&#39;s settings, masked like CargoDesk&#39;s other secrets, and never in a booking.</p>
+<h2 id="a-carrierbooking-api-hub">A CarrierBooking API Hub</h2>
+<figure class="diagram"><div class="scroll"><svg viewBox="0 0 760 504" role="img" aria-label="Every carrier gets the same DCSA booking; only its connector differs" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="hub-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="d-head"/></marker></defs>
+<text x="24" y="34" class="d-title">Every carrier gets the same DCSA booking; only its connector differs</text>
+<g class="d-line">
+<path d="M364 92H396" marker-end="url(#hub-arrow)"/><path d="M504 128V160" marker-end="url(#hub-arrow)"/>
+<path d="M132 232V272" marker-end="url(#hub-arrow)"/><path d="M380 232V272" marker-end="url(#hub-arrow)"/><path d="M628 232V272" marker-end="url(#hub-arrow)"/>
+<path d="M132 392V424" marker-start="url(#hub-arrow)" marker-end="url(#hub-arrow)"/><path d="M380 392V424" marker-start="url(#hub-arrow)" marker-end="url(#hub-arrow)"/><path d="M628 392V424" marker-start="url(#hub-arrow)" marker-end="url(#hub-arrow)"/>
+</g>
+<g><rect x="148" y="56" width="216" height="72" rx="8" class="d-box"/><text x="160" y="80" class="d-name">CargoDesk</text><text x="160" y="96" class="d-quiet">shipment, parties, containers</text><text x="160" y="112" class="d-quiet">builds one booking request</text></g>
+<g><rect x="396" y="56" width="216" height="72" rx="8" class="d-box"/><text x="408" y="80" class="d-name">Canonical booking</text><text x="408" y="96" class="d-quiet">DCSA Booking 2.0.4 body</text><text x="408" y="112" class="d-quiet">+ one extension per carrier</text></g>
+<g><rect x="24" y="160" width="712" height="72" rx="8" class="d-main"/><text x="380" y="184" class="d-name" text-anchor="middle">Booking API Hub</text>
+<text x="380" y="200" class="d-ink" text-anchor="middle">checks the DCSA body and each extension against its schema, then picks the carrier’s connector</text>
+<text x="380" y="216" class="d-ink" text-anchor="middle">turns every carrier’s answer back into DCSA states and keeps every message</text></g>
+<text x="140" y="256" class="d-quiet">booking + its extension</text>
+<g><rect x="24" y="272" width="216" height="120" rx="8" class="d-box"/><text x="36" y="296" class="d-name">CMA CGM connector</text><text x="36" y="312" class="d-quiet">maps DCSA to CMA’s own model</text><text x="36" y="328" class="d-quiet">OAuth2 token, kept until expiry</text><text x="36" y="344" class="d-quiet">CMA codes from its look-up APIs</text><text x="36" y="360" class="d-quiet">CMA’s rules checked first</text><text x="36" y="376" class="d-quiet">polls for the booking’s status</text></g>
+<g><rect x="272" y="272" width="216" height="120" rx="8" class="d-box"/><text x="284" y="296" class="d-name">Hapag-Lloyd connector</text><text x="284" y="312" class="d-quiet">if its booking API is DCSA:</text><text x="284" y="328" class="d-quiet">the body sent as it is</text><text x="284" y="344" class="d-quiet">its own auth and address</text><text x="284" y="360" class="d-quiet">no extension needed</text></g>
+<g><rect x="520" y="272" width="216" height="120" rx="8" class="d-box"/><text x="532" y="296" class="d-name">Maersk connector</text><text x="532" y="312" class="d-quiet">if Maersk’s own model:</text><text x="532" y="328" class="d-quiet">a mapper like CMA’s</text><text x="532" y="344" class="d-quiet">its API spec still to read</text></g>
+<text x="140" y="412" class="d-quiet">request, answer</text><text x="388" y="412" class="d-quiet">request, answer</text><text x="636" y="412" class="d-quiet">request, answer</text>
+<g><rect x="24" y="424" width="216" height="56" rx="8" class="d-box"/><text x="36" y="448" class="d-name">CMA CGM Booking Request</text><text x="36" y="464" class="d-quiet">POST /bookingRequests</text></g>
+<g><rect x="272" y="424" width="216" height="56" rx="8" class="d-box"/><text x="284" y="448" class="d-name">Hapag-Lloyd booking API</text><text x="284" y="464" class="d-quiet">POST /v2/bookings</text></g>
+<g><rect x="520" y="424" width="216" height="56" rx="8" class="d-box"/><text x="532" y="448" class="d-name">Maersk booking API</text><text x="532" y="464" class="d-quiet">spec still to be read</text></g>
+</svg></div><figcaption>CarrierBooking API Hub · one canonical booking, one connector per carrier</figcaption></figure>
+<p>The hub takes one booking and sends it to any carrier. The booking is always DCSA Booking 2.0.4, the format CargoDesk already sends. Anything a carrier needs beyond DCSA travels beside the booking, in that carrier&#39;s extension:</p>
+<pre><code class="language-json">{
+  &quot;booking&quot;: { &quot;carrierCode&quot;: &quot;CMDU&quot;, &quot;carrierCodeListProvider&quot;: &quot;NMFTA&quot;, &quot;…&quot;: &quot;the DCSA body from section 4&quot; },
+  &quot;extensions&quot;: {
+    &quot;cmacgm.bookingrequest.v1&quot;: { &quot;behalfOf&quot;: &quot;342391&quot;, &quot;…&quot;: &quot;the extension from section 5&quot; }
+  }
+}</code></pre>
+<p>The extension sits beside the DCSA body, never inside it, so the body stays a pure DCSA booking any DCSA carrier can take.</p>
+<ul><li><p><strong>A carrier with a DCSA booking API</strong> gets the body as it is and ignores the extensions.</p></li><li><p><strong>A carrier with its own API</strong> gets the body translated by its connector, plus its own extension.</p></li></ul>
+<p>Whether Hapag-Lloyd&#39;s and Maersk&#39;s booking APIs are DCSA is one of the questions below.</p>
+<h3 id="what-stays-in-the-hub">What stays in the hub</h3>
+<ul><li><p><strong>The checks:</strong> the DCSA check of every booking (the spec, no undefined field, the written Conditions), and the check of each extension against its schema.</p></li><li><p><strong>The routing:</strong> picking the connector by carrier and capability.</p></li><li><p><strong>The state:</strong> the booking&#39;s state in DCSA terms only (RECEIVED, CONFIRMED, REJECTED, CANCELLED and so on), whatever the carrier answered.</p></li><li><p><strong>The record:</strong> each message kept twice, as the canonical booking and as what the carrier actually received.</p></li></ul>
+<h3 id="what-a-connector-is">What a connector is</h3>
+<div class="scroll"><table><thead><tr><th>Part</th><th>CMA CGM</th><th>A DCSA carrier</th></tr></thead><tbody><tr><td>Mapper</td><td>DCSA to CMA&#39;s model; CMA&#39;s answers to DCSA states</td><td>none</td></tr><tr><td>Extension schema</td><td><code>cmacgm.bookingrequest.v1</code></td><td>none</td></tr><tr><td>Authentication</td><td>OAuth2 client credentials</td><td>the carrier&#39;s own (API key, OAuth2, signed calls)</td></tr><tr><td>Look-ups</td><td>CMA&#39;s referential APIs, cached</td><td>none</td></tr><tr><td>Carrier rules</td><td>the list in section 5</td><td>none: DCSA&#39;s Conditions are checked in the hub</td></tr><tr><td>Answers</td><td>201 or 202 at once, then a status poll</td><td>202, then notifications or GET</td></tr><tr><td>Golden test</td><td>section 4&#39;s DCSA booking plus the extension must produce CMA&#39;s example, field for field</td><td>DCSA&#39;s conformance cases</td></tr></tbody></table></div>
+<h3 id="per-capability-not-only-per-carrier">Per capability, not only per carrier</h3>
+<p>CMA mixes models across its APIs. This is from the portal&#39;s API list, read 2026-11-25:</p>
+<div class="scroll"><table><thead><tr><th>CMA API</th><th>Model</th></tr></thead><tbody><tr><td>Booking request (<code>shipping.bookingrequest.v1</code>)</td><td>CMA&#39;s own</td></tr><tr><td>Shipping instructions (<code>shipping.shipment.shippinginstruction.v2</code>)</td><td>CMA&#39;s own</td></tr><tr><td>B/L draft and approval (<code>shipping.shipment.billoflading.v3</code>)</td><td>DCSA SI/TD 3.0.1</td></tr><tr><td>eBL (<code>shipping.shipment.ebl.v3</code>)</td><td>DCSA</td></tr><tr><td>Track &amp; Trace (<code>operation.trackandtrace.v1</code>)</td><td>DCSA, equipment and transport events only</td></tr><tr><td>Commercial schedules (<code>vesseloperation.commercialschedule.v1</code>)</td><td>DCSA</td></tr></tbody></table></div>
+<p>So a connector is registered per carrier and per capability. CMA&#39;s booking and shipping-instruction connectors translate. Its transport-document, Track &amp; Trace and schedule connectors are the DCSA ones, with CMA&#39;s address and authentication.</p>
+<h3 id="adding-a-carrier">Adding a carrier</h3>
+<ol><li><p>Read its OpenAPI file and its error list.</p></li><li><p>Write its field table against DCSA, like section 3.</p></li><li><p>Put only the leftovers in an extension schema.</p></li><li><p>Write the mapper, with a golden test built from the carrier&#39;s own example.</p></li><li><p>Register the connector and point the carrier&#39;s integration at it.</p></li><li><p>Add a drift test that re-reads the carrier&#39;s spec and fails when it changes, as <code>tests/dcsa-standards.test.js</code> does for DCSA.</p></li></ol>
+<h3 id="in-cargodesk">In CargoDesk</h3>
+<p>The seam already exists:</p>
+<ul><li><p><code>lib/carrier-integrations/registry.js</code> registers adapters by key.</p></li><li><p>Each carrier&#39;s integration names its adapter (<code>adapter_key</code>).</p></li><li><p><code>carrierIntegrationFor(carrier, capability)</code> picks the adapter.</p></li><li><p><code>dcsa-bkg-v2</code> is the DCSA connector, and CargoDesk&#39;s demo carrier already plays a DCSA carrier through it.</p></li></ul>
+<p>A CMA connector would be a new adapter, <code>cmacgm-bookingrequest-v1</code>. It would have the same functions as <code>dcsa-bkg-v2</code> (<code>createBooking</code>, <code>updateBooking</code>, <code>cancelBooking</code>, <code>getBookingStatus</code>) and take the DCSA body plus its extension.</p>
+<p>On screen, Carrier Booking → Details would show a carrier&#39;s extension fields only when its connector has an extension, with the form built from the extension&#39;s schema. A mockup comes first.</p>
+<p><strong>Recommendation:</strong> build the hub inside CargoDesk, behind that seam, not as a separate service. The microservices plan is finished, and the seam keeps the hub easy to move out later. Whether it should be its own service is one of the questions below.</p>
+<h2 id="decided-on-27-nov-and-built">Decided on 27 Nov, and built</h2>
+<p>You took my recommendations on the questions below (&quot;let&#39;s go with your recommendations&quot;). What that settled, and what building it found.</p>
+<p><strong>Settled.</strong> Questions 2–6 and 8–10, as recommended:</p>
+<ul><li><p>confirmation by polling CMA&#39;s shipment API;</p></li><li><p>CMA&#39;s documented rules applied whatever the portal accepted;</p></li><li><p>the customer&#39;s CMA partner code kept as an identifier and sent as <code>behalfOf</code>, which is required, since CargoDesk books as a third party;</p></li><li><p>value-added services and remarks left out of version 1;</p></li><li><p>the hub inside CargoDesk;</p></li><li><p>CMA&#39;s location code looked up from the UN/LOCODE, and the send refused when more than one matches;</p></li><li><p>CMA&#39;s dehumidity taken as DCSA&#39;s humidity set point;</p></li><li><p>open vents need a percentage.</p></li></ul>
+<p>Questions 1 and 7 stay open. Until there is CMA access, the connector is tested against a demo CMA CGM that CargoDesk plays.</p>
+<p><strong>Built</strong> (epic TKT-88BNTD, uncommitted):</p>
+<ul><li><p>OAuth2 client-credentials sign-in for every carrier connection (it closes the gap review&#39;s R1);</p></li><li><p>the extension registry;</p></li><li><p>the CMA connector <code>cmacgm-bookingrequest-v1</code>;</p></li><li><p>the demo CMA CGM;</p></li><li><p>a check before sending.</p></li></ul>
+<p>The screens wait for a mockup: <a href="https://claude.ai/code/artifact/77800e4c-c55a-49cf-96ad-cba0bcb859b2">CMA CGM booking screens</a>.</p>
+<p><strong>Found while building:</strong></p>
+<ul><li><p><strong>Packaging.</strong> CMA&#39;s packaging list (<code>referential.packaging.v2</code>) has no UN/ECE Rec 21 field, so <code>goodsPackaging</code> can&#39;t be looked up. It&#39;s optional in CMA&#39;s booking and is left out. The look-up table below is corrected.</p></li><li><p><strong>Net weight.</strong> CMA requires the dangerous goods&#39; net weight (HZ3_ERR), and CargoDesk didn&#39;t record it. DCSA has the field (<code>netWeight</code>), so it is now a DG fact sent to every carrier.</p></li><li><p><strong>Shipment API.</strong> <code>GET /shipments/{bookingReference}</code> answers 404 PRC_BKG while the booking is processed, then <code>shipmentStatus</code> Confirmed, Draft BL, Final BL issued or Cancelled.</p><ul><li><p>A booking CMA turns down shows as Cancelled, with a reason. CargoDesk reads that as rejected before a confirmation, and declined after one.</p></li><li><p>The search by contract (<code>GET /agreements/{agreementReference}/shipments</code>, scope <code>shipmentlist:read:be</code>) returns booking references only.</p></li></ul></li><li><p><strong>Sign-in.</strong> CMA&#39;s reference lists sign in differently: the location and partner lists take a token, and the shipping company and packaging lists an API key (the <code>KeyId</code> header).</p></li><li><p><strong>Licence.</strong> CMA&#39;s OpenAPI files state no licence, so they aren&#39;t copied into the public repository. A test downloads the current file and checks every field CargoDesk sends against it. On 27 Nov it was unchanged: version 1.12.0.</p></li></ul>
+<h2 id="open-questions">Open questions</h2>
+<p>Answered on 27 Nov: you took my recommendations (see the section above). Questions 1 and 7 ask for facts only you have and stay open.</p>
+<ol><li><p><strong>CMA access.</strong> Is there a CMA API portal subscription with OAuth2 client credentials for <code>shipmentrequest:write:be</code>? Is there a test environment? The OpenAPI file lists only the production gateway.</p></li><li><p><strong>How CMA confirms.</strong> The booking API answers 201 with a reference &quot;an agent will handle&quot;, and nothing after that. Should I read <code>shipping.shipment.v3</code> (GET Shipments, &quot;live status updates&quot;) and poll it? Or does the confirmation reach you another way today, such as EDI or e-mail?</p></li><li><p><strong>The tried example.</strong> Did CMA&#39;s portal accept it? It breaks CMA&#39;s own rules: <code>HZ2_ERR</code>, CO₂ and O₂ above 20 %, and CO₂ and O₂ with open vents. If the sandbox accepted it, its checks are looser than the documentation, and the connector should apply the documented rules anyway.</p></li><li><p><strong>Booking for customers.</strong> Does CargoDesk book with CMA as a third party (the forwarder for a customer)? Then <code>behalfOf</code> is required, and each customer needs its CMA partner code. I&#39;d keep that code on the customer as an identifying code (<code>ZZZ</code>, &quot;CMA CGM partner code&quot;).</p></li><li><p><strong>Value-added services and remarks.</strong> Are they used in bookings? If not, the first version of the extension can leave them out.</p></li><li><p><strong>Where the hub lives.</strong> Inside CargoDesk behind the existing adapter seam (my recommendation), or as a separate service?</p></li><li><p><strong>Hapag-Lloyd and Maersk.</strong> Do you have access to their booking API specs? Is Hapag-Lloyd&#39;s sandbox booking API DCSA Booking 2.0? Which model does Maersk use?</p></li><li><p><strong>CMA&#39;s location codes.</strong> CMA&#39;s sample pairs its code FRMRS (Marseille) with the UN/LOCODE FRFOS (Fos-sur-Mer). The connector would look CMA&#39;s code up from the UN/LOCODE in CMA&#39;s location referential, and refuse when it finds more than one. Is that acceptable, or should an office pick the CMA location once and keep it?</p></li><li><p><strong>Reefer humidity.</strong> Is CMA&#39;s <code>dehumidityPercentage</code> (minimum 55 %) the same setting as DCSA&#39;s <code>humiditySetpoint</code>? I treated them as the same; CMA can confirm.</p></li><li><p><strong>Reefer vents.</strong> DCSA says open or closed; CMA wants a percentage. I&#39;d require the percentage in the extension when the vents are open, rather than guess one. Agreed?</p></li></ol>
+<h2 id="sources">Sources</h2>
+<ul><li><p><strong>CMA CGM:</strong></p><ul><li><p>Booking Request <a href="https://api-portal.cma-cgm.com/products/api/shipping.bookingrequest.v1">product page</a>, version 1.12.0, with its OpenAPI file from the &quot;Wire Swagger&quot; view;</p></li><li><p>the portal&#39;s API list and the Shipping Company referential, all read 2026-11-25.</p></li></ul></li><li><p><strong>DCSA:</strong> Booking 2.0.4 OpenAPI (<code>lib/dcsa/specs/BKG_v2.0.0.yaml</code> in CargoDesk, from DCSA&#39;s public Conformance Gateway repository).</p></li><li><p><strong>The example:</strong> CMA&#39;s POST example as tried on the portal, pasted in the chat on 2026-11-25.</p></li></ul>
+
+</main>
+</body>
+</html>

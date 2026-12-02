@@ -23,6 +23,8 @@
 
 const { buildShippingInstructions, houseBillOfLadingFrom, houseBillOfLadingFor } = require("../lib/carrier-integrations/dcsa-ebl-v3");
 const { freightTermOf } = require("../lib/payment-terms");
+const requestOptions = require("../lib/booking-request-options");
+const { seaRouteFor } = require("../lib/sea-route");
 
 module.exports = function shippingInstructionsRoutes(app, ctx) {
   const { query, uid, ok, err, auth, requireRole, applyShipmentAccessFilter, mapShipment,
@@ -83,6 +85,19 @@ module.exports = function shippingInstructionsRoutes(app, ctx) {
       if (!String(c.cargo_description || "").trim()) gaps.push("cargo description");
       if (gaps.length) missing.push(`container ${c.container_number || `${c.size}' ${c.type}`}: ${gaps.join(", ")}`);
     }
+    // The document the instructions ask for must be the one the booking asked for (lib/booking-request-options.js).
+    const docConflict = requestOptions.documentTypeConflict(shipment.booking_request_options, shipment.master_bl_release_type);
+    if (docConflict) missing.push(docConflict);
+    // An electronic B/L (F1, 2026-11-25): issued to us, our legal entity, on the platform stated with our id on it. DCSA: only a
+    // bill of lading (sendToPlatform "only applicable when isElectronic=true and transportDocumentTypeCode=BOL").
+    const ebl = requestOptions.partyFields(shipment.booking_request_options).ebl;
+    const documentType = requestOptions.siDocumentType(shipment.booking_request_options, shipment.master_bl_release_type);
+    if (ebl && documentType !== "BOL")
+      missing.push(`an eBL platform (${ebl.platform}) is set on Carrier Booking → Details, but the document is a sea waybill: clear the platform, or ask for a bill of lading`);
+    if (ebl && !office?.branch_name)
+      missing.push("the legal entity behind the export office (Organisation → Branches): the electronic B/L is issued to it");
+    for (const c of containers.filter(x => x.is_shipper_owned && !(Number(x.tare_weight_kg) > 0)))
+      missing.push(`container ${c.container_number || `${c.size}' ${c.type}`} is shipper-owned: add its tare weight`);
     const parties = {
       shipper: await hb.dcsaParty(shipperRow, nvocc?.customer_name || shipment.shipper_name),
       consignee: (shipment.consignee_id || shipment.consignee_name) ? await hb.dcsaParty(consigneeRow, shipment.consignee_name) : null,
@@ -96,6 +111,9 @@ module.exports = function shippingInstructionsRoutes(app, ctx) {
     const payableAt = ctx.carrierOffices ? await ctx.carrierOffices.payableAt(shipment, freightTermOf(shipment.freight_terms) === "COL" ? "COL" : "PRE").catch(() => "") : "";
     const body = buildShippingInstructions({
       shipment, containers, reference, payableAt,
+      // The sea legs' ports (lib/sea-route.js) when no billing office says where the freight is paid, not the route's ends.
+      ports: await seaRouteFor(query, shipment),
+      documentType, ebl, issueToName: office?.branch_name || "",
       parties,
       contact: { name: office?.office_name || office?.branch_name || "", email: office?.email || "", phone: office?.phone || "" },
       houseBillsOfLading,
@@ -199,8 +217,16 @@ module.exports = function shippingInstructionsRoutes(app, ctx) {
     const result = update
       ? await integ.adapter.updateShippingInstructions(integ.config, si.si_reference, body)
       : await integ.adapter.submitShippingInstructions(integ.config, body);
-    if (!result.ok) return err(res, result.invalid ? `Can't submit the Shipping Instructions: ${String(result.error).replace(/^Not sent: /, "")}`
-      : `${shipment.carrier_code} did not accept the Shipping Instructions (${result.error}). Nothing was changed — try again.`, result.invalid ? 400 : 502);
+    if (!result.ok && result.invalid) return err(res, `Can't submit the Shipping Instructions: ${String(result.error).replace(/^Not sent: /, "")}`, 400);
+    // Every send tells the connection's health; a failure is kept under a reference (story TKT-CDKTEN, the user's decision 7).
+    const connSi = { integ, carrierCode: shipment.carrier_code, operation: update ? "si-update" : "si-submit", area: "si", shipmentId: shipment.id,
+      user: req.user?.name || req.user?.email || "" };
+    if (!result.ok) {
+      const connectionError = await ctx.carrierConnections.failed({ ...connSi, result, request: update ? `PUT /v3/shipping-instructions/${si.si_reference}` : "POST /v3/shipping-instructions" });
+      return res.status(502).json({ connectionError, error: connectionError ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
+        : `${shipment.carrier_code} did not accept the Shipping Instructions (${result.error}). Nothing was changed — try again.` });
+    }
+    await ctx.carrierConnections.worked(connSi);
     const now = new Date().toISOString();
     const siRef = update ? si.si_reference : result.shippingInstructionsReference;
     await query(`UPDATE shipping_instructions SET status='Submitted', si_reference=$1, submitted_at=$2, submitted_by=$3, updated_at=$2,
@@ -238,8 +264,15 @@ module.exports = function shippingInstructionsRoutes(app, ctx) {
     const { body, missing } = await shippingInstructionsFor(shipment, { reference: si.si_reference });
     if (missing.length) return err(res, `Can't send the update yet: add ${missing.join("; ")}`, 400);
     const result = await integ.adapter.updateShippingInstructions(integ.config, si.si_reference, body);
-    if (!result.ok) return err(res, result.invalid ? `Can't send the update: ${String(result.error).replace(/^Not sent: /, "")}`
-      : `${si.carrier_code} did not accept the update (${result.error}). Nothing was changed — try again.`, result.invalid ? 400 : 502);
+    if (!result.ok && result.invalid) return err(res, `Can't send the update: ${String(result.error).replace(/^Not sent: /, "")}`, 400);
+    const connSiU = { integ, carrierCode: si.carrier_code || shipment.carrier_code, operation: "si-update", area: "si", shipmentId: shipment.id,
+      user: req.user?.name || req.user?.email || "" };
+    if (!result.ok) {
+      const connectionError = await ctx.carrierConnections.failed({ ...connSiU, result, request: `PUT /v3/shipping-instructions/${si.si_reference}` });
+      return res.status(502).json({ connectionError, error: connectionError ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
+        : `${si.carrier_code} did not accept the update (${result.error}). Nothing was changed — try again.` });
+    }
+    await ctx.carrierConnections.worked(connSiU);
     const now = new Date().toISOString();
     await query("UPDATE shipping_instructions SET status='Submitted', submitted_at=$1, submitted_by=$2, updated_at=$1 WHERE id=$3",
       [now, req.user?.name || req.user?.email || "", si.id]);

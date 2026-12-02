@@ -128,7 +128,9 @@ describe("GET /api/contracts/revalidate", () => {
       expect(c).to.have.all.keys("id", "contractNumber", "contractRef", "carrierCode",
         "namedAccountId", "namedAccount", "movementType", "containerTypes", "commodityTypes",
         "dgAllowed", "imdgClasses", "validFrom", "validTo", "currency", "status",
-        "notes", "createdAt");
+        "notes", "createdAt",
+        // Who signed the contract: the DCSA service contract owner (F1, 2026-11-25).
+        "signedByBranchId", "signedByName");
     });
   });
 

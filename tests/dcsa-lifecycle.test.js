@@ -107,6 +107,8 @@ function startFakeCarrier() {
           }
           if (body?.bookingCancellationStatus === "CANCELLATION_RECEIVED") {
             if (b.bookingStatus !== "CONFIRMED") return send(409, dcsaError(409, ["Only a confirmed booking takes a cancellation request"]));
+            // The spec: only with the carrier's booking number in the path (A10, 2026-11-24).
+            if (decodeURIComponent(m[1]) !== b.carrierBookingReference) return send(404, dcsaError(404, ["Ask to cancel a confirmed booking by its carrierBookingReference"]));
             b.bookingCancellationStatus = "CANCELLATION_RECEIVED"; return send(202);
           }
           return send(400, dcsaError(400, ["Unsupported cancellation body"]));
@@ -212,10 +214,22 @@ function startFakeCarrier() {
     assert("the manual confirm route is gone (404)", (await request("PATCH", `/api/shipments/${A}/carrier-booking/confirm`, { bookingRef: "X" }, token)).status === 404);
 
     console.log("\nSend update to carrier — an amendment once confirmed");
+    // Send update only goes when the carrier would receive something new (story TKT-CDKTEN, 2026-12-01): a real correction first,
+    // a container weighed again.
+    const reweigh = async id => {
+      const ctrs = await request("GET", `/api/containers?shipmentId=${id}`, null, token);
+      const c = (Array.isArray(ctrs.body) ? ctrs.body : ctrs.body?.results || [])[0];
+      if (c) await request("PUT", `/api/shipments/${id}/containers/${c.id}`, { ...c, seals: undefined, grossWeightKg: (Number(c.grossWeightKg) || 10000) + 25 }, token);
+    };
+    await reweigh(A);
     const upd = await request("POST", `/api/shipments/${A}/carrier-booking/send-update`, {}, token);
     assert("sent (amendment_requested)", upd.status === 200 && upd.body.booking.lastResponseStatus === "amendment_requested", JSON.stringify(upd.body).slice(0, 300));
     const put = F.received.filter(r => r.method === "PUT").pop();
-    assert("the carrier got a spec-valid PUT on the booking", put?.path === `/v2/bookings/${reqRef}` && specErrors(put.body).length === 0, JSON.stringify(put).slice(0, 200));
+    // Once confirmed, the booking is addressed by the carrier's booking number (DCSA's bookingReference: the request reference
+    // only "in case no carrierBookingReference has yet been appointed"; the send audit's A10, 2026-11-24).
+    const bookingNo = (await booking(A)).bookingRef;
+    assert("the carrier got a spec-valid PUT on the booking, under its booking number", !!bookingNo && put?.path === `/v2/bookings/${bookingNo}`
+      && specErrors(put.body).length === 0, JSON.stringify(put).slice(0, 200));
     const n2 = await notify({ bookingStatus: "CONFIRMED", amendedBookingStatus: "AMENDMENT_CONFIRMED", carrierBookingReference: `ZQBKG${stamp}` });
     assert("a notification naming only the carrier's booking number still matches; amendment_confirmed",
       n2.status === 201 && (await booking(A)).lastResponseStatus === "amendment_confirmed", JSON.stringify(n2.body).slice(0, 200));

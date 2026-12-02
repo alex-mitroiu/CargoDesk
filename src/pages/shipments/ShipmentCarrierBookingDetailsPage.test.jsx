@@ -124,4 +124,45 @@ describe("Carrier Booking → Details in Trade Horizon Next (mockup a3e1b986 v2)
     await waitFor(() => expect(screen.getByTestId("carrier-booking-send")).not.toBeDisabled());
     expect(screen.getByTestId("carrier-booking-booking-section")).not.toHaveTextContent("DEMO CARRIER");
   });
+
+  it("a request that timed out waits to hear from the carrier, then sends again only when confirmed (B5, story TKT-CDKTEN)", async () => {
+    const timedOut = { ...pending, lastResponseStatus: "send_unknown", carrierBookingRequestReference: "", isMock: false };
+    const line = { ref: "CE-H4WZ1P", code: "CARRIER-TIMEOUT", at: "2026-12-01T09:15:00.000Z", tries: 1, operation: "booking-request", title: "HLCU didn't answer in time",
+      brief: "The booking request went out and HLCU didn't answer in time. HLCU may still have received it.", fix: "Nothing to do yet.", received: "maybe", known: null };
+    api.carrierConnection.get.mockResolvedValue({ area: "booking", error: { ...line, waitUntil: new Date(Date.now() + 20 * 60000).toISOString() } });
+    const { unmount } = mount(timedOut);
+    expect(await screen.findByTestId("carrier-booking-headline")).toHaveTextContent("Waiting to hear from HLCU");
+    expect(screen.getByTestId("carrier-booking-status")).toHaveTextContent("Waiting");
+    expect(screen.getByTestId("carrier-booking-connection")).toHaveTextContent("CE-H4WZ1P");
+    expect(screen.getByTestId("carrier-booking-send")).toBeDisabled();
+    expect(screen.getByTestId("carrier-booking-send-why")).toHaveTextContent("Waiting to hear from HLCU: Send again is possible from");
+    unmount();
+    // The wait is over: Send again… asks first, then sends with resendAfterTimeout.
+    api.carrierConnection.get.mockResolvedValue({ area: "booking", error: { ...line, waitUntil: "2026-12-01T09:45:00.000Z" } });
+    api.ediMessages.sendBookingRequest.mockResolvedValue({ pending: true, booking: { ...pending } });
+    mount(timedOut);
+    const send = await screen.findByTestId("carrier-booking-send");
+    await waitFor(() => expect(send).not.toBeDisabled());
+    expect(send).toHaveTextContent("Send again…");
+    fireEvent.click(send);
+    expect(await screen.findByTestId("carrier-booking-resend-modal")).toHaveTextContent("you'll get two bookings for SHP-S5P9YC");
+    expect(api.ediMessages.sendBookingRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("carrier-booking-resend-confirm"));
+    await waitFor(() => expect(api.ediMessages.sendBookingRequest).toHaveBeenCalledWith("SHP-S5P9YC", { resendAfterTimeout: true }));
+  });
+
+  it("a carrier with its own API: its details fold, Before you send beside Send, and Send waits while something is needed (H8, 2026-12-01)", async () => {
+    api.carrierExtensions.get.mockResolvedValue({ carrierCode: "HLCU", canEdit: true, connector: { adapterKey: "cmacgm-bookingrequest-v1", carrierName: "CMA CGM" },
+      extension: { name: "cmacgm.bookingrequest.v1", title: "CMA CGM booking", carrierName: "CMA CGM", booking: {}, container: {}, labels: {} },
+      booking: {}, containers: [], lines: [], originCarrierHaulage: false, emptyPickupOperatorDefault: null,
+      bookingFor: { name: "Receivables Test Co DPRAU", role: "principal", customerId: "CUS-1" }, behalfOfDefault: null });
+    api.carrierBooking.preview.mockResolvedValue({ connector: { adapterKey: "cmacgm-bookingrequest-v1", carrierName: "CMA CGM", ownApi: true, demo: true },
+      dcsaProblems: [], problems: ["CMA CGM needs the CMA partner code of the customer you book for (Receivables Test Co DPRAU)"], warnings: [], carrierRequest: null, dcsaRequest: {} });
+    mount({ ...pending, status: "Created", carrierBookingRequestReference: "", requestedAt: null, requestedBy: "", isMock: false });
+    expect(await screen.findByTestId("carrier-ext")).toHaveTextContent("CMA CGM booking details");
+    expect(screen.getByTestId("carrier-booking-nav-carrier-ext")).toBeInTheDocument();
+    expect(await screen.findByTestId("before-you-send")).toHaveTextContent("CMA CGM needs the CMA partner code");
+    await waitFor(() => expect(screen.getByTestId("carrier-booking-send")).toBeDisabled());
+    expect(screen.getByTestId("carrier-booking-send-needs")).toHaveTextContent("Not yet: 1 thing needed above.");
+  });
 });

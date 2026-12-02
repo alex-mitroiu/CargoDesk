@@ -11,8 +11,10 @@ import CarrierBookingsTable from "../../components/shared/CarrierBookingsTable";
 import GenerateDocumentModal from "../../components/shared/GenerateDocumentModal";
 import BookingEscalationPanel, { EscalateModal, BookAsInstructedModal } from "../../components/shared/BookingEscalation";
 import CarrierComparison from "../../components/shared/CarrierComparison";
+import ConnectionLine from "../../components/shared/ConnectionLine";
 import { IconCheck, IconClose, IconAnchor, IconFile, IconRefresh, IconUpload } from "../../components/primitives/Icon";
 import { dcsaLabel } from "../../utils/dcsaCodes";
+import { bookingBanner } from "../../utils/bookingBanner";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
 
 // Only a booking answer counts as the carrier's response: the shipment's thread also carries SI, VGM and
@@ -32,7 +34,7 @@ const isBookingAnswer = m => m.direction === "in" && (m.messageType || "").start
 // genuinely shared with non-shipment-detail pages or already theme-neutral, same
 // reasoning applied throughout this pass.
 
-const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
+const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToDetails = null }) => {
   const auth = useAuth();
   const canEdit = canEditShipmentSide(auth, shipment, "export");
   const [booking,  setBooking]  = useState(null);
@@ -49,6 +51,14 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
   const [escView,      setEscView]      = useState(null);
   const [escalateOpen, setEscalateOpen] = useState(false);
   const [bookOpen,     setBookOpen]     = useState(false);
+  // Carrier connection errors (story TKT-CDKTEN, 2026-12-01, mockup da469eb5): the open failure on the booking, and what changed
+  // since the carrier got it (Send update goes only when the carrier would receive something new).
+  const [connError, setConnError] = useState(null);
+  const [drift, setDrift] = useState(null);
+  const loadConnection = useCallback(() => Promise.all([
+    api.carrierConnection.get(shipment.id, "booking").then(r => setConnError(r?.error || null)).catch(() => setConnError(null)),
+    api.carrierBooking.drift(shipment.id).then(setDrift).catch(() => setDrift(null)),
+  ]), [shipment.id]);
   const loadRef = useRef(null);
   const loadEscalation = useCallback(() => api.escalations.get(shipment.id).then(setEscView).catch(() => setEscView(null)), [shipment.id]);
 
@@ -61,8 +71,9 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
       // B/L linked before then still shows until it's changed.
       api.documents.list(shipment.id).then(docs => docs.filter(d => d.docType === "MB01" || d.docType === "BL01")).catch(() => []),
       api.escalations.get(shipment.id).catch(() => null),
+      loadConnection(),
     ]).then(([b, m, docs, ev]) => { setBooking(b); setMessages(m); setBlDocs(docs); setEscView(ev); }).finally(() => setLoading(false));
-  }, [shipment.id]);
+  }, [shipment.id, loadConnection]);
   loadRef.current = load;
 
   useEffect(() => { load(); }, [load]);
@@ -83,6 +94,7 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
         } else if (frame.type === "booking_status_changed") {
           setBooking(frame.booking);
           loadEscalation();
+          loadConnection();
         } else if (frame.type === "escalation_changed") {
           loadEscalation();
         }
@@ -91,7 +103,7 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
     ws.onerror = () => { pollId = setInterval(() => loadRef.current?.(), 10_000); };
     ws.onclose = () => { if (pollId) clearInterval(pollId); };
     return () => { ws.close(); if (pollId) clearInterval(pollId); };
-  }, [shipment.id, loadEscalation]);
+  }, [shipment.id, loadEscalation, loadConnection]);
 
   const status = booking?.status || "Created";
   // A confirmed booking whose cancellation is waiting for the carrier's answer can't be cancelled again.
@@ -102,15 +114,27 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
   const demoCarrier = !!booking?.isMock && !!booking?.carrierBookingRequestReference;
   const carrierName = booking?.carrierCode || "the carrier";
   const dcsaState = booking?.carrierState?.bookingStatus || "";
-  // What CargoDesk is waiting for, if anything — one line, in the carrier's terms.
-  const banner = !booking?.carrierBookingRequestReference ? null
-    : cancelPending ? { tone: "wait", title: `Waiting for ${carrierName}.`, text: `The cancellation was requested (DCSA CANCELLATION_RECEIVED). The booking stays confirmed until ${carrierName} agrees.` }
-    : status === "Pending" && booking?.lastResponseStatus === "send_failed" ? { tone: "bad", title: `${carrierName} didn't receive the request.`, text: "Send it again from the Details tab." }
-    : status === "Pending" ? { tone: "wait", title: `Waiting for ${carrierName}.`, text: `The booking request was ${dcsaState ? `answered ${dcsaState} (${dcsaLabel(dcsaState).toLowerCase()})` : "sent"}. ${carrierName} confirms or rejects it; nothing is needed from you.` }
-    : status === "Confirmed" ? { tone: "good", title: `Confirmed by ${carrierName}${booking.bookingRef ? `, booking ${booking.bookingRef}` : ""}.`, text: "" }
-    : null;
   const latestInbound = messages.filter(isBookingAnswer)
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0] || null;
+  // Our latest amendment the carrier still holds (not withdrawn or declined): L5's "sent at".
+  const latestAmendment = messages.filter(m => m.direction === "out" && m.messageType === "booking_amendment" && !["withdrawn", "declined"].includes(m.status))
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0] || null;
+  // What CargoDesk is waiting for, or what the carrier asks of us (src/utils/bookingBanner.js; L1/L2/L4/L5, mockup 4623b3c4).
+  const banner = bookingBanner(booking, { latestInbound, latestAmendment, connection: connError });
+  // A completed booking (UC12) is closed: no action applies (mockup da469eb5 screen 3).
+  const completed = dcsaState === "COMPLETED";
+  // A known outage (sign-in refused, not reached): Send update and Cancel would fail too, so they wait (the user's decision 5).
+  const outage = !!connError?.known?.outage;
+  // Send update only when the carrier would receive something new, or when it answers the carrier's ask or change (the server
+  // refuses anything else: NOTHING_CHANGED).
+  const changedAreas = drift?.checked ? (drift.areas || []) : [];
+  // Not checkable (a request logged before the DCSA body was kept): the server can't compare either, so it isn't held back.
+  const uncheckable = !drift || drift.checked === false;
+  const answersCarrier = banner?.tone === "act";
+  const updateWhy = completed ? "" : outage ? `Off while CargoDesk can't reach ${carrierName}: Check again tries the connection.`
+    : uncheckable || changedAreas.length || answersCarrier ? ""
+    : `Nothing ${carrierName} receives has changed${drift?.sentAt ? ` since ${new Date(drift.sentAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}.`;
+  const canSendUpdate = viaCarrier && !completed && !outage && (uncheckable || changedAreas.length > 0 || answersCarrier);
 
   // A spot offer's cancellation or no-show fee, shown before cancelling (SPOT rates, 2026-10-21).
   const openCancel  = () => {
@@ -130,6 +154,7 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
       onRefresh?.();
     } catch (e) {
       toast.error(e.message || "Failed to cancel booking");
+      loadConnection();
     } finally { setBusy(false); }
   };
 
@@ -140,7 +165,20 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
       toast.success(r.booking?.status === "Confirmed" ? "Amendment sent — waiting for the carrier" : "Update sent to the carrier");
       await load();
       onRefresh?.();
-    } catch (e) { toast.error(e.message || "The carrier did not take the update"); }
+    } catch (e) { toast.error(e.message || "The carrier did not take the update"); loadConnection(); }
+    finally { setBusy(false); }
+  };
+  // L5: withdraw the amendment waiting at the carrier (POST …/carrier-booking/withdraw-amendment).
+  const [withdrawModal, setWithdrawModal] = useState(null); // null | { reason }
+  const doWithdrawAmendment = async () => {
+    setBusy(true);
+    try {
+      await api.carrierBooking.withdrawAmendment(shipment.id, { reason: (withdrawModal?.reason || "").trim() || undefined });
+      toast.success(`Amendment withdrawn: ${booking?.carrierCode || "the carrier"} keeps the booking as it confirmed it`);
+      setWithdrawModal(null);
+      await load();
+      onRefresh?.();
+    } catch (e) { toast.error(e.message || "The carrier did not take the withdrawal"); }
     finally { setBusy(false); }
   };
   const doCheckStatus = async () => {
@@ -150,7 +188,7 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
       toast.success(r.changed ? `Carrier status: ${r.booking?.lastResponseStatus || "updated"}` : "No change from the carrier");
       await load();
       onRefresh?.();
-    } catch (e) { toast.error(e.message || "The carrier could not be asked"); }
+    } catch (e) { toast.error(e.message || "The carrier could not be asked"); loadConnection(); }
     finally { setBusy(false); }
   };
 
@@ -212,19 +250,21 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
                 <IconFile size={13} /> Generate Confirmation
               </Btn>
             )}
-            {viaCarrier && (
+            {viaCarrier && !completed && (
               <Btn variant="secondary" onClick={doCheckStatus} disabled={busy} data-testid="carrier-booking-check-status-btn">
-                <IconRefresh size={13} /> Check status
+                <IconRefresh size={13} /> {outage ? "Check again" : "Check status"}
               </Btn>
             )}
-            {viaCarrier && (
-              <Btn variant="secondary" onClick={doSendUpdate} disabled={busy} data-testid="carrier-booking-send-update-btn"
-                title="Send the booking as it is now on the shipment to the carrier — an update while it's open, an amendment once confirmed">
+            {viaCarrier && !completed && (
+              <Btn variant="secondary" onClick={doSendUpdate} disabled={busy || !canSendUpdate} data-testid="carrier-booking-send-update-btn"
+                title={updateWhy || "Send the booking as it is now on the shipment to the carrier — an update while it's open, an amendment once confirmed"}>
                 <IconUpload size={13} /> Send update to carrier
               </Btn>
             )}
-            <Btn variant="secondary" onClick={openCancel} disabled={!canCancel}
-              title={cancelPending ? "Cancellation requested — waiting for the carrier's answer" : undefined}>Cancel Booking</Btn>
+            {!completed && (
+              <Btn variant="secondary" onClick={openCancel} disabled={!canCancel || outage} data-testid="carrier-booking-cancel-btn"
+                title={outage ? `Off while CargoDesk can't reach ${carrierName}` : cancelPending ? "Cancellation requested — waiting for the carrier's answer" : undefined}>Cancel Booking</Btn>
+            )}
             {escView?.offer?.allowed && (
               <button type="button" onClick={() => setEscalateOpen(true)} data-testid="escalate-btn"
                 title={escView.offer.triggerLabel}
@@ -234,6 +274,12 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
           </div>
         )}
       </div>
+
+      {canEdit && viaCarrier && (updateWhy || completed) && (
+        <div data-testid="carrier-booking-actions-why" style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted, margin: "-12px 0 14px", textAlign: "right" }}>
+          {completed ? "No booking actions: nothing can change a completed booking." : `Send update to carrier is off: ${updateWhy} Cancel stays available${outage ? " once the connection works" : ""}.`}
+        </div>
+      )}
 
       {escalateOpen && escView?.offer && (
         <EscalateModal shipment={shipment} booking={booking} offer={escView.offer}
@@ -246,17 +292,85 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
           onDone={() => { setBookOpen(false); load(); onRefresh?.(); }} />
       )}
 
-      {banner && (
-        <div data-testid="carrier-booking-banner" style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 16, borderRadius: 8,
+      {banner && banner.tone !== "act" && (
+        <div data-testid="carrier-booking-banner" data-tone={banner.tone} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 16, borderRadius: 8,
           padding: "10px 14px", fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, border: `1px solid ${HZ.border}`,
-          background: banner.tone === "good" ? `${HZ.good}18` : banner.tone === "bad" ? `${HZ.crit}18` : HZ.cyanBg }}>
-          <span>
-            <strong style={{ color: banner.tone === "good" ? HZ.good : banner.tone === "bad" ? HZ.crit : HZ.cyan }}>{banner.title}</strong>
-            {banner.text && <> {banner.text}</>}
-            {demoCarrier && banner.tone === "wait" && <> This carrier is played by the built-in DCSA simulator: answer it from Test Tools → DCSA Carrier.</>}
+          background: banner.tone === "good" ? `${HZ.good}18` : banner.tone === "bad" ? `${HZ.crit}18` : banner.tone === "done" ? HZ.neutralBg : HZ.cyanBg }}>
+          <span style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span>
+              <strong style={{ color: banner.tone === "good" ? HZ.good : banner.tone === "bad" ? HZ.crit : banner.tone === "done" ? HZ.text : HZ.cyan }}>{banner.title}</strong>
+              {banner.text && <> {banner.text}</>}
+              {demoCarrier && banner.tone === "wait" && <> This carrier is played by the built-in DCSA simulator: answer it from Test Tools → DCSA Carrier.</>}
+            </span>
+            {/* L5 (mockup version 2, approved): withdraw an amendment the carrier hasn't answered. */}
+            {banner.withdraw && canEdit && (
+              <span>
+                <button type="button" data-testid="carrier-booking-withdraw-amendment-btn" disabled={busy} onClick={() => setWithdrawModal({ reason: "" })}
+                  style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, color: HZ.text, background: HZ.tint, border: `1px solid ${HZ.border}`,
+                    borderRadius: 999, padding: "5px 14px", cursor: busy ? "wait" : "pointer" }}>
+                  Withdraw the amendment
+                </button>
+              </span>
+            )}
           </span>
         </div>
       )}
+      {withdrawModal && (
+        <Modal title="Withdraw the amendment?" onClose={() => !busy && setWithdrawModal(null)} width={520}>
+          <div data-testid="carrier-booking-withdraw-modal" style={{ display: "flex", flexDirection: "column", gap: 12, fontFamily: HZ_BODY, fontSize: 13, color: HZ.text }}>
+            <p style={{ margin: 0, color: HZ.textMuted, lineHeight: 1.5 }}>
+              {carrierName} is told the amendment is cancelled (DCSA AMENDMENT_CANCELLED). The booking stays as {carrierName} confirmed it,
+              and Requested vs Carrier goes back to the request before the amendment.
+            </p>
+            <label htmlFor="carrier-booking-withdraw-reason" style={{ fontSize: 11.5, fontWeight: 600, color: HZ.textMuted }}>Reason (optional, kept in History)</label>
+            <input id="carrier-booking-withdraw-reason" value={withdrawModal.reason} maxLength={1000} placeholder="e.g. Weight confirmed by phone"
+              onChange={e => setWithdrawModal(m => ({ ...m, reason: e.target.value }))}
+              style={{ fontFamily: HZ_BODY, fontSize: 13, color: HZ.text, background: HZ.surfaceSolid, border: `1px solid ${HZ.border}`, borderRadius: 10, padding: "8px 10px" }} />
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <Btn variant="secondary" onClick={() => setWithdrawModal(null)} disabled={busy}>Keep it</Btn>
+              <button type="button" data-testid="carrier-booking-withdraw-confirm" onClick={doWithdrawAmendment} disabled={busy}
+                style={{ fontFamily: HZ_BODY, fontSize: 12.5, fontWeight: 700, color: HZ.chipText, background: HZ.gradCyan, border: 0, borderRadius: 999,
+                  padding: "7px 16px", cursor: busy ? "wait" : "pointer" }}>Withdraw the amendment</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {/* The carrier asks something of us, or changed the confirmed booking (L1/L2, 2026-11-24, mockup 4623b3c4): its words quoted,
+          the way to answer, the task on the board. Trade Horizon Next: a glass panel in the warning tone, one gradient action. */}
+      {banner && banner.tone === "act" && (
+        <div data-testid="carrier-booking-banner" data-tone="act" style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16, borderRadius: 12,
+          padding: "12px 16px", fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, border: `1px solid ${HZ.warn}66`, background: `${HZ.warn}18` }}>
+          <span><strong style={{ color: HZ.warn }}>{banner.title}</strong>{banner.text && <> {banner.text}</>}</span>
+          {banner.quote && (
+            <div data-testid="carrier-booking-banner-quote" style={{ borderLeft: `3px solid ${HZ.warn}`, padding: "4px 0 4px 12px", fontSize: 13, color: HZ.text }}>
+              <div style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 600, letterSpacing: ".06em", textTransform: "uppercase", color: HZ.textMuted, marginBottom: 2 }}>
+                {banner.quote.meta}
+              </div>
+              “{banner.quote.message}”
+            </div>
+          )}
+          {banner.cta === "send-update" && canEdit && viaCarrier && (
+            <div>
+              <button type="button" data-testid="carrier-booking-banner-cta" onClick={doSendUpdate} disabled={busy}
+                style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, color: HZ.chipText, background: HZ.gradCyan, border: 0, borderRadius: 999,
+                  padding: "6px 14px", cursor: busy ? "wait" : "pointer", boxShadow: `0 0 18px -4px ${HZ.cyan}` }}>
+                Send update to carrier
+              </button>
+            </div>
+          )}
+          {banner.task && (
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 12, color: HZ.textMuted }}>
+              <span style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", padding: "2px 8px", borderRadius: 5,
+                background: HZ.neutralBg, color: HZ.textMuted, border: `1px solid ${HZ.border}` }}>TASK · HIGH</span>
+              {banner.task}
+            </div>
+          )}
+          {demoCarrier && <span style={{ fontSize: 11.5, color: HZ.textMuted }}>This carrier is played by the built-in DCSA simulator: answer it from Test Tools → DCSA Carrier.</span>}
+        </div>
+      )}
+
+      {/* What didn't work when CargoDesk last called the carrier (story TKT-CDKTEN): beside the booking's status, never in it. */}
+      {connError && <div style={{ marginBottom: 16 }}><ConnectionLine error={connError} carrier={carrierName} testId="carrier-booking-connection" /></div>}
 
       {genDocOpen && (
         <GenerateDocumentModal shipment={shipment} defaultCode="BC01"
@@ -269,9 +383,12 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh }) => {
         padding: "16px 20px", marginBottom: 24 }}>
         <div style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 600,
           textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 8 }}>Carrier Response</div>
-        {!booking?.lastResponseStatus ? (
+        {/* A request that never reached the carrier, or got no answer in time (story TKT-CDKTEN), isn't a carrier response. */}
+        {!booking?.lastResponseStatus || ["send_failed", "send_unknown"].includes(booking.lastResponseStatus) ? (
           <div style={{ fontFamily: HZ_BODY, fontSize: 13, color: HZ.textMuted, fontStyle: "italic" }}>
-            No response received yet.
+            {booking?.lastResponseStatus === "send_unknown" ? "No answer yet: the request got no answer in time (see Connection above)."
+              : booking?.lastResponseStatus === "send_failed" ? "No response: the request didn't reach the carrier (see Connection above)."
+              : "No response received yet."}
           </div>
         ) : (
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>

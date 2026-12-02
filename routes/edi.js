@@ -2,11 +2,62 @@
 
 const { validateOutbound, errorsText, specVersion } = require("../lib/dcsa/validate");
 const { freightTermOf } = require("../lib/payment-terms");
-const { comparisonRows, planLegs } = require("../lib/carrier-confirmation");
-const { doorLegs, doorPoint, dcsaAddress, addressGaps, doorContact, doorLocation, positioningTimes } = require("../lib/booking-doors");
+const { comparisonRows, planLegs, confirmationDiff, partialConfirmation } = require("../lib/carrier-confirmation");
+// The TEU a carrier confirmed when it confirmed fewer containers than asked (L4); null = all of it (carrier_bookings.confirmed_teu).
+const confirmedTeuOf = dcsa => partialConfirmation(dcsa)?.confirmedTeu ?? null;
+// The version of the DCSA booking request CargoDesk builds, kept on every request, update and amendment it sends
+// (parsed_payload.requestFormat). Raise it whenever the built request changes shape (a field added or worked out differently),
+// so the "changed since sent" check (bookingDrift) doesn't report CargoDesk's own change as the shipment's.
+// 1 = up to 2026-11-24 (unstamped); 2 = 2026-11-25 (F1, F2, F5: other parties, volumes, extended HS codes, carriage modes…);
+// 3 = 2026-11-25 (F1–F4 screens: the service contract owner, isNonOperatingReefer on every reefer line, SOC, issueTo, POs…).
+const REQUEST_FORMAT = 3;
+// The fields each format built differently from the one before it: for a request of an older format, only these are compared with
+// the baseline; every other field (vessel, voyage, dates, contract, carrier…) still with what was actually sent, so a real change
+// made before the baseline isn't hidden. Measured on a copy of the user's data (2026-11-25): these differed in all 193 open
+// bookings by format alone; vessel, voyage, departure and contract differed in 12, each a real change.
+const FORMAT_KEYS = {
+  2: ["documentParties", "requestedEquipments", "shipmentLocations", "receiptTypeAtOrigin", "deliveryTypeAtDestination", "references",
+    "freightPaymentTermCode", "originChargesPaymentTerm", "destinationChargesPaymentTerm", "invoicePayableAt",
+    "requestedPreCarriageModeOfTransport", "requestedOnCarriageModeOfTransport", "expectedDepartureFromPlaceOfReceiptDate", "routingReference"],
+  // The service contract owner and issueTo on every contract / bill-of-lading booking; isNonOperatingReefer on every reefer line.
+  3: ["documentParties", "requestedEquipments"],
+};
+const formatKeysSince = format => new Set(Object.entries(FORMAT_KEYS).filter(([v]) => Number(v) > format).flatMap(([, keys]) => keys));
+const codes = require("../lib/dcsa/codes");
+const { containerIso } = codes;
+const dgFacts = require("../lib/dangerous-goods");
+const reeferSettingsRules = require("../lib/reefer-settings");
+const { seaRouteFor } = require("../lib/sea-route");
+const { doorLegs, doorPoint, dcsaAddress, addressGaps, doorContact, doorLocation, positioningTimes, carrierPlaceLegs, placeLocation,
+  doorPlaceCheck, localDateTime } = require("../lib/booking-doors");
 const { timezoneFor } = require("../lib/timezones");
 const { dcsaPartyCodes } = require("../lib/dcsa/parties");
 const requestOptions = require("../lib/booking-request-options");
+const extensions = require("../lib/carrier-integrations/extensions");
+
+// A container's equipment line in the booking (the gap review's B1 and B4, TKT-E3DBCA / TKT-84FLHM, 2026-11-24): its ISO
+// 6346 code, and for a reefer (type group R: 22R1, 42R1, 45R1, L5R1) its set point. A reefer was told by CargoDesk's
+// type 'RF', so a 40' high-cube reefer ('RH', 45R1) went with no temperature; and two set points on one ISO code went as
+// one line at the first temperature. One line per ISO code and set point now. → { iso, setTemperatureC, line }.
+const isReeferIso = iso => /^[0-9L][0-9A-Z]R/.test(String(iso || ""));
+// F3/F4 (2026-11-25): a non-operating reefer (a reefer shipped as a dry box) has no set point and no settings, on its own line
+// (isNonOperatingReefer); an operating reefer's settings split lines too (DCSA: one reefer setting per requested equipment); a
+// shipper-owned container is always a line of its own, with its number and tare weight (SOC). Every caller groups by `line`.
+function equipmentLineOf(c) {
+  const iso = containerIso(c) || `${c.size || ""}${c.type || ""}`;
+  const reefer = isReeferIso(iso);
+  const nor = reefer && !!c.is_non_operating_reefer;
+  const t = reefer && !nor && c.set_temperature_c !== null && c.set_temperature_c !== undefined && c.set_temperature_c !== ""
+    ? Number(c.set_temperature_c) : null;
+  const setTemperatureC = Number.isFinite(t) ? t : null;
+  const settings = reefer && !nor ? reeferSettingsRules.lineKey(c.reefer_settings) : "";
+  const soc = !!c.is_shipper_owned;
+  let line = setTemperatureC === null ? iso : `${iso}@${setTemperatureC}`;
+  if (nor) line = `${iso}:NOR`;
+  if (settings) line += `#${settings}`;
+  if (soc) line += `:SOC:${c.id}`;
+  return { iso, setTemperatureC, line, nor, soc, reeferSettings: settings ? c.reefer_settings : "" };
+}
 
 module.exports = function ediRoutes(app, ctx) {
   const { query, ok, err, uid, auth, requireRole, shipmentSubs,
@@ -42,7 +93,17 @@ module.exports = function ediRoutes(app, ctx) {
   //   CANCELLATION_DECLINED        → stays Confirmed, last response "cancellation_declined"
   //   everything else              → recorded as the last response (received, update_requested,
   //                                  amendment_requested/confirmed/declined, completed, …)
+  // The reference a booking is addressed by at the carrier (DCSA Booking 2.0's bookingReference path parameter): the carrier's
+  // booking number once it has confirmed one, else the request reference. A cancellation request and an amendment's withdrawal
+  // MUST name the booking number (a real carrier answers 404 otherwise; the demo carrier now does too); a request not yet
+  // confirmed is withdrawn under its request reference (the send audit's A10, 2026-11-24). booking_ref is only trusted on a
+  // Confirmed booking: a new request on the same row keeps the old number until the carrier confirms again.
+  const carrierRefOf = b => (b?.status === "Confirmed" && String(b.booking_ref || "").trim()) || b?.carrier_booking_request_reference || "";
+  ctx.carrierRefOf = carrierRefOf;
+
   const STATE_KEYS = ["bookingStatus", "amendedBookingStatus", "bookingCancellationStatus"];
+  // The Master B/L states in which an amendment through the booking may touch it (DCSA Booking 2.0.4's state diagram, note *).
+  const AMENDABLE_TD = ["DRAFT", "ISSUED", "PENDING_SURRENDER_FOR_AMENDMENT"];
   const AMENDMENT_LABEL = { AMENDMENT_RECEIVED: "amendment_requested", AMENDMENT_CONFIRMED: "amendment_confirmed",
     AMENDMENT_DECLINED: "amendment_declined", AMENDMENT_CANCELLED: "amendment_cancelled" };
   const CANCELLATION_LABEL = { CANCELLATION_RECEIVED: "cancellation_requested", CANCELLATION_CONFIRMED: "cancelled",
@@ -51,40 +112,91 @@ module.exports = function ediRoutes(app, ctx) {
     PENDING_AMENDMENT: "update_requested", CONFIRMED: "confirmed", REJECTED: "rejected", DECLINED: "rejected",
     CANCELLED: "cancelled", COMPLETED: "completed" };
   const DECISION_STATES = ["CONFIRMED", "REJECTED", "DECLINED", "PENDING_UPDATE"];
+  // The carrier asks for more (the gap review's L2, TKT-EWWKTC): an update of the open request, or an amendment of the
+  // confirmed booking.
+  const ASKS_STATES = ["PENDING_UPDATE", "PENDING_AMENDMENT"];
+  // The carrier's feedback with a state (DCSA feedbacks: severity, code, message), kept beside the three states so the
+  // Booking & Review banner can quote it.
+  const feedbacksOf = state => (Array.isArray(state?.feedbacks) ? state.feedbacks : []).filter(f => f && String(f.message || "").trim())
+    .slice(0, 10).map(f => ({ severity: String(f.severity || "INFO"), code: String(f.code || ""), message: String(f.message).trim().slice(0, 1000) }));
 
-  async function applyCarrierState(shipment, booking, state, { source = "callback", raw = null, simulated = false } = {}) {
+  // ─── A task for the export side when the carrier needs something (2026-11-24, L1 and L2) ──────────────────────────
+  // A Kanban task on the shipment, the way the carrier's draft Master B/L asks for a review (ensureOpsTicket): opened when
+  // the carrier asks for an update or an amendment, or changes a booking it had confirmed; closed when someone acts (an
+  // update or amendment sent, the carrier's version accepted, the booking escalated or cancelled) or the carrier moves on.
+  // One at a time per booking: carrier_bookings.carrier_task = { type, sourceId }.
+  const TASK = { update: "carrier_booking_update_required", changed: "carrier_booking_changed" };
+  async function closeCarrierTask(bookingId, note) {
+    const [b] = await query("SELECT shipment_id, carrier_task FROM carrier_bookings WHERE id=$1", [bookingId]);
+    let t = null;
+    try { t = b?.carrier_task ? JSON.parse(b.carrier_task) : null; } catch { t = null; }
+    if (!t?.type) return 0;
+    await query("UPDATE carrier_bookings SET carrier_task='' WHERE id=$1", [bookingId]);
+    return ctx.resolveOpsTickets ? ctx.resolveOpsTickets(t.type, [{ sourceId: t.sourceId, shipmentId: b.shipment_id, note }]).catch(e => { console.error("Carrier task close:", e.message); return 0; }) : 0;
+  }
+  async function openCarrierTask(bookingId, type, sourceId, { shipmentId, title, description }) {
+    await closeCarrierTask(bookingId, "the carrier sent something newer");
+    if (!ctx.ensureOpsTicket) return;
+    await ctx.ensureOpsTicket(type, sourceId, { shipmentId, title, description, priority: "High" }).catch(e => console.error("Carrier task:", e.message));
+    await query("UPDATE carrier_bookings SET carrier_task=$1 WHERE id=$2", [JSON.stringify({ type, sourceId }), bookingId]);
+  }
+  ctx.carrierTasks = { open: openCarrierTask, close: closeCarrierTask, TASK };
+
+  // carrierRaw/carrierFormat: the answer as a carrier with its own API gave it (the CarrierBooking API Hub); raw is then its DCSA
+  // translation, which everything below reads.
+  async function applyCarrierState(shipment, booking, state, { source = "callback", raw = null, simulated = false, carrierRaw = null, carrierFormat = "" } = {}) {
     const now = new Date().toISOString();
     let prev = {};
     try { prev = booking.carrier_state ? JSON.parse(booking.carrier_state) : {}; } catch { prev = {}; }
     const next = Object.fromEntries(STATE_KEYS.map(k => [k, state[k] || ""]));
     const changed = STATE_KEYS.filter(k => next[k] !== (prev[k] || ""));
+    const feedbacks = feedbacksOf(state);
+    // The carrier asks AGAIN, with something new (DCSA's state diagram: from PENDING_UPDATE, "Carrier → Update → UC2"; from
+    // PENDING_AMENDMENT, "Carrier → Update → UC6"; checked 2026-12-01): the state doesn't change, so it used to be dropped. A
+    // different message than the one kept is a new ask: recorded, with a new task. The same message again (a retried
+    // notification, a poll) is not.
+    const messagesOf = list => JSON.stringify((Array.isArray(list) ? list : []).map(f => String(f?.message || "").trim()));
+    if (!changed.length && ASKS_STATES.includes(next.bookingStatus) && feedbacks.length && messagesOf(feedbacks) !== messagesOf(prev.feedbacks))
+      changed.push("bookingStatus");
     if (!changed.length) {
+      // The same three states, but a booking the carrier had confirmed may still have moved: rolled to another sailing,
+      // the vessel swapped, new dates or cut-offs (L1, TKT-TKU0KA). Compared with the confirmation kept on the booking.
+      if (next.bookingStatus === "CONFIRMED" && booking.status === "Confirmed" && next.bookingCancellationStatus !== "CANCELLATION_RECEIVED") {
+        const moved = await carrierChangedConfirmation(shipment, booking, state, { source, raw, simulated, now, next, feedbacks, carrierRaw, carrierFormat });
+        if (moved) return moved;
+      }
       await query("UPDATE carrier_bookings SET carrier_state_at=$1 WHERE id=$2", [now, booking.id]);
       const [row] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
       return { changed: false, booking: mapCarrierBooking(row), message: null };
     }
+    // One message can move two or three states at once (DCSA's state diagram, checked 2026-12-01): UC10, the carrier declining a
+    // confirmed booking while an amendment waits, sends DECLINED with AMENDMENT_DECLINED; UC14, a cancellation confirmed, sends
+    // CANCELLED with CANCELLATION_CONFIRMED and AMENDMENT_CANCELLED. The booking's status follows every state that changed (it
+    // used to follow only one, so a decline with an amendment pending left the booking Confirmed, its space held); the label
+    // names the one that matters most: a final booking state, then the cancellation, then the amendment, then the booking.
     let label, status = booking.status;
-    if (changed.includes("bookingCancellationStatus") && next.bookingCancellationStatus) {
+    const bookingChanged = changed.includes("bookingStatus");
+    if (bookingChanged && (next.bookingStatus === "REJECTED" || next.bookingStatus === "DECLINED")) status = "Rejected";
+    if (bookingChanged && next.bookingStatus === "CANCELLED") status = "Cancelled";
+    if (changed.includes("bookingCancellationStatus") && next.bookingCancellationStatus === "CANCELLATION_CONFIRMED") status = "Cancelled";
+    if (next.bookingStatus === "CONFIRMED" && ["Created", "Pending"].includes(booking.status)) status = "Confirmed";
+    if (bookingChanged && ["REJECTED", "DECLINED", "CANCELLED", "COMPLETED"].includes(next.bookingStatus))
+      label = BOOKING_LABEL[next.bookingStatus];
+    else if (changed.includes("bookingCancellationStatus") && next.bookingCancellationStatus)
       label = CANCELLATION_LABEL[next.bookingCancellationStatus] || next.bookingCancellationStatus.toLowerCase();
-      if (next.bookingCancellationStatus === "CANCELLATION_CONFIRMED") status = "Cancelled";
-    } else if (changed.includes("amendedBookingStatus") && next.amendedBookingStatus) {
+    else if (changed.includes("amendedBookingStatus") && next.amendedBookingStatus)
       label = AMENDMENT_LABEL[next.amendedBookingStatus] || next.amendedBookingStatus.toLowerCase();
-    } else {
-      label = BOOKING_LABEL[next.bookingStatus] || (next.bookingStatus || "update").toLowerCase();
-      if (next.bookingStatus === "REJECTED" || next.bookingStatus === "DECLINED") status = "Rejected";
-      if (next.bookingStatus === "CANCELLED") status = "Cancelled";
-      if (next.bookingStatus === "CONFIRMED" && ["Created", "Pending"].includes(booking.status)) status = "Confirmed";
-    }
+    else label = BOOKING_LABEL[next.bookingStatus] || (next.bookingStatus || "update").toLowerCase();
     const bookingRef = state.carrierBookingReference || booking.booking_ref || "";
     const inId = `EDI-${uid()}`;
     await query(`
       INSERT INTO edi_messages
         (id, shipment_id, carrier_code, direction, message_type, format, raw_payload, parsed_payload,
-         status, correlation_id, is_mock, created_at, processed_at)
-      VALUES ($1,$2,$3,'in',$4,'JSON',$5,$6,$7,$8,FALSE,$9,$9)
-    `, [inId, shipment.id, booking.carrier_code || shipment.carrier_code, source === "poll" ? "booking_status" : "booking_notification",
-        JSON.stringify(raw ?? state), JSON.stringify({ ...next, carrierBookingReference: state.carrierBookingReference || null, feedbacks: state.feedbacks || [] }),
-        label, booking.correlation_id, now]);
+         status, correlation_id, is_mock, created_at, processed_at, carrier_payload, carrier_format)
+      VALUES ($1,$2,$3,'in',$4,'JSON',$5,$6,$7,$8,FALSE,$9,$9,$10,$11)
+    `, [inId, shipment.id, booking.carrier_code || shipment.carrier_code, source === "poll" ? "booking_status" : source === "answer" ? "booking_answer" : "booking_notification",
+        JSON.stringify(raw ?? state), JSON.stringify({ ...next, carrierBookingReference: state.carrierBookingReference || null, feedbacks }),
+        label, booking.correlation_id, now, carrierRaw ? JSON.stringify(carrierRaw) : null, carrierFormat || ""]);
     const cancelledNow = status === "Cancelled" && booking.status !== "Cancelled";
     const confirmedNow = status === "Confirmed" && booking.status !== "Confirmed";
     // The carrier's first DECISION on this request (booking escalations, TKT-ASIYFL): RECEIVED is
@@ -100,7 +212,28 @@ module.exports = function ediRoutes(app, ctx) {
         cancelled_by=CASE WHEN $6 THEN 'Carrier' ELSE cancelled_by END,
         cancel_reason=CASE WHEN $6 AND COALESCE(cancel_reason,'')='' THEN 'Cancelled by the carrier' ELSE cancel_reason END
       WHERE id=$7`,
-      [label, bookingRef, status, now, JSON.stringify(next), cancelledNow, booking.id, !!(simulated || booking.is_mock), confirmedNow, booking.carrier_code || "Carrier", decidedNow]);
+      [label, bookingRef, status, now, JSON.stringify({ ...next, ...(feedbacks.length ? { feedbacks } : {}) }), cancelledNow, booking.id,
+       !!(simulated || booking.is_mock), confirmedNow, booking.carrier_code || "Carrier", decidedNow]);
+    // A declined amendment is not what the carrier holds: Requested vs Carrier and the change-since-sent check go back to the
+    // request before it, as after a withdrawal (L5, 2026-11-24).
+    if (changed.includes("amendedBookingStatus") && next.amendedBookingStatus === "AMENDMENT_DECLINED")
+      await query(`UPDATE edi_messages SET status='declined' WHERE id = (SELECT id FROM edi_messages WHERE shipment_id=$1 AND direction='out'
+        AND message_type='booking_amendment' AND correlation_id=$2 AND status NOT IN ('withdrawn','declined') ORDER BY created_at DESC LIMIT 1)`,
+        [shipment.id, booking.correlation_id]);
+    // The carrier moved on: a task raised over its earlier answer is done. When it now asks for an update or an amendment
+    // (L2, TKT-EWWKTC), the export side gets a task that quotes what it asked; the Review banner says the same.
+    const carrierName = booking.carrier_code || shipment.carrier_code || "The carrier";
+    await closeCarrierTask(booking.id, `${carrierName} answered: ${label.replace(/_/g, " ")}`);
+    if (changed.includes("bookingStatus") && ASKS_STATES.includes(next.bookingStatus)) {
+      const amend = next.bookingStatus === "PENDING_AMENDMENT";
+      const said = feedbacks.map(f => `“${f.message}”`).join(" ");
+      await openCarrierTask(booking.id, TASK.update, `${booking.id}/${inId}`, { shipmentId: shipment.id,
+        title: amend ? `${carrierName} asks to amend booking ${bookingRef || shipment.id}` : `${carrierName} asks for an update to the booking request for ${shipment.id}`,
+        description: `${carrierName} ${amend ? "asks for an amendment of the confirmed booking" : "asks for an update before it confirms the booking request"}`
+          + `${said ? `: ${said}` : " and gave no reason (check its message on Carrier Booking → Booking & Review)"}.\n\n`
+          + `Change the shipment as asked, then send it from Carrier Booking → Booking & Review → Send update to carrier. `
+          + (amend ? "The booking stays confirmed as it was until the carrier confirms the amendment." : "The booking stays unconfirmed until then.") });
+    }
     // We asked to cancel a confirmed booking and the carrier let it go: its spot offer's cancellation
     // or no-show fee is now owed (lib/spot-offers.js; a carrier cancelling on its own charges nothing).
     if (cancelledNow && next.bookingCancellationStatus === "CANCELLATION_CONFIRMED" && booking.status === "Confirmed")
@@ -110,8 +243,10 @@ module.exports = function ediRoutes(app, ctx) {
     // booking is fetched (GET); a poll already has it in hand.
     if (next.bookingStatus === "CONFIRMED" && (confirmedNow || changed.includes("amendedBookingStatus"))) {
       const { dcsa, changes } = await confirmationChanges(booking, raw);
-      await query("UPDATE carrier_bookings SET changed_fields=$1, carrier_confirmation=$2, changes_accepted_at=NULL, changes_accepted_by='' WHERE id=$3",
-        [changes.length ? JSON.stringify(changes) : "", dcsa ? JSON.stringify(dcsa) : "", booking.id]);
+      await query("UPDATE carrier_bookings SET changed_fields=$1, carrier_confirmation=$2, changes_accepted_at=NULL, changes_accepted_by='', confirmed_teu=$4 WHERE id=$3",
+        [changes.length ? JSON.stringify(changes) : "", dcsa ? JSON.stringify(dcsa) : "", booking.id, confirmedTeuOf(dcsa)]);
+      // An amendment confirmed with fewer (or all) units moves the space too; a first confirmation recomputes below anyway (L4).
+      if (!confirmedNow && Number(booking.confirmed_teu ?? -1) !== Number(confirmedTeuOf(dcsa) ?? -1)) await recomputeSpacePool(shipment.id);
       // The carrier's cut-offs fill the containers' empty CY and VGM cut-off; a typed one stays (§8.56, decision E).
       if (dcsa && ctx.haulage) await ctx.haulage.fillCutOffs(shipment.id, dcsa, booking.carrier_code || "Carrier").catch(e => console.error("Cut-offs:", e.message));
       // The thread and Reports → Carrier Responses count it per request.
@@ -148,7 +283,7 @@ module.exports = function ediRoutes(app, ctx) {
     if (!dcsa && booking.carrier_booking_request_reference) {
       const integ = await carrierIntegrationFor(booking.carrier_code, "booking");
       if (integ?.adapter.getBookingStatus) {
-        const r = await integ.adapter.getBookingStatus(integ.config, booking.carrier_booking_request_reference);
+        const r = await integ.adapter.getBookingStatus(integ.config, carrierRefOf(booking), { status: await hubStatusFor(booking) });
         if (r.ok) dcsa = r.raw;
         else console.error(`Booking ${booking.id}: reading ${booking.carrier_code}'s confirmation failed:`, r.error);
       }
@@ -156,25 +291,201 @@ module.exports = function ediRoutes(app, ctx) {
     return { dcsa, changes: dcsa ? be.confirmationChanges(dcsa, (await be.settings()).changeRules, { requestedEta: booking.requested_eta || "" }) : [] };
   }
 
+  // ─── A carrier's change to a booking it had confirmed (the gap review's L1, TKT-TKU0KA, 2026-11-24) ──────────────────
+  // A carrier that rolls the cargo, swaps the vessel or moves the dates sends the booking again as CONFIRMED (a
+  // notification, maybe with the whole booking under data.booking; or the poll's GET), so the three states don't change and
+  // applyCarrierState used to stop there: the shipment kept the old vessel and nobody was told. The booking as the carrier
+  // now holds it is compared with the confirmation kept on carrier_bookings (lib/carrier-confirmation.js confirmationDiff).
+  // A difference is recorded like a confirmation with changes, the agreed path (2026-10-21): the carrier's message on the
+  // thread and in History, Requested vs Carrier shows the new version (Accept / Ask to amend / Escalate), the Shipments
+  // list's Booking column says "Confirmed with changes", an open escalation hears of it; and the export side gets a task.
+  // Counted as changes (changed_fields) is what differs from the request under App Settings' change rules — or, once
+  // someone accepted an earlier version (the shipment holds that one), what differs from that version under the same rules.
+  // → the applyCarrierState result, or null when nothing changed (or the booking can't be read).
+  async function carrierChangedConfirmation(shipment, booking, state, { source, raw, simulated, now, next, feedbacks, carrierRaw = null, carrierFormat = "" }) {
+    let before = null;
+    try { before = booking.carrier_confirmation ? JSON.parse(booking.carrier_confirmation) : null; } catch { before = null; }
+    const inData = raw && typeof raw === "object" && raw.data && typeof raw.data === "object" ? raw.data.booking : null;
+    let dcsa = raw && typeof raw === "object" && Array.isArray(raw.transportPlan) ? raw
+      : inData && typeof inData === "object" && Array.isArray(inData.transportPlan) ? inData : null;
+    if (!dcsa) dcsa = (await confirmationChanges(booking, null)).dcsa;
+    if (!dcsa || !Array.isArray(dcsa.transportPlan) || !dcsa.transportPlan.length) return null;
+    // Confirmed before the confirmation was kept (2026-10-21): keep it now; nothing to compare it with.
+    if (!before) {
+      await query("UPDATE carrier_bookings SET carrier_confirmation=$1, confirmed_teu=$3 WHERE id=$2", [JSON.stringify(dcsa), booking.id, confirmedTeuOf(dcsa)]);
+      return null;
+    }
+    const diff = confirmationDiff(before, dcsa);
+    if (!diff.length) return null;
+
+    const be = ctx.bookingEscalations;
+    const rules = be ? (await be.settings()).changeRules : null;
+    const vsRequest = be ? be.confirmationChanges(dcsa, rules, { requestedEta: booking.requested_eta || "" }) : [];
+    const significant = rules ? diff.filter(d => (d.field === "vessel" && rules.vessel) || (d.field === "ports" && rules.ports)
+      || (d.field === "equipment" && rules.equipment)
+      || (["dates", "arrival"].includes(d.field) && rules.dates && (d.days === null || d.days === undefined || Math.abs(d.days) > rules.toleranceDays))) : [];
+    const counted = vsRequest.length ? vsRequest
+      : booking.changes_accepted_at ? significant.map(d => ({ field: d.field, label: d.label, requested: d.before, confirmed: d.after })) : [];
+
+    const carrier = booking.carrier_code || shipment.carrier_code || "The carrier";
+    const ref = booking.booking_ref || state.carrierBookingReference || "";
+    const inId = `EDI-${uid()}`;
+    await query(`
+      INSERT INTO edi_messages
+        (id, shipment_id, carrier_code, direction, message_type, format, raw_payload, parsed_payload,
+         status, correlation_id, is_mock, created_at, processed_at, carrier_payload, carrier_format)
+      VALUES ($1,$2,$3,'in',$4,'JSON',$5,$6,'changed_by_carrier',$7,FALSE,$8,$8,$9,$10)
+    `, [inId, shipment.id, carrier, source === "poll" ? "booking_status" : "booking_notification", JSON.stringify(raw ?? state),
+        JSON.stringify({ ...next, carrierBookingReference: state.carrierBookingReference || ref || null, feedbacks, changes: diff }),
+        booking.correlation_id, now, carrierRaw ? JSON.stringify(carrierRaw) : null, carrierFormat || ""]);
+    await query(`UPDATE carrier_bookings SET carrier_confirmation=$1, changed_fields=$2,
+        changes_accepted_at=CASE WHEN $3 THEN NULL ELSE changes_accepted_at END, changes_accepted_by=CASE WHEN $3 THEN '' ELSE changes_accepted_by END,
+        carrier_state=$4, responded_at=$5, carrier_state_at=$5, updated_at=$5, is_mock=$6, confirmed_teu=$8 WHERE id=$7`,
+      [JSON.stringify(dcsa), counted.length ? JSON.stringify(counted) : "", counted.length > 0,
+       JSON.stringify({ ...next, ...(feedbacks.length ? { feedbacks } : {}) }), now, !!(simulated || booking.is_mock), booking.id, confirmedTeuOf(dcsa)]);
+    // A change in what the carrier confirmed (fewer units, or all again) moves the space it uses (L4).
+    if (Number(booking.confirmed_teu ?? -1) !== Number(confirmedTeuOf(dcsa) ?? -1)) await recomputeSpacePool(shipment.id);
+    // Its cut-offs fill the containers' empty ones (decision E); accepting the carrier's version sets them all.
+    if (ctx.haulage) await ctx.haulage.fillCutOffs(shipment.id, dcsa, carrier).catch(e => console.error("Cut-offs:", e.message));
+    const text = side => diff.map(d => `${d.label}: ${d[side] || "—"}`).join("; ");
+    await logEvent(shipment.id, "CARRIER_BOOKING_CHANGED", "carrier_booking", text("before"), text("after"),
+      JSON.stringify({ carrier, bookingRef: ref, changes: diff, counted: counted.length > 0, source, ...(feedbacks.length ? { feedback: feedbacks.map(f => f.message) } : {}) }), carrier);
+    await logEntityEvent("carrier_booking", booking.id, "CARRIER_CHANGED", null, booking.status, booking.status, JSON.stringify({ ...next, source, changes: diff }));
+    const [msgRow] = await query("SELECT * FROM edi_messages WHERE id=$1", [inId]);
+    const message = mapEdiMessage(msgRow);
+    broadcast(shipment.id, { type: "new_edi_message", message });
+    const [row] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
+    const updated = mapCarrierBooking(row);
+    broadcast(shipment.id, { type: "booking_status_changed", booking: updated });
+    await ctx.bookingEscalations?.onCarrierState(shipment.id, row).catch(e => console.error("Booking escalation hook:", e.message));
+    if (counted.length) {
+      const said = feedbacks.map(f => `“${f.message}”`).join(" ");
+      await openCarrierTask(booking.id, TASK.changed, `${booking.id}/${inId}`, { shipmentId: shipment.id,
+        title: `${carrier} changed confirmed booking ${ref || shipment.id}`,
+        description: `${carrier} changed the booking after confirming it: ${diff.map(d => `${d.label} ${d.before || "—"} → ${d.after || "—"}`).join("; ")}`
+          + `${said ? `. It said: ${said}` : ""}.\n\nThe shipment still has the sailing it had. On Carrier Booking → Booking & Review, accept `
+          + `${carrier}'s version (the shipment takes it), ask ${carrier} to amend, or escalate.` });
+    } else await closeCarrierTask(booking.id, `${carrier} changed the booking again, within the change rules`);
+    return { changed: true, booking: updated, message };
+  }
+
   // An outbound message to a carrier (update, amendment, cancellation) on the shipment's thread:
   // raw_payload is the DCSA body exactly as sent, parsed_payload CargoDesk's own summary of the request
   // (what the Requested vs Carrier comparison reads) when there is one.
-  async function recordOutbound(shipment, booking, messageType, dcsaBody, summary = null) {
+  // carrier = { payload, format }: what a carrier with its own API actually received (the CarrierBooking API Hub), kept beside
+  // the canonical DCSA body (raw_payload).
+  async function recordOutbound(shipment, booking, messageType, dcsaBody, summary = null, carrier = null) {
     const id = `EDI-${uid()}`;
     await query(`
-      INSERT INTO edi_messages (id, shipment_id, carrier_code, direction, message_type, format, raw_payload, parsed_payload, status, correlation_id, is_mock, created_at)
-      VALUES ($1,$2,$3,'out',$4,'JSON',$5,$6,'sent',$7,FALSE,$8)
+      INSERT INTO edi_messages (id, shipment_id, carrier_code, direction, message_type, format, raw_payload, parsed_payload, status, correlation_id, is_mock, created_at,
+        carrier_payload, carrier_format)
+      VALUES ($1,$2,$3,'out',$4,'JSON',$5,$6,'sent',$7,FALSE,$8,$9,$10)
     `, [id, shipment.id, booking.carrier_code || shipment.carrier_code, messageType, JSON.stringify(dcsaBody), summary ? JSON.stringify(summary) : null,
-        booking.correlation_id, new Date().toISOString()]);
+        booking.correlation_id, new Date().toISOString(), carrier?.payload ? JSON.stringify(carrier.payload) : null, carrier?.format || ""]);
     const [row] = await query("SELECT * FROM edi_messages WHERE id=$1", [id]);
     const message = mapEdiMessage(row);
     broadcast(shipment.id, { type: "new_edi_message", message });
     return message;
   }
 
+  // ─── The CarrierBooking API Hub (2026-11-27, epic TKT-88BNTD; lib/carrier-integrations/extensions.js, cmacgm/) ──────────
+  // A connector with its own carrier API (adapter.prepareBooking) gets the canonical DCSA body plus `hubInputFor`: its
+  // extension's stored values (the booking's on the shipment; each container's on the container, under the DCSA equipment
+  // line the container falls in, counted from 1 in requestedEquipments' order) and the partner code of the customer we book
+  // for (the principal, else the shipper; adapter.partnerIdType names the identifier). DCSA carriers get nothing extra.
+  async function hubInputFor(shipment, adapter, requestPayload) {
+    if (!adapter?.extension) return {};
+    const name = adapter.extension;
+    const booking = extensions.parseStored(shipment.carrier_extensions)[name] || {};
+    const ctrs = await query("SELECT id, container_number, size, type, iso_equipment_code, set_temperature_c, is_shipper_owned, is_non_operating_reefer, reefer_settings, carrier_extensions FROM containers WHERE shipment_id=$1 ORDER BY container_number, id", [shipment.id]);
+    const order = (requestPayload.equipment || []).filter(eq => (eq.count || 0) > 0).map(eq => eq.line);
+    const lines = new Map();
+    for (const c of ctrs) {
+      const index = order.indexOf(equipmentLineOf(c).line) + 1;
+      if (!index) continue;
+      if (!lines.has(index)) lines.set(index, { index, containers: [] });
+      lines.get(index).containers.push({ id: c.id, number: c.container_number || "", value: extensions.parseStored(c.carrier_extensions)[name] || {} });
+    }
+    let behalfOfDefault = "";
+    if (adapter.partnerIdType) {
+      for (const id of [shipment.principal_id, shipment.shipper_id].filter(Boolean)) {
+        const code = (await customerIdentifiers(id)).find(i => String(i.idType || "").trim().toUpperCase() === adapter.partnerIdType.toUpperCase())?.idCode;
+        if (String(code || "").trim()) { behalfOfDefault = String(code).trim(); break; }
+      }
+    }
+    return { booking, lines: [...lines.values()].sort((a, b) => a.index - b.index), behalfOfDefault,
+      bookingForName: shipment.principal_name || shipment.shipper_name || "", emptyPickupOperatorDefault: await pickupTruckerOf(shipment.id) };
+  }
+  // An update with nothing new still goes when it answers the carrier: it asked for an update or amendment (PENDING_UPDATE /
+  // PENDING_AMENDMENT), or it changed the booking since our last request (changed_by_carrier, confirmed_with_changes).
+  async function unchangedSendAllowed(shipment, booking, state) {
+    if (["PENDING_UPDATE", "PENDING_AMENDMENT"].includes(state?.bookingStatus)) return true;
+    const [lastOut] = await query(`SELECT created_at FROM edi_messages WHERE shipment_id=$1 AND direction='out'
+      AND message_type IN ('booking_request','booking_update','booking_amendment') AND correlation_id=$2 ORDER BY created_at DESC LIMIT 1`, [shipment.id, booking.correlation_id]);
+    const [changed] = await query(`SELECT 1 AS x FROM edi_messages WHERE shipment_id=$1 AND direction='in' AND status IN ('changed_by_carrier','confirmed_with_changes')
+      AND created_at > $2 LIMIT 1`, [shipment.id, lastOut?.created_at || ""]);
+    return !!changed;
+  }
+  ctx.unchangedSendAllowed = unchangedSendAllowed;
+  // The booking request that timed out and isn't settled yet (B5, story TKT-CDKTEN): its open failure, "maybe received".
+  async function timedOutRequest(shipmentId) {
+    const [r] = await query(`SELECT * FROM carrier_call_errors WHERE shipment_id=$1 AND area='booking' AND operation='booking-request'
+      AND received='maybe' AND resolved_at IS NULL ORDER BY at DESC LIMIT 1`, [shipmentId]);
+    return r || null;
+  }
+  ctx.timedOutRequest = timedOutRequest;
+  const fmtClock = iso => `${new Date(iso).toISOString().slice(11, 16)} UTC`;
+  // The Pickup service's trucker (its vendor): the empty's operator a carrier's own API asks for when none is stated (H8, the
+  // user's decision 2 of 2026-12-01: filled in from the trucker, still editable; none without a Pickup service).
+  async function pickupTruckerOf(shipmentId) {
+    const [svc] = await query(`SELECT vendor_name FROM shipment_services WHERE shipment_id=$1 AND side='Export' AND service_type='Pickup'
+      AND status<>'Cancelled' ORDER BY created_at LIMIT 1`, [shipmentId]);
+    return String(svc?.vendor_name || "").trim();
+  }
+  // The booking's equipment lines as the request groups them, for the carrier-extension screen (H8, decision 1: one edit per
+  // line): each container's line (1-based, as in requestedEquipments; 0 = not in the request), whether the carrier hauls at
+  // origin (a door, or a place of receipt: then CMA CGM takes no empty pick-up, EPU_ERR), and the Pickup service's trucker.
+  ctx.bookingLinesFor = async shipment => {
+    const requestPayload = await bookingRequestPayload(shipment, {});
+    const order = (requestPayload.equipment || []).filter(eq => (eq.count || 0) > 0).map(eq => eq.line);
+    let originCarrierHaulage = false;
+    try {
+      const integ = shipment.carrier_code ? await carrierIntegrationFor(shipment.carrier_code, "booking") : null;
+      if (integ?.adapter?.buildBookingRequest) {
+        const dcsa = integ.adapter.buildBookingRequest(shipment, { ...requestPayload, ...(await dcsaBookingExtras(shipment)) });
+        originCarrierHaulage = dcsa.receiptTypeAtOrigin === "SD" || (dcsa.shipmentLocations || []).some(l => l.locationTypeCode === "PRE");
+      }
+    } catch { /* the lines still show, with the empty pick-up's fields */ }
+    return { lineOf: c => order.indexOf(equipmentLineOf(c).line) + 1, originCarrierHaulage, pickupTrucker: await pickupTruckerOf(shipment.id) };
+  };
+  // What a connector with no notifications needs to read the booking's state (cmacgm getBookingStatus): the state kept, the
+  // request reference, what the carrier holds (the latest request or update, DCSA), an amendment not answered yet, whether we
+  // asked to cancel, and what the carrier itself received last (its query and body). Cheap for a DCSA carrier, which ignores it.
+  async function hubStatusFor(booking) {
+    const parse = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+    const current = parse(booking.carrier_state) || {};
+    const sent = await query(`SELECT message_type, raw_payload, carrier_payload, status, created_at FROM edi_messages WHERE shipment_id=$1 AND direction='out'
+      AND message_type IN ('booking_request','booking_update','booking_amendment') AND correlation_id=$2 ORDER BY created_at DESC`, [booking.shipment_id, booking.correlation_id]);
+    const live = sent.filter(m => !["withdrawn", "declined"].includes(m.status));
+    const pendingAmendment = booking.last_response_status === "amendment_requested" ? live.find(m => m.message_type === "booking_amendment") : null;
+    const held = live.find(m => m !== pendingAmendment) || null;
+    const request = sent.find(m => m.message_type === "booking_request") || null;
+    const lastCarrier = parse(sent[0]?.carrier_payload);
+    return {
+      current, requestRef: booking.carrier_booking_request_reference || "",
+      requested: parse(held?.raw_payload), amendment: pendingAmendment ? parse(pendingAmendment.raw_payload) : null,
+      cancelRequested: booking.last_response_status === "cancellation_requested" || current.bookingCancellationStatus === "CANCELLATION_RECEIVED",
+      lastSentQuery: lastCarrier?.query || {}, lastSentBody: parse(request?.carrier_payload)?.body || lastCarrier?.body || null,
+      sentAt: request?.created_at || null,
+    };
+  }
+  ctx.hubStatusFor = hubStatusFor;
+
   async function upsertPendingBooking(shipment, correlationId, requestedBy) {
     const now = new Date().toISOString();
     let [existing] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    // A task raised over the earlier request is done: this one replaces it (L1/L2).
+    if (existing) await closeCarrierTask(existing.id, "a new booking request was sent");
     // Any not-yet-Confirmed booking under a since-changed carrier — including one still
     // Pending — gets auto-cancelled and archived (own BKG- id preserved) rather than silently
     // reused here. This used to be the actual still-visible shape of the SHP-Y9E98X bug:
@@ -187,7 +498,7 @@ module.exports = function ediRoutes(app, ctx) {
           carrier_code=$2, requested_at=$3, requested_by=$4, responded_at=NULL,
           cancelled_at=NULL, cancelled_by='', cancel_reason='',
           carrier_booking_request_reference='', carrier_state='', carrier_state_at=NULL, events_synced_at=NULL,
-          decided_at=NULL, changed_fields='', requested_eta=$7, carrier_confirmation='', changes_accepted_at=NULL, changes_accepted_by='',
+          decided_at=NULL, changed_fields='', requested_eta=$7, carrier_confirmation='', changes_accepted_at=NULL, changes_accepted_by='', drift='', confirmed_teu=NULL,
           updated_at=$5 WHERE id=$6
       `, [correlationId, shipment.carrier_code, now, requestedBy, now, existing.id, String(shipment.eta || "").slice(0, 10)]);
       const [fresh] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [existing.id]);
@@ -202,6 +513,14 @@ module.exports = function ediRoutes(app, ctx) {
     return fresh;
   }
 
+  // The port of loading and of discharge the carrier is booked for (B2, TKT-IP745Z, 2026-11-24): the first SEA leg's POL
+  // and the last SEA leg's POD — the same sea-leg test as syncShipmentFromLegs and the carrier offices (portsOf); the
+  // shipment's own pol/pod only when it has no sea leg yet.
+  async function seaPortsOf(shipment) {
+    const { pol, pod } = await seaRouteFor(query, shipment); // lib/sea-route.js, shared with the SI, VGM and House B/L
+    return { pol, pod };
+  }
+
   // The booking-request payload — the conveyance, equipment, DG, reefer, contract, parties and
   // compliance data every booking request carries, simulated or real. Shared by Send Booking
   // Request and Send Update to Carrier (TKT-KG4E49, 2026-10-09), so an update can never describe
@@ -212,13 +531,20 @@ module.exports = function ediRoutes(app, ctx) {
     // same "40HC"/"20GP" convention used everywhere else in this app) rather than listed
     // per-container — a carrier booking request states quantities per equipment type, not
     // individual container numbers (those aren't assigned until the carrier responds).
+    // The same columns equipmentLineOf reads in dcsaBookingExtras (SELECT *): the lines must come out the same in both.
     const containerRows = await query(
-      "SELECT id, size, type, iso_equipment_code, gross_weight_kg, volume_cbm, is_dg, dg_class, set_temperature_c FROM containers WHERE shipment_id=$1", [shipment.id]
+      `SELECT id, container_number, size, type, iso_equipment_code, gross_weight_kg, volume_cbm, is_dg, dg_class, set_temperature_c,
+         is_shipper_owned, tare_weight_kg, is_non_operating_reefer, reefer_settings FROM containers WHERE shipment_id=$1`, [shipment.id]
     );
+    // One line per ISO code and, for a reefer, set point (equipmentLineOf: B1, B4); `line` ties the dangerous goods to it. A
+    // non-operating reefer, a reefer's other settings and a shipper-owned container are their own lines (F3/F4, 2026-11-25).
     const equipmentByType = {};
     for (const c of containerRows) {
-      const key = c.iso_equipment_code || `${c.size}${c.type}`;
-      const entry = equipmentByType[key] || (equipmentByType[key] = { type: key, count: 0, totalWeightKg: 0, totalVolumeCbm: 0 });
+      const { iso, setTemperatureC, line, nor, soc, reeferSettings } = equipmentLineOf(c);
+      const entry = equipmentByType[line] || (equipmentByType[line] = { type: iso, line, ...(setTemperatureC !== null ? { setTemperatureC } : {}),
+        ...(nor ? { nonOperatingReefer: true } : {}), ...(reeferSettings ? { reeferSettings } : {}),
+        ...(soc ? { shipperOwned: { containerNumber: c.container_number || "", tareWeightKg: c.tare_weight_kg ?? null } } : {}),
+        count: 0, totalWeightKg: 0, totalVolumeCbm: 0 });
       entry.count += 1;
       entry.totalWeightKg += c.gross_weight_kg || 0;
       entry.totalVolumeCbm += c.volume_cbm || 0;
@@ -247,24 +573,25 @@ module.exports = function ediRoutes(app, ctx) {
       const classes = new Set(packClasses);
       if (c.dg_class) classes.add(c.dg_class);
       classes.delete('');
-      const key = c.iso_equipment_code || `${c.size}${c.type}`;
+      const key = equipmentLineOf(c).iso;
       const entry = dgByType[key] || (dgByType[key] = { type: key, dgClass: [...classes].join('/'), count: 0 });
       entry.count += 1;
     }
 
-    // Reefer set-point declaration — a carrier can't hold a 20RF/40RF booking without knowing
-    // the required temperature, and different reefer containers on the same shipment can carry
-    // different cargo (and so different set points), so this groups by type+temperature rather
-    // than collapsing every reefer container into one line the way equipment/DG do.
+    // Reefer set-point declaration — a carrier can't hold a reefer booking without knowing the required temperature, and
+    // different reefer containers on the same shipment can carry different cargo (and so different set points). A reefer
+    // is told by its ISO code (type group R), not by CargoDesk's type 'RF' (B1: a 40RH, 45R1, used to go without one);
+    // the set point itself goes on its own equipment line above.
     const reeferByKey = {};
     for (const c of containerRows) {
-      if (c.type !== 'RF' || c.set_temperature_c == null) continue;
-      // Keyed like the equipment lines above (the ISO code), so the booking puts the set point on its line.
-      const type = c.iso_equipment_code || `${c.size}${c.type}`;
-      const key = `${type}_${c.set_temperature_c}`;
-      const entry = reeferByKey[key] || (reeferByKey[key] = { type, setTemperatureC: c.set_temperature_c, count: 0 });
+      const { iso, setTemperatureC, line } = equipmentLineOf(c);
+      if (setTemperatureC === null) continue;
+      const entry = reeferByKey[line] || (reeferByKey[line] = { type: iso, setTemperatureC, count: 0 });
       entry.count += 1;
     }
+    // The ports the vessel loads and discharges at (B2, TKT-IP745Z): the first and last SEA leg's, not the shipment's
+    // pol/pod, which are the route's first and last leg (a pick-up town before a Pick-up leg).
+    const { pol, pod } = await seaPortsOf(shipment);
 
     // Same lookup importContractRates already uses to find the rate set that priced this
     // shipment (server.js) — reused rather than reinvented. null for SPOT/manual-contract
@@ -315,7 +642,7 @@ module.exports = function ediRoutes(app, ctx) {
     const quotationReference = await ctx.spotOffers.quotationReferenceFor(shipment);
 
     const requestPayload = {
-      pol: shipment.pol, pod: shipment.pod,
+      pol, pod,
       carrierCode: shipment.carrier_code,
       etd: shipment.etd || null,
       vessel: shipment.vessel || null, voyage: shipment.voyage || null,
@@ -362,6 +689,39 @@ module.exports = function ediRoutes(app, ctx) {
       && !!shipment.commodity_code;
     const commodityDescription = (isFak && cargoDescriptions.length ? cargoDescriptions.join("; ")
       : commodity?.description || cargoDescriptions[0] || "").slice(0, 550);
+    // Each equipment line says what ITS containers carry (send audit, 2026-11-24): the HS codes of those containers, and on a
+    // FAK shipment their own cargo descriptions. Every line used to carry every container's codes and descriptions, so a dry
+    // box of canned fish and a reefer of frozen fish both read as both. keyed by equipmentLineOf(c).line.
+    // F5 (2026-11-25): each line also says its volume (the containers' cbm), and from the containers' packages their Schedule B
+    // numbers (a national commodity code) and whether an export licence is needed (the AES licence type: License Required →
+    // needed, with its number; NLR or a License Exception → not needed). Only what's stated goes.
+    const packs = ctrs.length ? await query(`SELECT container_id, schedule_b_number, license_type, license_value FROM container_packages
+      WHERE container_id = ANY($1)`, [ctrs.map(c => c.id)]) : [];
+    const packsOf = id => packs.filter(p => p.container_id === id);
+    const commodityByLine = {};
+    for (const c of ctrs) {
+      const e = commodityByLine[equipmentLineOf(c).line] ||= { descriptions: new Set(), hsCodes: new Set(), volume: 0, scheduleB: new Set(), licences: [] };
+      const d = String(c.cargo_description || "").trim(), hs = String(c.hs_code || "").replace(/\D/g, "");
+      if (d) e.descriptions.add(d);
+      if (hs.length >= 6) e.hsCodes.add(hs.slice(0, 12));
+      if (Number(c.volume_cbm) > 0) e.volume += Number(c.volume_cbm);
+      for (const p of packsOf(c.id)) {
+        const sb = String(p.schedule_b_number || "").replace(/\D/g, "");
+        if (sb.length >= 6) e.scheduleB.add(sb.slice(0, 16));
+        if (p.license_type) e.licences.push({ type: p.license_type, value: String(p.license_value || "").trim() });
+      }
+    }
+    const licenceWarnings = [];
+    for (const [line, e] of Object.entries(commodityByLine)) {
+      const required = e.licences.filter(l => l.type === "License Required");
+      const refs = [...new Set(required.map(l => l.value).filter(Boolean))];
+      if (refs.length > 1) licenceWarnings.push(`${line}: export licences ${refs.join(", ")} on one equipment line; the booking can carry one, ${refs[0]} goes`);
+      const exportLicence = required.length ? { isRequired: true, ...(refs[0] ? { reference: refs[0].slice(0, 35) } : {}) }
+        : e.licences.length ? { isRequired: false } : null;
+      commodityByLine[line] = { description: (isFak && e.descriptions.size ? [...e.descriptions].join("; ") : commodityDescription).slice(0, 550),
+        hsCodes: [...e.hsCodes], ...(e.volume > 0 ? { volumeCbm: Math.round(e.volume * 1000) / 1000 } : {}),
+        ...(e.scheduleB.size ? { scheduleB: [...e.scheduleB] } : {}), ...(exportLicence ? { exportLicence } : {}) };
+    }
     // Dangerous goods (2026-10-29: the booking audit found the request carried none): each DG container —
     // flagged itself, or holding a DG package — with its UN number, proper shipping name, class, weight and
     // packages, on its equipment line (the ISO code), and the company's DG emergency contact. What's missing
@@ -370,20 +730,45 @@ module.exports = function ediRoutes(app, ctx) {
       WHERE c.shipment_id=$1 AND cp.is_dg=TRUE`, [shipment.id])).map(r => r.container_id));
     const dgMissing = [];
     const dangerousGoods = [];
+    const dgWarnings = [];
+    const nameOf = c => `container ${c.container_number || `${c.size}' ${c.type}`}`;
     for (const c of ctrs.filter(x => x.is_dg || dgPacks.has(x.id))) {
       const un = String(c.dg_un_number || "").trim().replace(/^UN\s*/i, ""), psn = String(c.dg_proper_shipping_name || "").trim();
+      // The nine yes/no facts DCSA requires (B3, TKT-L1QKHY): stated on the container, never sent as a guessed "no".
+      const facts = c.is_dg ? dgFacts.missingFacts(c.dg_details) : [];
       const gaps = [!/^\d{4}$/.test(un) && "UN number", !psn && "proper shipping name", !c.dg_class && "IMO class",
-        !(Number(c.gross_weight_kg) > 0) && "gross weight"].filter(Boolean);
-      if (gaps.length) { dgMissing.push(`container ${c.container_number || `${c.size}' ${c.type}`} (dangerous goods${c.is_dg ? "" : " in its packages: mark it Dangerous Goods"}): ${gaps.join(", ")}`); continue; }
-      dangerousGoods.push({ type: c.iso_equipment_code || `${c.size}${c.type}`, UNNumber: un, properShippingName: psn, imoClass: String(c.dg_class).trim(),
+        !(Number(c.gross_weight_kg) > 0) && "gross weight", facts.length && `a yes or no for ${facts.join(", ")}`].filter(Boolean);
+      if (gaps.length) { dgMissing.push(`${nameOf(c)} (dangerous goods${c.is_dg ? "" : " in its packages: mark it Dangerous Goods"}): ${gaps.join(", ")}`); continue; }
+      const soft = dgFacts.warnings(c.dg_details, { imoClass: c.dg_class, properShippingName: psn });
+      if (soft.length) dgWarnings.push(`${nameOf(c)} (UN ${un}) has no ${soft.join(", ")}`);
+      const { iso, line } = equipmentLineOf(c);
+      dangerousGoods.push({ type: iso, line, UNNumber: un, properShippingName: psn, imoClass: String(c.dg_class).trim(),
         grossWeightKg: Number(c.gross_weight_kg), packages: Number(c.number_of_packages) || 0, packageCode: c.package_code || "",
-        packageDescription: c.package_description || "", hsCode: String(c.hs_code || "").replace(/\D/g, "") });
+        packageDescription: c.package_description || "", hsCode: String(c.hs_code || "").replace(/\D/g, ""), dcsa: dgFacts.dcsaFields(c.dg_details) });
+    }
+    // A reefer with no set temperature goes without one (absent, not made up): the carrier will ask, unless it goes as a dry
+    // box (non-operating, F3, 2026-11-25), which needs none.
+    const reeferWarnings = ctrs.filter(c => isReeferIso(equipmentLineOf(c).iso) && !equipmentLineOf(c).nor && equipmentLineOf(c).setTemperatureC === null)
+      .map(c => `${nameOf(c)} is a reefer (${equipmentLineOf(c).iso}) with no set temperature (or mark it non-operating, to go as a dry box)`);
+    // What DCSA requires of the equipment and isn't there (F3/F4, 2026-11-25), said before anything is sent, like the DG gaps:
+    // a shipper-owned container's tare weight (TareWeight: "In case of Shipper Owned Containers (SOC) this is a required
+    // property"), and an operating reefer's set point when it has other settings (ActiveReeferSettings requires
+    // temperatureSetpoint; the settings would otherwise be lost).
+    const equipmentMissing = [];
+    for (const c of ctrs) {
+      const l = equipmentLineOf(c);
+      if (l.soc && !(Number(c.tare_weight_kg) > 0)) equipmentMissing.push(`${nameOf(c)} is shipper-owned: add its tare weight (Cargo → the container)`);
+      if (isReeferIso(l.iso) && !l.nor && reeferSettingsRules.needsSetPoint(c.reefer_settings, c.set_temperature_c))
+        equipmentMissing.push(`${nameOf(c)} has reefer settings but no set temperature: add it (DCSA sends a reefer's settings only with its set point)`);
     }
     // The emergency contact is the shipment's shipper's own (2026-10-29, the user's call): the shipper knows the
     // goods. No fallback — not the forwarder's, not a hotline.
-    const shipperRow = dangerousGoods.length && shipment.shipper_id ? await getCustomerRow(shipment.shipper_id).catch(() => null) : null;
+    // Asked for whenever the shipment carries dangerous goods, even while every DG container still has gaps of its own, so
+    // one refusal names everything to add.
+    const anyDg = ctrs.some(x => x.is_dg || dgPacks.has(x.id));
+    const shipperRow = anyDg && shipment.shipper_id ? await getCustomerRow(shipment.shipper_id).catch(() => null) : null;
     const dgEmergencyContact = shipperRow?.dgEmergencyContact || null;
-    if (dangerousGoods.length && !dgEmergencyContact) dgMissing.push(shipperRow
+    if (anyDg && !dgEmergencyContact) dgMissing.push(shipperRow
       ? `the shipper's dangerous goods emergency contact: add a name and a 24-hour phone to ${shipperRow.companyName}'s customer profile`
       : "a shipper with a dangerous goods emergency contact on its customer profile");
     const loop = await shipmentLoopCode(shipment.id).catch(() => "");
@@ -395,25 +780,51 @@ module.exports = function ediRoutes(app, ctx) {
     const legs = await query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order, created_at", [shipment.id]);
     const { pickUp, delivery } = doorLegs(legs);
     const doorMissing = [];
+    const doorWarnings = [];
     const [nvocc] = pickUp ? await query("SELECT 1 FROM shipment_parties WHERE shipment_id=$1 AND role='NVOCC'", [shipment.id]) : [];
     const doorOf = async (leg, side) => {
       if (!leg) return null;
       const origin = side === "origin";
-      const what = origin ? "the carrier's pick-up at the shipper's door" : "the carrier's delivery to the consignee's door";
-      const id = origin ? shipment.shipper_id : shipment.consignee_id;
+      const end = origin ? "pol" : "pod";
+      // Who is at the door (the user's P2 option A, 2026-11-25): the leg's "Pick up at" / "Deliver at" customer when one is
+      // named (a supplier's warehouse, a 3PL), else the shipper / the consignee as before.
+      const named = String(leg[`${end}_customer_id`] || "").trim();
+      const partyId = origin ? shipment.shipper_id : shipment.consignee_id;
+      const id = named || partyId;
+      const atParty = !named || named === partyId;
+      const pickUpAt = origin ? "Pick up at" : "Deliver at";
+      const what = !atParty ? `the carrier's ${origin ? "pick-up at" : "delivery to"} ${leg[`${end}_customer_name`] || "the door"}`
+        : origin ? "the carrier's pick-up at the shipper's door" : "the carrier's delivery to the consignee's door";
       const profile = id ? await getCustomerRow(id).catch(() => null) : null;
       if (!profile) {
-        doorMissing.push(`${what}: choose the ${origin ? "shipper" : "consignee"} from Master Data → Customers (${(origin ? shipment.shipper_name : shipment.consignee_name) || "none is set"}), so the carrier gets its address`);
+        doorMissing.push(!atParty
+          ? `${what}: that customer profile no longer exists; choose another in "${pickUpAt}" on the leg (Contracts & Schedules)`
+          : `${what}: choose the ${origin ? "shipper" : "consignee"} from Master Data → Customers (${(origin ? shipment.shipper_name : shipment.consignee_name) || "none is set"}), or name the door in "${pickUpAt}" on the leg (Contracts & Schedules), so the carrier gets its address`);
         return null;
       }
       const point = doorPoint(leg, side);
+      // The leg's place against the address sent (P2): another country is refused, since the carrier would be sent two
+      // places at once (name the right door in "Pick up at" / "Deliver at"); another town is only said, since a UN/LOCODE
+      // often names the nearest town.
+      const registry = point.code ? (await query("SELECT name FROM port_locations WHERE unlocode=$1", [point.code]))[0] || null : null;
+      const check = doorPlaceCheck(profile, point, registry, side);
+      if (check?.kind === "country") {
+        doorMissing.push(`${what}: ${check.text}. Name the door's customer in "${pickUpAt}" on the leg, or correct the leg's place (Contracts & Schedules)`);
+        return null;
+      }
+      if (check) doorWarnings.push(`${what}: ${check.text}`);
       const gaps = point.gps ? (point.latitude != null && point.longitude != null ? [] : ["GPS coordinates on the leg"]) : addressGaps(profile);
       if (gaps.length) doorMissing.push(point.gps ? `${what}: add the GPS coordinates to the leg (Contracts & Schedules)`
         : `${what}: add the ${gaps.join(", ")} to ${profile.companyName}'s address (Master Data → Customers)`);
       const contact = doorContact(profile, await customerContacts(profile.id));
-      if (!contact) doorMissing.push(`${what}: add a contact with a phone or e-mail to ${profile.companyName}'s customer profile`);
-      if (gaps.length || !contact) return null;
-      const door = { location: doorLocation(profile, point), contact, partyAddress: dcsaAddress(profile), detailsOnParty: origin ? !nvocc : true };
+      // At the shipper's or the consignee's own door its contact goes on the party, so one is required. At a door of someone
+      // else's, DCSA Booking 2.0 has no contact on a place: the carrier gets that company's name and address on the place of
+      // receipt / delivery and the positioning, and calls the shipper / consignee party (its own profile's contact).
+      if (!contact && atParty) doorMissing.push(`${what}: add a contact with a phone or e-mail to ${profile.companyName}'s customer profile`);
+      if (gaps.length || (!contact && atParty)) return null;
+      const door = { location: doorLocation(profile, point), contact, partyAddress: dcsaAddress(profile),
+        detailsOnParty: atParty && (origin ? !nvocc : true),
+        customerId: profile.id, customerName: profile.companyName, atParty };
       if (origin) {
         // When the containers are to be at the door: the Loading service's planned time per container, the earliest per
         // equipment line, in the door's own time zone. No Loading plan with a time: no date is sent (none is made up).
@@ -427,6 +838,12 @@ module.exports = function ediRoutes(app, ctx) {
     };
     const originDoor = await doorOf(pickUp, "origin");
     const destinationDoor = await doorOf(delivery, "destination");
+    // The carrier's pick-up or delivery at an inland terminal, container yard or CFS (P1, 2026-11-24): its place goes as the
+    // place of receipt (PRE) or of delivery (PDE), receipt and delivery staying CY. It used to send nothing: port to port.
+    const places = carrierPlaceLegs(legs);
+    const registryName = async code => (await query("SELECT name FROM port_locations WHERE unlocode=$1", [String(code || "").toUpperCase()]))[0]?.name || "";
+    const originPlace = !pickUp && places.pickUp ? placeLocation(places.pickUp, "origin", await registryName(places.pickUp.pol)) : null;
+    const destinationPlace = !delivery && places.delivery ? placeLocation(places.delivery, "destination", await registryName(places.delivery.pod)) : null;
     // The payment terms (CPI, the office split, §8.52): freight, origin and destination charges. Saved, or as shown before
     // they are (D1: the freight from Freight Terms, the rest from the Incoterm), which is exactly what the send then saves
     // (audit B, 2026-11-24: the request is built and checked before anything is saved).
@@ -461,6 +878,89 @@ module.exports = function ediRoutes(app, ctx) {
     const shipperDetails = await partyOf(nvoccRow?.customer_id || shipment.shipper_id);
     const consigneeDetails = await partyOf(shipment.consignee_id);
 
+    // The booking's other parties (F1, 2026-11-25), by DCSA party function: N1 the shipment's notify party, N2 its Also Notify
+    // Party, NAC the named account of the Central contract the booking names (DCSA "Named Account Customer": the customer
+    // whose cargo may move on our contract). The service contract owner is NOT the named account: DCSA defines it as the
+    // party that signed the contract with the carrier, which waits for the user's call (mockup).
+    const otherParties = [];
+    const addOther = async (partyFunction, customerId, name) => {
+      const n = String(name || "").trim();
+      if (!n) return;
+      otherParties.push({ partyFunction, name: n, details: await partyOf(customerId) });
+    };
+    await addOther("N1", shipment.notify_id, shipment.notify_name);
+    const [alsoNotify] = await query("SELECT customer_id, customer_name FROM shipment_parties WHERE shipment_id=$1 AND role='Also Notify Party'", [shipment.id]);
+    if (alsoNotify) await addOther("N2", alsoNotify.customer_id, alsoNotify.customer_name);
+    let contractRow = null;
+    if (shipment.contract_type === "Central" && shipment.contract_id) {
+      [contractRow] = await query("SELECT named_account_id, named_account, signed_by_branch_id, signed_by_name FROM contracts WHERE id=$1", [shipment.contract_id]);
+      if (contractRow?.named_account) await addOther("NAC", contractRow.named_account_id, contractRow.named_account);
+    }
+    // The service contract owner (F1, question 15 approved B, 2026-11-25): "the party signing the service contract with the
+    // carrier". A Central contract: the legal entity on its "Signed by", else the booking agent's (the legal entity behind the
+    // export office). A Customer Own contract: the customer, the principal. Only when the booking names a contract number
+    // (a SPOT quotation, or a Pending contract, has none); no legal entity known → none (never an office's name).
+    let serviceContractOwner = null;
+    if (shipment.contract_type === "Central") {
+      const name = contractRow?.signed_by_name || agent?.branch_name || "";
+      if (name) serviceContractOwner = { name };
+    } else if (shipment.contract_type === "Customer Own" && shipment.principal_name) {
+      serviceContractOwner = { name: shipment.principal_name, details: await partyOf(shipment.principal_id) };
+    }
+    // The booking request options' party fields (F1, question 13): the shipper's and the consignee's purchase orders. And who
+    // receives the original B/L (issueTo): us, the booking agent's legal entity, when the booking asks for a bill of lading. The
+    // booking names the party only: its eBL platform can't go here (sendToPlatform applies only when isElectronic=true, which
+    // Booking 2.0.4 has no field for); the Shipping Instructions carry it.
+    const optionParties = requestOptions.partyFields(shipment.booking_request_options);
+    const askedBol = requestOptions.dcsaFields(shipment.booking_request_options).transportDocumentTypeCode === "BOL";
+    const issueTo = askedBol && agent?.branch_name ? { name: agent.branch_name } : null;
+
+    // The empty pick-up the trucker plans (F3, question 14 approved: derived, never typed twice): the Pickup service's
+    // empty-pick-up stop, its depot and planned time, per equipment line: DCSA originEmptyContainerPickup ("applicable to all
+    // receipt types"). Only when every container of the line has the same depot; the time is the earliest planned one, in the
+    // depot's own time zone. A depot with an SMDG or BIC code goes as a facility, else by its name and UN/LOCODE.
+    const emptyPickupByLine = {};
+    const [pickupService] = await query(`SELECT id FROM shipment_services WHERE shipment_id=$1 AND side='Export' AND service_type='Pickup'
+      AND status<>'Cancelled' ORDER BY created_at LIMIT 1`, [shipment.id]);
+    const plan = pickupService && ctx.haulage ? await ctx.haulage.planFor(shipment.id, pickupService.id).catch(() => null) : null;
+    if (plan) {
+      const byLine = {};
+      for (const c of ctrs) {
+        const pc = plan.containers.find(x => x.id === c.id);
+        const stop = (pc?.stops || plan.stops || []).find(s => s.purpose === "EMPTY_PICKUP");
+        const place = stop?.place;
+        const code = String(place?.code || "").trim().toUpperCase(), list = String(place?.codeList || (place?.source === "smdg" ? "SMDG" : "")).toUpperCase();
+        const unlocode = String(stop?.unlocode || place?.unlocode || "").toUpperCase();
+        const location = place?.kind === "facility" && (unlocode || code)
+          ? { ...(place.name ? { locationName: String(place.name).slice(0, 100) } : {}),
+              ...(code && code.length <= 6 && ["SMDG", "BIC"].includes(list) ? { facility: { facilityCode: code, facilityCodeListProvider: list } } : {}),
+              ...(/^[A-Z]{2}[A-Z2-9]{3}$/.test(unlocode) ? { UNLocationCode: unlocode } : {}) }
+          : null;
+        const at = stop && pc?.times?.[stop.id]?.plannedIn ? localDateTime(pc.times[stop.id].plannedIn, stop.timezone) : null;
+        (byLine[equipmentLineOf(c).line] ||= []).push({ location: location && (location.facility || location.UNLocationCode) ? location : null, at });
+      }
+      for (const [line, list] of Object.entries(byLine)) {
+        const keys = new Set(list.map(x => JSON.stringify(x.location)));
+        if (keys.size !== 1 || !list[0].location) continue;
+        const times = list.map(x => x.at).filter(Boolean).sort();
+        emptyPickupByLine[line] = { depotReleaseLocation: list[0].location, ...(times.length ? { dateTime: times[0] } : {}) };
+      }
+    }
+
+    // F2 (2026-11-25): how the carrier's own pre- and on-carriage moves (the carrier's haulage legs' "Movement by") and when the
+    // goods are handed to it at an inland place of receipt (its Pick-up leg's date). Merchant's haulage is ours: nothing goes.
+    const CARRIAGE_MODE = { Truck: "TRUCK", Rail: "RAIL", Barge: "BARGE" };
+    const chPickUp = legs.find(l => l.leg_type === "Pick-up" && l.movement_type === "Carrier's Haulage") || null;
+    const chDelivery = legs.find(l => l.leg_type === "Delivery" && l.movement_type === "Carrier's Haulage") || null;
+    const preCarriageMode = CARRIAGE_MODE[chPickUp?.movement_by] || "";
+    const onCarriageMode = CARRIAGE_MODE[chDelivery?.movement_by] || "";
+    const departureFromReceipt = (originDoor || originPlace) && /^\d{4}-\d{2}-\d{2}/.test(String(chPickUp?.etd || "")) ? String(chPickUp.etd).slice(0, 10) : "";
+    // The carrier's routing for the sailing picked from its Commercial Schedules (routingReference, kept on the saved sailing):
+    // the latest saved sailing of this carrier that has one.
+    const [routed] = await query(`SELECT routing_reference FROM shipment_schedules WHERE shipment_id=$1 AND COALESCE(routing_reference,'')<>''
+      AND (COALESCE(carrier,'')='' OR carrier=$2) ORDER BY saved_at DESC LIMIT 1`, [shipment.id, shipment.carrier_code || ""]);
+    const routingReference = routed?.routing_reference || "";
+
     // What the carrier may hold against the request, said when it's sent but never refused (TKT-JV1SF2 point 4): no
     // customer number of ours for the export office's legal entity at this carrier, no contact at the booking agent.
     const agentName = agent?.branch_name || agent?.office_name || "";
@@ -470,6 +970,16 @@ module.exports = function ediRoutes(app, ctx) {
       bookingWarnings.push(`no customer number of ${agentName} at ${shipment.carrier_code} (Master Data → Carriers → ${shipment.carrier_code} → Our account numbers), so the carrier may not know who is booking`);
     if (agentName && !agentContact.email && !agentContact.phone)
       bookingWarnings.push(`no e-mail or phone for ${agentName} (its legal entity, or the export office's mail settings), so the carrier has no one to contact at the booking agent`);
+    // What an IMDG declaration or a reefer booking normally carries and this one doesn't (2026-11-24, TKT-L1QKHY / TKT-E3DBCA).
+    bookingWarnings.push(...dgWarnings, ...reeferWarnings, ...doorWarnings, ...licenceWarnings);
+    if (routingReference && requestOptions.optionsOf(shipment.booking_request_options).arrivalFrom)
+      bookingWarnings.push(`the arrival window (Carrier Booking → Details) isn't sent: the sailing was picked from ${shipment.carrier_code}'s schedules with a routing reference, and DCSA doesn't allow both`);
+    // A door of someone else's ("Pick up at" / "Deliver at"): DCSA has no contact on a place, so the carrier's only person to
+    // call is the shipper's or the consignee's own contact on the party.
+    if (originDoor && !originDoor.atParty && !shipperDetails?.contact)
+      bookingWarnings.push(`the carrier's pick-up at ${originDoor.customerName}: DCSA sends no contact for a place, and the shipper's customer profile has none, so the carrier has no one to call about the pick-up`);
+    if (destinationDoor && !destinationDoor.atParty && !consigneeDetails?.contact)
+      bookingWarnings.push(`the carrier's delivery to ${destinationDoor.customerName}: DCSA sends no contact for a place, and the consignee's customer profile has none, so the carrier has no one to call about the delivery`);
     return {
       paymentTerms,
       movementType: shipment.movement_type || "FCL",
@@ -478,12 +988,16 @@ module.exports = function ediRoutes(app, ctx) {
       bookingAgent: agentName ? { name: agentName, contact: agentContact, identifyingCodes: carrier.identifyingCodes } : null,
       carrierBookingOffice: carrier.bookingOffice,
       invoicePayableAt: carrier.payableAt || "",
-      commodityDescription,
+      commodityDescription, commodityByLine,
       hsCodes: [...new Set(ctrs.map(c => c.hs_code).filter(Boolean))],
       ...(loop ? { service: loop } : {}),
       dangerousGoods, dgEmergencyContact, dgMissing,
-      originDoor, destinationDoor, doorMissing,
-      shipperDetails, consigneeDetails, bookingWarnings,
+      originDoor, destinationDoor, doorMissing, originPlace, destinationPlace,
+      shipperDetails, consigneeDetails, bookingWarnings, otherParties, equipmentMissing,
+      ...(serviceContractOwner ? { serviceContractOwner } : {}), ...(issueTo ? { issueTo } : {}), emptyPickupByLine,
+      shipperPurchaseOrders: optionParties.shipperPurchaseOrders, consigneePurchaseOrders: optionParties.consigneePurchaseOrders,
+      ...(preCarriageMode ? { preCarriageMode } : {}), ...(onCarriageMode ? { onCarriageMode } : {}),
+      ...(departureFromReceipt ? { departureFromReceipt } : {}), ...(routingReference ? { routingReference } : {}),
       // The transport document and loading (TKT-JV1SF2 point 5): what's stated on Carrier Booking → Details, nothing else.
       requestOptionFields: requestOptions.dcsaFields(shipment.booking_request_options),
     };
@@ -494,12 +1008,40 @@ module.exports = function ediRoutes(app, ctx) {
   // fields; who may is whoever may change the payment terms (the export side's OCC/BK, admins, operators). Locked on a
   // Completed or Cancelled shipment (server.js shipmentStatusLock). A change is logged in History; it goes with the next
   // booking request, update or amendment.
+  // What the card shows beside the options (F1–F3, 2026-11-25): what the booking's parties and the Shipping Instructions carry
+  // from them, the empty pick-up the Pickup plan gives, the eBL platforms DCSA allows, and who "us" is.
+  async function optionsView(shipment, options, canEdit) {
+    const extras = await dcsaBookingExtras(shipment).catch(() => null);
+    const party = optionsOfParties(options);
+    const [office] = shipment.emo_office_id ? await query(
+      "SELECT b.name AS branch_name FROM offices o LEFT JOIN branches b ON b.id = o.branch_id WHERE o.id=$1", [shipment.emo_office_id]) : [];
+    const ourEntity = office?.branch_name || "";
+    const dcsa = requestOptions.dcsaFields(options);
+    const bol = requestOptions.siDocumentType(options, shipment.master_bl_release_type) === "BOL";
+    return {
+      options, dcsa, canEdit, portOfLoading: (await seaPortsOf(shipment)).pol, ourEntity,
+      platforms: codes.EBL_SEND_TO_PLATFORM.map(x => [x.code, x.label]),
+      parties: {
+        ...(party.shipperPurchaseOrders.length ? { shipper: { purchaseOrderReferences: party.shipperPurchaseOrders } } : {}),
+        ...(party.consigneePurchaseOrders.length ? { consignee: { purchaseOrderReferences: party.consigneePurchaseOrders } } : {}),
+        ...(dcsa.transportDocumentTypeCode === "BOL" && ourEntity ? { issueTo: { partyName: ourEntity } } : {}),
+      },
+      shippingInstructions: party.ebl && bol && ourEntity ? { isElectronic: true, issueTo: { partyName: ourEntity, sendToPlatform: party.ebl.platform,
+        identifyingCodes: [{ codeListProvider: party.ebl.platform, partyCode: party.ebl.partyCode }] } } : null,
+      eblProblem: party.ebl && !bol ? "the document is a sea waybill: an eBL platform applies only to a bill of lading" : party.ebl && !ourEntity ? "no legal entity behind the export office to issue it to" : "",
+      emptyPickups: Object.entries(extras?.emptyPickupByLine || {}).map(([line, e]) => ({ line, place: e.depotReleaseLocation?.locationName || e.depotReleaseLocation?.UNLocationCode || "",
+        facility: e.depotReleaseLocation?.facility?.facilityCode || "", dateTime: e.dateTime || "" })),
+      arrivalDropped: !!(extras?.routingReference && options.arrivalFrom),
+    };
+  }
+  const optionsOfParties = o => requestOptions.partyFields(o);
+
   app.get("/api/shipments/:id/booking-request-options", auth(), async (req, res) => {
     const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
     if (!shipment) return err(res, "Shipment not found", 404);
     const options = requestOptions.optionsOf(shipment.booking_request_options);
     const canEdit = ctx.officeSplit ? !!(await ctx.officeSplit.mayEdit(req.user, req, shipment)) : false;
-    ok(res, { options, dcsa: requestOptions.dcsaFields(options), canEdit, portOfLoading: shipment.pol || "" });
+    ok(res, await optionsView(shipment, options, canEdit));
   });
 
   app.put("/api/shipments/:id/booking-request-options", auth(), async (req, res) => {
@@ -517,7 +1059,8 @@ module.exports = function ediRoutes(app, ctx) {
         JSON.stringify(requestOptions.dcsaFields(r.options)), JSON.stringify({ reason: "Transport document and loading, for the booking request" }),
         req.user?.name || req.user?.email || "");
     }
-    ok(res, { options: r.options, dcsa: requestOptions.dcsaFields(r.options), canEdit: true, portOfLoading: shipment.pol || "" });
+    const [fresh] = await query("SELECT * FROM shipments WHERE id=$1", [shipment.id]);
+    ok(res, await optionsView(fresh || shipment, r.options, true));
   });
 
   // A customer's identifiers (Master Data → Customers → Identifiers), from the Customer Service when it owns them.
@@ -545,6 +1088,8 @@ module.exports = function ediRoutes(app, ctx) {
       carrierHaulage: true, gps: (side === "origin" ? leg.pol_loc_type : leg.pod_loc_type) === "GPS Coordinates",
       location: door?.location || null, contact: door?.contact || null, partyAddress: door?.partyAddress || null,
       detailsOnParty: !!door?.detailsOnParty, positioning: door?.positioningByType || {},
+      // Whose door it is (P2, 2026-11-25): the leg's "Pick up at" / "Deliver at" customer, else the shipper / consignee.
+      customerId: door?.customerId || "", customerName: door?.customerName || "", atParty: door ? !!door.atParty : true,
     } : null);
     ok(res, { origin: view(extras.originDoor, pickUp, "origin"), destination: view(extras.destinationDoor, delivery, "destination"), missing: extras.doorMissing || [] });
   });
@@ -612,9 +1157,21 @@ module.exports = function ediRoutes(app, ctx) {
       return fail(400, `No DCSA connection for ${shipment.carrier_code}: set one up under Carrier Integrations (or, for a demo, turn on App Settings → Demo carrier)`);
 
     const [existingBooking] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    // A request that timed out (B5, story TKT-CDKTEN): the carrier may have it. Nothing goes again while CargoDesk waits to hear
+    // from the carrier (30 minutes, the user's decision 3); after that, only when the sender says so (a duplicate is possible).
+    const waiting = existingBooking ? await timedOutRequest(shipment.id) : null;
+    if (waiting) {
+      const carrierName = integ.adapter.carrierName || shipment.carrier_code;
+      if (waiting.wait_until && waiting.wait_until > new Date().toISOString())
+        return { status: 409, body: { error: `Waiting to hear from ${carrierName}: the request may have reached it. Send again is possible from ${fmtClock(waiting.wait_until)} if ${carrierName} hasn't answered.`,
+          code: "WAITING_FOR_CARRIER", waitUntil: waiting.wait_until, ref: waiting.ref } };
+      if (body?.resendAfterTimeout !== true)
+        return { status: 409, body: { error: `${carrierName} may already have the first request (${waiting.ref}). Confirm to send it again: if both arrive, cancel the extra booking.`,
+          code: "DUPLICATE_RISK", ref: waiting.ref } };
+    }
     // A request the carrier never received (send_failed) is sent again; one it has is pending (audit 2026-11-18, B1:
     // Review said "send it again from the Details tab" while this refused it).
-    if (existingBooking && existingBooking.status === "Pending" && existingBooking.last_response_status !== "send_failed")
+    if (existingBooking && existingBooking.status === "Pending" && existingBooking.last_response_status !== "send_failed" && !waiting)
       return fail(409, "A booking request is already pending for this shipment");
 
     // SPOT rates (the user, 2026-10-21): an expired digital spot offer can't be booked on; an expired
@@ -648,7 +1205,10 @@ module.exports = function ediRoutes(app, ctx) {
     // would answer 400 is refused here, with the reasons, instead of becoming a "sent" message and a
     // Pending booking that was never sent.
     const extras = await dcsaBookingExtras(shipment);
+    const docConflict = requestOptions.documentTypeConflict(shipment.booking_request_options, shipment.master_bl_release_type);
+    if (docConflict) return fail(400, `Can't send the booking request: ${docConflict}`);
     if (extras.dgMissing.length) return fail(400, `Can't send the booking request: the carrier needs the dangerous goods declared — add ${extras.dgMissing.join("; ")}`);
+    if (extras.equipmentMissing.length) return fail(400, `Can't send the booking request: DCSA needs it for the equipment — ${extras.equipmentMissing.join("; ")}`);
     if (extras.doorMissing.length) return fail(400, `Can't send the booking request: the carrier needs to know where to go and whom to call — ${extras.doorMissing.join("; ")}`);
     const dcsaPayload = integ.adapter.buildBookingRequest(shipment, { ...requestPayload, ...extras });
     const check = validateOutbound("bkg", "post", "/v2/bookings", dcsaPayload);
@@ -661,6 +1221,15 @@ module.exports = function ediRoutes(app, ctx) {
     }
     const conditions = integ.adapter.bookingConditionProblems ? integ.adapter.bookingConditionProblems(dcsaPayload) : [];
     if (conditions.length) return fail(400, `Can't send the booking request: a DCSA booking needs ${conditions.join(", ")}`);
+    // A connector with its own carrier API (the CarrierBooking API Hub, epic TKT-88BNTD): the carrier's codes looked up, the DCSA
+    // body and its extension mapped to the carrier's format and checked by the carrier's own rules, before anything is recorded.
+    let hub = null;
+    if (integ.adapter.prepareBooking) {
+      const input = await hubInputFor(shipment, integ.adapter, requestPayload);
+      const prepared = await integ.adapter.prepareBooking(integ.config, dcsaPayload, input);
+      if (!prepared.ok) return fail(400, `Can't send the booking request to ${integ.adapter.carrierName || shipment.carrier_code}: ${prepared.problems.join("; ")}`);
+      hub = { input, prepared };
+    }
 
     // The booking settles the payment terms with the carrier (the office split, §8.52): terms never saved are saved now,
     // exactly as the request above carries them (D1: as shown), and the shipment is split between its offices from here on.
@@ -680,7 +1249,7 @@ module.exports = function ediRoutes(app, ctx) {
     `, [outId, shipment.id, shipment.carrier_code, "out", "booking_request", "JSON",
            JSON.stringify(dcsaPayload), "sent", correlationId, false, now]);
     // The DCSA body above is what goes to the carrier; CargoDesk's own summary is kept beside it.
-    await query("UPDATE edi_messages SET parsed_payload=$1 WHERE id=$2", [JSON.stringify(requestPayload), outId]);
+    await query("UPDATE edi_messages SET parsed_payload=$1 WHERE id=$2", [JSON.stringify({ ...requestPayload, requestFormat: REQUEST_FORMAT }), outId]);
     const [sentMsgRow] = await query("SELECT * FROM edi_messages WHERE id=$1", [outId]);
     const sentMsg = mapEdiMessage(sentMsgRow);
     broadcast(shipment.id, { type: "new_edi_message", message: sentMsg });
@@ -692,19 +1261,45 @@ module.exports = function ediRoutes(app, ctx) {
 
     // Sent to the carrier (TKT-KG4E49) — or the simulator. Never a 500 on failure: the carrier
     // answers asynchronously anyway, and a failed send is marked on the booking and returned.
-    let carrierError = null;
+    let carrierError = null, carrierNotes = [], connectionError = null;
     {
-      const result = await integ.adapter.createBooking(integ.config, dcsaPayload);
+      // Sent again after the wait, by the sender's choice: the earlier request's failure is settled.
+      if (waiting) await query("UPDATE carrier_call_errors SET resolved_at=$1, resolved_how='sent again after the wait' WHERE ref=$2", [new Date().toISOString(), waiting.ref]);
+      const result = await integ.adapter.createBooking(integ.config, dcsaPayload, hub || undefined);
+      // Every outcome tells the connection's health; a failure is kept under a reference (story TKT-CDKTEN).
+      const conn = { integ, carrierCode: shipment.carrier_code, operation: "booking-request", area: "booking", shipmentId: shipment.id,
+        bookingId: booking.id, user: user?.name || user?.email || "" };
+      if (result.ok || result.rejected) await ctx.carrierConnections.worked(conn);
+      else connectionError = await ctx.carrierConnections.failed({ ...conn, result, request: result.carrierPayload ? `${result.carrierPayload.method || "POST"} ${result.carrierPayload.path || ""}` : "POST /v2/bookings" });
+      // What a carrier with its own API actually received, beside the DCSA body (kept twice).
+      if (result.carrierPayload) await query("UPDATE edi_messages SET carrier_payload=$1, carrier_format=$2 WHERE id=$3",
+        [JSON.stringify(result.carrierPayload), result.carrierFormat || "", outId]);
       if (result.ok) {
         await query("UPDATE carrier_bookings SET carrier_booking_request_reference=$1, carrier_state_at=$2, is_mock=$3 WHERE id=$4",
           [result.carrierBookingRequestReference, new Date().toISOString(), !!integ.row.is_simulator, booking.id]);
         await ctx.spotOffers.markBooked(shipment);
+        // The carrier's own first answer (CMA CGM: the allocation check and its WARN/INFO messages), for the screen.
+        carrierNotes = [result.availability, ...(result.carrierMessages || [])].filter(Boolean);
+      } else if (result.rejected) {
+        // The carrier turned the booking down in its answer (CMA CGM's AC2/AC5/AC7: no routing, no space, too heavy): the same
+        // path as a DCSA REJECTED notification, escalation included.
+        carrierError = result.error;
+        await applyCarrierState(shipment, booking, { bookingStatus: "REJECTED", carrierBookingRequestReference: null, carrierBookingReference: null,
+          feedbacks: [{ severity: "ERROR", code: "PROPERTY_VALUE_MUST_CHANGE", message: result.error }] },
+          { source: "answer", raw: { bookingStatus: "REJECTED", feedbacks: [{ severity: "ERROR", code: "PROPERTY_VALUE_MUST_CHANGE", message: result.error }] },
+            simulated: !!integ.row.is_simulator, carrierRaw: result.raw || null, carrierFormat: result.carrierFormat || "" });
+      } else if (result.failure?.received === "maybe") {
+        // No answer in time (B5): the carrier may have it. Pending, waiting to hear from it: a DCSA carrier's notification is matched
+        // by our reference (routes/carrier-webhooks.js), a connector that can search by our reference (CMA CGM) keeps it under that.
+        carrierError = result.error;
+        await query("UPDATE carrier_bookings SET last_response_status='send_unknown', carrier_booking_request_reference=$1, is_mock=$2, updated_at=$3 WHERE id=$4",
+          [result.carrierBookingRequestReference || "", !!integ.row.is_simulator, new Date().toISOString(), booking.id]);
       } else {
         // The carrier never got it: say so on the booking and to the caller, instead of leaving a
         // Pending booking that will never be answered (2026-10-09).
         carrierError = result.error;
         await query("UPDATE carrier_bookings SET last_response_status='send_failed', updated_at=$1 WHERE id=$2", [new Date().toISOString(), booking.id]);
-        console.error(`Carrier integration ${shipment.carrier_code}/${integ.row.adapter_key}: createBooking failed:`, result.error);
+        if (!result.failure) console.error(`Carrier integration ${shipment.carrier_code}/${integ.row.adapter_key}: createBooking failed:`, result.error);
       }
       [booking] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
     }
@@ -719,12 +1314,19 @@ module.exports = function ediRoutes(app, ctx) {
 
     // Always pending — the carrier (a real one, or the built-in DCSA simulator) confirms
     // asynchronously, by notification (routes/carrier-webhooks.js) or when polled.
-    return { status: 201, body: { sent: sentMsg, booking: mapCarrierBooking(booking), pending: true, capabilityGaps,
+    // A connector's own carrier: the DCSA values it couldn't take (dropped, named) and its first answer's notes.
+    const carrierWarnings = hub?.prepared?.warnings || [];
+    const [sentNow] = await query("SELECT * FROM edi_messages WHERE id=$1", [outId]);
+    return { status: 201, body: { sent: sentNow ? mapEdiMessage(sentNow) : sentMsg,
+      booking: mapCarrierBooking(booking), pending: true, capabilityGaps,
       ...(carrierError ? { carrierError } : {}),
+      ...(connectionError ? { connectionError } : {}),
       // One warning line for the screen's toast: the spot offer's, and what the carrier may hold against the request.
-      ...((spotCheck.warning || extras.bookingWarnings.length) ? { warning: [spotCheck.warning,
-        extras.bookingWarnings.length ? `Sent, but the carrier may ask about it: ${extras.bookingWarnings.join("; ")}.` : ""].filter(Boolean).join(" ") } : {}),
-      bookingWarnings: extras.bookingWarnings } };
+      ...((spotCheck.warning || extras.bookingWarnings.length || carrierWarnings.length) ? { warning: [spotCheck.warning,
+        extras.bookingWarnings.length ? `Sent, but the carrier may ask about it: ${extras.bookingWarnings.join("; ")}.` : "",
+        carrierWarnings.length ? `Not sent to ${integ.adapter.carrierName || shipment.carrier_code} (no field for it): ${carrierWarnings.length} item${carrierWarnings.length === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") } : {}),
+      bookingWarnings: extras.bookingWarnings,
+      ...(hub ? { carrierWarnings, carrierNotes, carrierFormat: hub.prepared.extension ? Object.keys(hub.prepared.extension)[0] : "" } : {}) } };
   }
   ctx.sendBookingRequest = sendBookingRequest;
 
@@ -733,7 +1335,8 @@ module.exports = function ediRoutes(app, ctx) {
     if (!shipment) return err(res, "Shipment not found", 404);
     if (await blockIfWrongSide(req, res, shipment, 'export')) return;
     const r = await sendBookingRequest(shipment.id, { user: req.user, body: req.body });
-    if (r.body.error) return err(res, r.body.error, r.status);
+    // A refusal with a code (WAITING_FOR_CARRIER, DUPLICATE_RISK: story TKT-CDKTEN) keeps it, for the screen.
+    if (r.body.error) return r.body.code ? res.status(r.status).json(r.body) : err(res, r.body.error, r.status);
     ok(res, r.body, r.status);
   });
 
@@ -761,10 +1364,23 @@ module.exports = function ediRoutes(app, ctx) {
       const integ = await carrierIntegrationFor(existing.carrier_code, "booking");
       if (integ?.adapter.cancelBooking) {
         const confirmed = existing.status === "Confirmed";
-        const result = await integ.adapter.cancelBooking(integ.config, existing.carrier_booking_request_reference, { confirmed, reason });
-        if (!result.ok) throw Object.assign(new Error(`${existing.carrier_code} did not accept the cancellation (${result.error}). Nothing was changed — try again.`), { status: 502 });
+        // A confirmed booking is asked to cancel under the carrier's booking number; a request not yet confirmed is withdrawn
+        // under its request reference (DCSA Booking 2.0's CancelBookingRequest; the send audit's A10, 2026-11-24).
+        const result = await integ.adapter.cancelBooking(integ.config, confirmed ? carrierRefOf(existing) : existing.carrier_booking_request_reference,
+          { confirmed, reason, hub: integ.adapter.prepareBooking ? { status: await hubStatusFor(existing) } : undefined });
+        // Every cancellation tells the connection's health; a failure is kept under a reference (story TKT-CDKTEN).
+        const connCancel = { integ, carrierCode: existing.carrier_code, operation: "booking-cancel", area: "booking", shipmentId: shipment.id, bookingId: existing.id, user: cancelledBy || "" };
+        if (!result.ok) {
+          const connectionError = await ctx.carrierConnections.failed({ ...connCancel, result,
+            request: result.carrierPayload ? `${result.carrierPayload.method || "PATCH"} ${result.carrierPayload.path || ""}` : `PATCH booking ${existing.carrier_booking_request_reference}` });
+          throw Object.assign(new Error(connectionError ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
+            : `${existing.carrier_code} did not accept the cancellation (${result.error}). Nothing was changed — try again.`), { status: 502, connectionError });
+        }
+        await ctx.carrierConnections.worked(connCancel);
+        await closeCarrierTask(existing.id, `the booking's cancellation was ${confirmed ? "requested" : "sent"}${cancelledBy ? ` by ${cancelledBy}` : ""}`);
         await recordOutbound(shipment, existing, confirmed ? "booking_cancellation_request" : "booking_cancellation",
-          { ...(confirmed ? { bookingCancellationStatus: "CANCELLATION_RECEIVED" } : { bookingStatus: "CANCELLED" }), ...(reason ? { reason } : {}) });
+          { ...(confirmed ? { bookingCancellationStatus: "CANCELLATION_RECEIVED" } : { bookingStatus: "CANCELLED" }), ...(reason ? { reason } : {}) },
+          null, result.carrierPayload ? { payload: result.carrierPayload, format: result.carrierFormat } : null);
         if (confirmed) {
           await query("UPDATE carrier_bookings SET last_response_status='cancellation_requested', cancel_reason=$1, updated_at=$2 WHERE id=$3",
             [reason || "", now, existing.id]);
@@ -821,6 +1437,9 @@ module.exports = function ediRoutes(app, ctx) {
 
     const [existing] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
     if (existing && existing.status === "Cancelled") return err(res, "Booking is already cancelled", 409);
+    // A COMPLETED booking is closed (DCSA UC12; the PATCH's precondition doesn't list it).
+    if (existing?.carrier_state && /"bookingStatus":"COMPLETED"/.test(existing.carrier_state))
+      return err(res, `${existing.carrier_code} has completed this booking (its B/L was surrendered for delivery): it can't be cancelled`, 409);
     if (existing?.last_response_status === "cancellation_requested")
       return err(res, `Cancellation already requested — waiting for ${existing.carrier_code} to answer`, 409);
 
@@ -829,7 +1448,7 @@ module.exports = function ediRoutes(app, ctx) {
       const mapped = await cancelCarrierBooking(shipment, reason, cancelledBy);
       ok(res, mapped);
     } catch (e) {
-      if (e.status) return err(res, e.message, e.status);
+      if (e.status) return e.connectionError ? res.status(e.status).json({ error: e.message, connectionError: e.connectionError }) : err(res, e.message, e.status);
       throw e;
     }
   });
@@ -850,28 +1469,226 @@ module.exports = function ediRoutes(app, ctx) {
       return err(res, `A ${booking.status.toLowerCase()} booking can't be updated — send a new booking request instead`, 409);
     if (booking.carrier_code !== shipment.carrier_code)
       return err(res, `The shipment's carrier is now ${shipment.carrier_code}, not ${booking.carrier_code} — send a new booking request instead`, 409);
+    // DCSA's state diagram (checked 2026-12-01): a COMPLETED booking is closed (UC12: its B/L was surrendered for delivery; the
+    // PUT's precondition doesn't list it); once we asked to cancel (UC13) only the carrier acts (UC14); and an amendment through
+    // the booking (UC7) can touch the transport document only while it is DRAFT, ISSUED or PENDING_SURRENDER_FOR_AMENDMENT
+    // (the diagram's note *).
+    const stateNow = (() => { try { return booking.carrier_state ? JSON.parse(booking.carrier_state) : {}; } catch { return {}; } })();
+    if (stateNow.bookingStatus === "COMPLETED")
+      return err(res, `${booking.carrier_code} has completed this booking (its B/L was surrendered for delivery): it can't be updated any more`, 409);
+    if (booking.last_response_status === "cancellation_requested" || stateNow.bookingCancellationStatus === "CANCELLATION_RECEIVED")
+      return err(res, `You asked ${booking.carrier_code} to cancel this booking: wait for its answer before sending an update`, 409);
+    if (booking.status === "Confirmed") {
+      const [td] = await query("SELECT status FROM transport_documents WHERE shipment_id=$1 AND role='MASTER' ORDER BY created_at DESC LIMIT 1", [shipment.id]);
+      if (td && !AMENDABLE_TD.includes(td.status))
+        return err(res, `The carrier's Master B/L is ${String(td.status).toLowerCase().replace(/_/g, " ")}: DCSA allows an amendment through the booking only while the B/L is a draft, issued, or waiting to be surrendered for amendment`, 409);
+    }
     const integ = await carrierIntegrationFor(booking.carrier_code, "booking");
     if (!integ?.adapter.updateBooking) return err(res, `No active booking integration for ${booking.carrier_code}`, 409);
+    // Only when the carrier would receive something new (story TKT-CDKTEN, the user's point 3 of 2026-12-01): the same check as
+    // "Changed since sent". Two cases send it unchanged on purpose: the carrier asked for an update or amendment (sending the
+    // booking answers it, L2), or the carrier changed the booking (asking it to amend back to what was requested, A vs B).
+    const unchanged = await bookingDrift(shipment, booking).catch(() => null);
+    if (unchanged && !unchanged.areas.length && !(await unchangedSendAllowed(shipment, booking, stateNow)))
+      return res.status(409).json({ code: "NOTHING_CHANGED", sentAt: unchanged.sentAt,
+        error: `Nothing ${integ.adapter.carrierName || booking.carrier_code} receives has changed since it was sent (${String(unchanged.sentAt || "").slice(0, 16).replace("T", " ")} UTC): there's nothing to update` });
 
     const requestPayload = await bookingRequestPayload(shipment, req.body);
     const extras = await dcsaBookingExtras(shipment);
+    const docConflict = requestOptions.documentTypeConflict(shipment.booking_request_options, shipment.master_bl_release_type);
+    if (docConflict) return err(res, `Can't send the update: ${docConflict}`, 400);
     if (extras.dgMissing.length) return err(res, `Can't send the update: the carrier needs the dangerous goods declared — add ${extras.dgMissing.join("; ")}`, 400);
+    if (extras.equipmentMissing.length) return err(res, `Can't send the update: DCSA needs it for the equipment — ${extras.equipmentMissing.join("; ")}`, 400);
     if (extras.doorMissing.length) return err(res, `Can't send the update: the carrier needs to know where to go and whom to call — ${extras.doorMissing.join("; ")}`, 400);
     const dcsaPayload = integ.adapter.buildBookingRequest(shipment, { ...requestPayload, ...extras });
-    const result = await integ.adapter.updateBooking(integ.config, booking.carrier_booking_request_reference, dcsaPayload);
+    // A connector with its own carrier API checks and maps first (the CarrierBooking API Hub).
+    let hub = null;
+    if (integ.adapter.prepareBooking) {
+      const input = await hubInputFor(shipment, integ.adapter, requestPayload);
+      const prepared = await integ.adapter.prepareBooking(integ.config, dcsaPayload, input);
+      if (!prepared.ok) return err(res, `Can't send the update to ${integ.adapter.carrierName || booking.carrier_code}: ${prepared.problems.join("; ")}`, 400);
+      hub = { input, prepared };
+    }
+    const result = await integ.adapter.updateBooking(integ.config, carrierRefOf(booking), dcsaPayload, hub || undefined);
     if (!result.ok && result.invalid) return err(res, `Can't send the update: ${result.error.replace(/^Not sent: /, "")}`, 400);
-    if (!result.ok) return err(res, `${booking.carrier_code} did not accept the update (${result.error}). Nothing was changed — try again.`, 502);
+    const connUpd = { integ, carrierCode: booking.carrier_code, operation: booking.status === "Confirmed" ? "booking-amendment" : "booking-update", area: "booking",
+      shipmentId: shipment.id, bookingId: booking.id, user: req.user?.name || req.user?.email || "" };
+    if (!result.ok) {
+      // Kept under a reference (story TKT-CDKTEN); the user is told what didn't work, and who can fix it.
+      const connectionError = await ctx.carrierConnections.failed({ ...connUpd, result,
+        request: result.carrierPayload ? `${result.carrierPayload.method || "PUT"} ${result.carrierPayload.path || ""}` : `PUT booking ${carrierRefOf(booking)}` });
+      return res.status(502).json({ connectionError, error: connectionError
+        ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
+        : `${booking.carrier_code} did not accept the update (${result.error}). Nothing was changed — try again.` });
+    }
+    await ctx.carrierConnections.worked(connUpd);
     const amendment = booking.status === "Confirmed";
-    const sent = await recordOutbound(shipment, booking, amendment ? "booking_amendment" : "booking_update", dcsaPayload, requestPayload);
+    const sent = await recordOutbound(shipment, booking, amendment ? "booking_amendment" : "booking_update", dcsaPayload, { ...requestPayload, requestFormat: REQUEST_FORMAT },
+      result.carrierPayload ? { payload: result.carrierPayload, format: result.carrierFormat } : null);
     const now = new Date().toISOString();
-    await query("UPDATE carrier_bookings SET last_response_status=$1, updated_at=$2 WHERE id=$3",
-      [amendment ? "amendment_requested" : "update_sent", now, booking.id]);
+    // An update the carrier asked for (PENDING_UPDATE) puts the decision back with it: the no-answer time runs again from
+    // now (L2, TKT-EWWKTC; it used to stop for good, since asking for an update counted as the carrier's decision).
+    let carrierState = {};
+    try { carrierState = booking.carrier_state ? JSON.parse(booking.carrier_state) : {}; } catch { carrierState = {}; }
+    const answersAsk = !amendment && carrierState.bookingStatus === "PENDING_UPDATE";
+    await query(`UPDATE carrier_bookings SET last_response_status=$1, updated_at=$2,
+        decided_at=CASE WHEN $4 THEN NULL ELSE decided_at END, requested_at=CASE WHEN $4 THEN $2 ELSE requested_at END WHERE id=$3`,
+      [amendment ? "amendment_requested" : "update_sent", now, booking.id, answersAsk]);
+    await query("UPDATE carrier_bookings SET drift='' WHERE id=$1", [booking.id]); // what was just sent is what the carrier holds (L3)
+    await closeCarrierTask(booking.id, `${amendment ? "an amendment" : "an update"} was sent to ${booking.carrier_code}${req.user?.name || req.user?.email ? ` by ${req.user.name || req.user.email}` : ""}`);
     // A note goes to the History only: a DCSA booking has no free-text field to carry it to the carrier.
     const note = String(req.body?.note || "").trim().slice(0, 1000);
     await logEntityEvent('carrier_booking', booking.id, amendment ? 'AMENDMENT_SENT' : 'UPDATE_SENT', null, null, null,
       JSON.stringify({ by: req.user?.name || req.user?.email || "", ...(note ? { note } : {}) }));
     if (amendment) await logEvent(shipment.id, "CARRIER_AMENDMENT_REQUESTED", "carrier_booking", null, booking.carrier_code,
       JSON.stringify({ bookingRef: booking.booking_ref || "", ...(note ? { note } : {}) }), req.user?.name || req.user?.email || "");
+    const [row] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
+    const mapped = mapCarrierBooking(row);
+    broadcast(shipment.id, { type: "booking_status_changed", booking: mapped });
+    ok(res, { sent, booking: mapped });
+  });
+
+  // ─── Changed since sent (the gap review's L3, TKT-KZ33D6, 2026-11-24) ─────────────────────────────────────────────────
+  // The DCSA booking request as it would be built now, against the one the carrier holds: the latest request, update or
+  // amendment on this booking that wasn't withdrawn or declined (raw_payload = the body exactly as sent). Compared key by key
+  // (key order ignored) and named by area. Customs filings have the same kind of check (cargo_snapshot). A fix in how
+  // requests are built counts too: the 40RH reefers sent before B1 show their set point as changed. `blockedBy` = what Send
+  // update would refuse for (dangerous goods or a door not ready). Stored on carrier_bookings.drift for the Shipments list.
+  const DRIFT_AREAS = [
+    ["Equipment and cargo", k => k === "requestedEquipments"],
+    ["Places and ports", k => ["shipmentLocations", "receiptTypeAtOrigin", "deliveryTypeAtDestination", "cargoMovementTypeAtOrigin", "cargoMovementTypeAtDestination",
+      "requestedPreCarriageModeOfTransport", "requestedOnCarriageModeOfTransport"].includes(k)],
+    ["Sailing", k => ["vessel", "carrierExportVoyageNumber", "carrierServiceCode", "expectedDepartureDate", "routingReference",
+      "expectedDepartureFromPlaceOfReceiptDate"].includes(k)],
+    ["Carrier", k => ["carrierCode", "carrierCodeListProvider"].includes(k)],
+    ["Parties", k => k === "documentParties"],
+    ["Contract or quotation", k => ["serviceContractReference", "contractQuotationReference"].includes(k)],
+    ["Payment terms", k => /PaymentTerm|invoicePayableAt/i.test(k)],
+    ["Transport document", k => ["transportDocumentTypeCode", "requestedNumberOfTransportDocuments", "placeOfBLIssue", "isPartialLoadAllowed", "customsReferences"].includes(k)],
+    ["Declared value", k => /^declaredValue/.test(k)],
+    ["Export declaration", k => /ExportDeclaration|exportDeclaration/.test(k)],
+    ["Incoterm", k => k === "incoTerms"],
+  ];
+  const canon = v => JSON.stringify(v ?? null, (k, x) => (x && typeof x === "object" && !Array.isArray(x)
+    ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x));
+  // The line's weight too (2026-11-25): a weight change used to show the same text on both sides.
+  const equipmentText = b => (b?.requestedEquipments || []).map(e => `${e.units} × ${e.ISOEquipmentCode}${e.activeReeferSettings
+    ? ` at ${e.activeReeferSettings.temperatureSetpoint} °C` : ""}${e.cargoGrossWeight?.value ? ` · ${Number(e.cargoGrossWeight.value).toLocaleString("en-US")} kg` : ""}${(e.commodities || []).some(c => c.outerPackaging?.dangerousGoods?.length) ? " (DG)" : ""}`).join(", ");
+  const placesText = b => (b?.shipmentLocations || []).map(l => `${l.locationTypeCode} ${l.location?.UNLocationCode || l.location?.locationName || "?"}`).join(", ");
+  const sailingText = b => [b?.vessel?.name, b?.carrierExportVoyageNumber, b?.expectedDepartureDate].filter(Boolean).join(" · ");
+  async function bookingDrift(shipment, booking) {
+    if (!booking?.carrier_booking_request_reference || !["Pending", "Confirmed"].includes(booking.status) || booking.last_response_status === "send_failed") return null;
+    const [sent] = await query(`SELECT id, raw_payload, parsed_payload, carrier_payload, created_at, message_type FROM edi_messages WHERE shipment_id=$1 AND direction='out'
+      AND message_type IN ('booking_request','booking_update','booking_amendment') AND correlation_id=$2 AND status NOT IN ('withdrawn','declined')
+      ORDER BY created_at DESC LIMIT 1`, [shipment.id, booking.correlation_id]);
+    let before = null;
+    try { before = sent?.raw_payload ? JSON.parse(sent.raw_payload) : null; } catch { before = null; }
+    // A request logged before 2026-10-27 kept CargoDesk's summary in raw_payload, not the DCSA body: nothing to compare with.
+    if (!before || !Array.isArray(before.requestedEquipments)) return null;
+    const integ = await carrierIntegrationFor(booking.carrier_code, "booking");
+    if (!integ?.adapter.buildBookingRequest) return null;
+    const extras = await dcsaBookingExtras(shipment);
+    const now = integ.adapter.buildBookingRequest(shipment, { ...(await bookingRequestPayload(shipment, {})), ...extras });
+    // A request built by an earlier version of the message (REQUEST_FORMAT, 2026-11-25) differs from today's build even when the
+    // shipment didn't change: CargoDesk now sends more, or the same in another shape. Its first check keeps today's build as the
+    // baseline, and the fields whose shape changed (FORMAT_KEYS) are compared with that from then on; the others with what was
+    // sent. So only a change to the shipment counts, and an older real change to the sailing or the contract still shows.
+    let format = 1;
+    try { format = Number(JSON.parse(sent.parsed_payload || "{}").requestFormat) || 1; } catch { format = 1; }
+    if (format < REQUEST_FORMAT) {
+      let baseline = null;
+      try { baseline = booking.drift_baseline ? JSON.parse(booking.drift_baseline) : null; } catch { baseline = null; }
+      if (!baseline || baseline.messageId !== sent.id || baseline.format !== REQUEST_FORMAT) {
+        baseline = { messageId: sent.id, format: REQUEST_FORMAT, at: new Date().toISOString(), body: now };
+        await query("UPDATE carrier_bookings SET drift_baseline=$1 WHERE id=$2", [JSON.stringify(baseline), booking.id]);
+      }
+      const reshaped = formatKeysSince(format);
+      before = { ...before };
+      for (const k of reshaped) { if (k in baseline.body) before[k] = baseline.body[k]; else delete before[k]; }
+    }
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(k => canon(before[k]) !== canon(now[k]));
+    const areas = [];
+    for (const k of keys) {
+      const label = (DRIFT_AREAS.find(([, test]) => test(k)) || [k])[0];
+      if (!areas.some(a => a.area === label)) areas.push({ area: label });
+    }
+    // A carrier with its own API also receives its own fields (CMA CGM's partner code, vents, the empty's operator…): what it would
+    // receive now against what it last received (story TKT-CDKTEN: Send update only when the carrier would receive something new).
+    if (!areas.length && integ.adapter.prepareBooking && sent.carrier_payload) {
+      let last = null;
+      try { last = JSON.parse(sent.carrier_payload); } catch { last = null; }
+      const prepared = last ? await integ.adapter.prepareBooking(integ.config, now, await hubInputFor(shipment, integ.adapter, await bookingRequestPayload(shipment, {}))).catch(() => null) : null;
+      if (prepared?.ok && (canon(prepared.body) !== canon(last.body) || canon(prepared.query || {}) !== canon(last.query || {})))
+        areas.push({ area: `${integ.adapter.carrierName || booking.carrier_code} details` });
+    }
+    for (const a of areas) {
+      if (a.area === "Equipment and cargo") Object.assign(a, { sent: equipmentText(before), now: equipmentText(now) });
+      if (a.area === "Places and ports") Object.assign(a, { sent: placesText(before), now: placesText(now) });
+      if (a.area === "Sailing") Object.assign(a, { sent: sailingText(before), now: sailingText(now) });
+    }
+    return { checkedAt: new Date().toISOString(), sentAt: sent.created_at, sentAs: sent.message_type, areas,
+      blockedBy: [...extras.dgMissing, ...extras.doorMissing, ...extras.equipmentMissing] };
+  }
+  async function refreshDrift(shipmentId) {
+    const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [shipmentId]);
+    const [booking] = shipment ? await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipmentId]) : [];
+    if (!booking) return null;
+    const drift = await bookingDrift(shipment, booking).catch(e => { console.error(`Booking drift ${shipmentId}:`, e.message); return null; });
+    await query("UPDATE carrier_bookings SET drift=$1 WHERE id=$2", [drift ? JSON.stringify(drift) : "", booking.id]);
+    return drift;
+  }
+  ctx.refreshBookingDrift = refreshDrift;
+
+  // GET: checks now and keeps the answer (Carrier Booking's pages). → { checked, areas, sentAt, sentAs, blockedBy } or { checked:false }.
+  app.get("/api/shipments/:id/carrier-booking/drift", auth(), async (req, res) => {
+    const drift = await refreshDrift(req.params.id);
+    ok(res, drift ? { checked: true, ...drift } : { checked: false });
+  });
+
+  // Every open booking every 30 minutes, so the Shipments list knows which bookings no longer match their shipment; admin
+  // trigger POST /api/carrier-bookings/drift-sweep (Test Tools, tests).
+  async function runBookingDriftSweep() {
+    const rows = await query(`SELECT cb.shipment_id FROM carrier_bookings cb JOIN shipments s ON s.id = cb.shipment_id
+      WHERE cb.status IN ('Pending','Confirmed') AND COALESCE(cb.carrier_booking_request_reference,'') <> ''
+        AND COALESCE(s.status,'') NOT IN ('Cancelled','Completed') AND COALESCE(s.imported_from,'') = '' LIMIT 500`);
+    let changed = 0;
+    for (const r of rows) { const d = await refreshDrift(r.shipment_id); if (d?.areas?.length) changed++; }
+    return { checked: rows.length, changed };
+  }
+  const driftTimer = setInterval(() => { runBookingDriftSweep().catch(e => console.error("Booking drift sweep failed:", e.message)); }, 30 * 60000);
+  driftTimer.unref?.();
+  app.post("/api/carrier-bookings/drift-sweep", requireRole(["admin"]), async (req, res) => ok(res, await runBookingDriftSweep()));
+
+  // ─── Withdraw an amendment the carrier hasn't answered (the gap review's L5, TKT-76QDJ9, 2026-11-24) ─────────────────
+  // DCSA Booking 2.0 UseCase 9: PATCH amendedBookingStatus AMENDMENT_CANCELLED under the carrier's booking number, only while
+  // the amendment is AMENDMENT_RECEIVED. The booking stays confirmed as it was; the withdrawn amendment's message is marked
+  // `withdrawn`, so Requested vs Carrier and the change-since-sent check go back to the request before it. The carrier
+  // answers AMENDMENT_CANCELLED (applyCarrierState: amendment_cancelled). Same people as Send update.
+  app.post("/api/shipments/:id/carrier-booking/withdraw-amendment", write, async (req, res) => {
+    const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    if (!shipment) return err(res, "Shipment not found", 404);
+    if (await blockIfWrongSide(req, res, shipment, 'export')) return;
+    const [booking] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    let state = {};
+    try { state = booking?.carrier_state ? JSON.parse(booking.carrier_state) : {}; } catch { state = {}; }
+    if (!booking || booking.status !== "Confirmed" || state.amendedBookingStatus !== "AMENDMENT_RECEIVED")
+      return err(res, "There's no amendment waiting at the carrier to withdraw", 409);
+    const integ = await carrierIntegrationFor(booking.carrier_code, "booking");
+    if (!integ?.adapter.cancelAmendment) return err(res, `No active booking integration for ${booking.carrier_code}`, 409);
+    const reason = String(req.body?.reason || "").trim().slice(0, 1000);
+    const result = await integ.adapter.cancelAmendment(integ.config, carrierRefOf(booking), { reason });
+    if (!result.ok && result.unsupported) return err(res, result.error, 409);
+    if (!result.ok) return err(res, `${booking.carrier_code} did not accept the withdrawal (${result.error}). Nothing was changed — try again.`, 502);
+    const [amendmentMsg] = await query(`SELECT id FROM edi_messages WHERE shipment_id=$1 AND direction='out' AND message_type='booking_amendment'
+      AND correlation_id=$2 AND status <> 'withdrawn' ORDER BY created_at DESC LIMIT 1`, [shipment.id, booking.correlation_id]);
+    if (amendmentMsg) await query("UPDATE edi_messages SET status='withdrawn' WHERE id=$1", [amendmentMsg.id]);
+    const sent = await recordOutbound(shipment, booking, "booking_amendment_cancellation", result.body || { amendedBookingStatus: "AMENDMENT_CANCELLED" });
+    const now = new Date().toISOString();
+    await query("UPDATE carrier_bookings SET last_response_status='amendment_withdrawn', drift='', updated_at=$1 WHERE id=$2", [now, booking.id]);
+    const by = req.user?.name || req.user?.email || "";
+    await logEntityEvent('carrier_booking', booking.id, 'AMENDMENT_WITHDRAWN', null, null, null, JSON.stringify({ by, ...(reason ? { reason } : {}) }));
+    await logEvent(shipment.id, "CARRIER_AMENDMENT_WITHDRAWN", "carrier_booking", null, booking.carrier_code,
+      JSON.stringify({ bookingRef: booking.booking_ref || "", ...(reason ? { reason } : {}) }), by);
     const [row] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
     const mapped = mapCarrierBooking(row);
     broadcast(shipment.id, { type: "booking_status_changed", booking: mapped });
@@ -892,13 +1709,15 @@ module.exports = function ediRoutes(app, ctx) {
       const fetched = (await confirmationChanges(booking, null)).dcsa;
       if (fetched && Array.isArray(fetched.transportPlan)) {
         dcsa = fetched;
-        await query("UPDATE carrier_bookings SET carrier_confirmation=$1 WHERE id=$2", [JSON.stringify(dcsa), booking.id]);
+        await query("UPDATE carrier_bookings SET carrier_confirmation=$1, confirmed_teu=$3 WHERE id=$2", [JSON.stringify(dcsa), booking.id, confirmedTeuOf(dcsa)]);
         if (ctx.haulage) await ctx.haulage.fillCutOffs(shipment.id, dcsa, booking.carrier_code || "Carrier").catch(e => console.error("Cut-offs:", e.message));
       }
     }
     if (!dcsa) return ok(res, { available: false });
+    // A withdrawn amendment (L5) is no longer what the carrier holds: the request before it is.
     const [out] = await query(`SELECT raw_payload, parsed_payload, created_at FROM edi_messages WHERE shipment_id=$1 AND direction='out'
-      AND message_type IN ('booking_request','booking_update','booking_amendment') AND correlation_id=$2 ORDER BY created_at DESC LIMIT 1`,
+      AND message_type IN ('booking_request','booking_update','booking_amendment') AND correlation_id=$2 AND status NOT IN ('withdrawn','declined')
+      ORDER BY created_at DESC LIMIT 1`,
       [shipment.id, booking.correlation_id]);
     // CargoDesk's summary of the request: parsed_payload since 2026-10-27 (raw_payload is the DCSA body
     // as sent); before that, raw_payload held the summary.
@@ -943,10 +1762,50 @@ module.exports = function ediRoutes(app, ctx) {
   async function pollCarrierBooking(shipment, booking) {
     const integ = await carrierIntegrationFor(booking.carrier_code, "booking");
     if (!integ?.adapter.getBookingStatus) return { ok: false, status: 409, error: `No active booking integration for ${booking.carrier_code}` };
-    const result = await integ.adapter.getBookingStatus(integ.config, booking.carrier_booking_request_reference);
-    if (!result.ok) return { ok: false, status: 502, error: `${booking.carrier_code} could not be asked (${result.error})` };
-    return { ok: true, ...(await applyCarrierState(shipment, booking, result.state, { source: "poll", raw: result.raw, simulated: !!integ.row.is_simulator })) };
+    const result = await integ.adapter.getBookingStatus(integ.config, carrierRefOf(booking), { status: await hubStatusFor(booking) });
+    // Every status check tells the connection's health; a failure is kept under a reference (story TKT-CDKTEN).
+    const conn = { integ, carrierCode: booking.carrier_code, operation: "status-check", area: "booking", shipmentId: shipment.id, bookingId: booking.id };
+    if (!result.ok) {
+      const connectionError = await ctx.carrierConnections.failed({ ...conn, result, request: `GET booking ${carrierRefOf(booking)}` });
+      return { ok: false, status: 502, error: `${booking.carrier_code} could not be asked (${result.error})`, connectionError };
+    }
+    const applied = await applyCarrierState(shipment, booking, result.state, { source: "poll", raw: result.raw, simulated: !!integ.row.is_simulator,
+      carrierRaw: result.carrierRaw || null, carrierFormat: result.carrierFormat || "" });
+    // A request that timed out, kept under our own reference while the carrier is searched for it (CMA CGM), stays unsettled
+    // until its booking is found: the check worked, but the request's fate is still open.
+    const [fresh] = await query("SELECT carrier_booking_request_reference, booking_ref FROM carrier_bookings WHERE id=$1", [booking.id]);
+    const stillLooking = String(fresh?.carrier_booking_request_reference || "").startsWith("cma-ecr:") && !fresh?.booking_ref && !!(await timedOutRequest(shipment.id));
+    await ctx.carrierConnections.worked(stillLooking ? { ...conn, shipmentId: null } : conn);
+    return { ok: true, ...applied };
   }
+
+  ctx.pollCarrierBooking = pollCarrierBooking; // the demo CMA CGM's Test Tools decisions poll at once (routes/cma-simulator.js)
+
+  // ─── Before sending, for a carrier with its own API (the CarrierBooking API Hub, 2026-11-27) ─────────────────────────────
+  // The booking request as it would go now, checked the way Send checks it, without sending: the DCSA side (what DCSA or
+  // CargoDesk would refuse) and, for a connector with its own API, the carrier's (its look-ups and rules: `problems` refuse the
+  // send; `warnings` name the DCSA values it can't take) and the request it would receive. The research document: "the
+  // operator sees the list before sending". → { connector, dcsaProblems, problems, warnings, carrierRequest, extension }
+  app.get("/api/shipments/:id/carrier-booking/preview", auth(), async (req, res) => {
+    const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    if (!shipment) return err(res, "Shipment not found", 404);
+    const integ = shipment.carrier_code ? await carrierIntegrationFor(shipment.carrier_code, "booking") : null;
+    if (!integ) return ok(res, { connector: null, dcsaProblems: [`No booking connection for ${shipment.carrier_code || "the shipment's carrier"}`], problems: [], warnings: [] });
+    const requestPayload = await bookingRequestPayload(shipment, {});
+    const extras = await dcsaBookingExtras(shipment);
+    const dcsaProblems = [...extras.dgMissing.map(x => `dangerous goods: ${x}`), ...extras.equipmentMissing, ...extras.doorMissing];
+    const dcsaPayload = integ.adapter.buildBookingRequest(shipment, { ...requestPayload, ...extras });
+    const check = validateOutbound("bkg", "post", "/v2/bookings", dcsaPayload);
+    if (!check.ok) dcsaProblems.push(`DCSA Booking ${specVersion("bkg")}: ${errorsText(check.errors, 3)}`);
+    dcsaProblems.push(...(integ.adapter.bookingConditionProblems ? integ.adapter.bookingConditionProblems(dcsaPayload) : []));
+    const connector = { adapterKey: integ.row.adapter_key, carrierName: integ.adapter.carrierName || "", demo: !!integ.row.is_simulator,
+      ownApi: !!integ.adapter.prepareBooking };
+    // dcsaRequest: the DCSA booking as it would go (H8: "Before you send" shows it beside what the carrier receives).
+    if (!integ.adapter.prepareBooking || dcsaProblems.length) return ok(res, { connector, dcsaProblems, problems: [], warnings: [], bookingWarnings: extras.bookingWarnings, dcsaRequest: dcsaPayload });
+    const prepared = await integ.adapter.prepareBooking(integ.config, dcsaPayload, await hubInputFor(shipment, integ.adapter, requestPayload));
+    ok(res, { connector, dcsaProblems, problems: prepared.problems, warnings: prepared.warnings, bookingWarnings: extras.bookingWarnings,
+      carrierRequest: prepared.ok ? { query: prepared.query, body: prepared.body } : null, extension: prepared.extension, dcsaRequest: dcsaPayload });
+  });
 
   app.post("/api/shipments/:id/carrier-booking/check-status", write, async (req, res) => {
     const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
@@ -967,6 +1826,7 @@ module.exports = function ediRoutes(app, ctx) {
       SELECT cb.* FROM carrier_bookings cb
       JOIN carrier_integrations ci ON ci.carrier_code = cb.carrier_code AND ci.is_active = TRUE
       WHERE cb.status IN ('Pending','Confirmed') AND COALESCE(cb.carrier_booking_request_reference, '') <> ''
+        AND COALESCE(cb.carrier_state, '') NOT LIKE '%"bookingStatus":"COMPLETED"%'
         AND (cb.carrier_state_at IS NULL OR cb.carrier_state_at <= $1)
         AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.id = cb.shipment_id AND COALESCE(s.imported_from,'') <> '')`, [cutoff]);
     const summary = { polled: 0, changed: 0, failed: 0 };

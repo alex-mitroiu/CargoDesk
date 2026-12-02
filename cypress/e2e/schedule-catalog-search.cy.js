@@ -101,11 +101,14 @@ describe("Add Sailing — Catalog-First Search Suite", () => {
 
     it("finds a real TSP catalog template and creates both SEA legs on the shipment", () => {
       const pol = "AEDXB", pod = "NZWLG", hub = "SGSIN";
-      const etd = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      // Every date relative to the run day (2026-12-02: the fixed 1 Dec ETA fell before the run's ETD and Save was refused).
+      // LEG1 keeps the longer transit (10 days vs 8), so it stays the main vessel.
+      const day = n => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const etd = day(3);
       cy.then(() => api("POST", "/schedules", {
         carrier: "MAEU", pol, pod, legs: [
-          { pol, pod: hub, etd, eta: "2026-12-01", vesselName: "TSP HAPPY LEG1", voyageNumber: "THP1", carrier: "MAEU" },
-          { pol: hub, pod, etd: "2026-12-02", eta: "2026-12-10", vesselName: "TSP HAPPY LEG2", voyageNumber: "THP2", carrier: "MSCU" },
+          { pol, pod: hub, etd, eta: day(13), vesselName: "TSP HAPPY LEG1", voyageNumber: "THP1", carrier: "MAEU" },
+          { pol: hub, pod, etd: day(14), eta: day(22), vesselName: "TSP HAPPY LEG2", voyageNumber: "THP2", carrier: "MSCU" },
         ],
       })).then(res => {
         expect(res.status).to.eq(201);

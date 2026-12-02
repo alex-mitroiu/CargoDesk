@@ -51,6 +51,74 @@ const StateBox = ({ title, code }) => (
 
 const fmtTime = iso => iso ? new Date(iso).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
 
+// What the demo carrier holds for the booking (2026-11-24, mockup 4623b3c4 question 5, approved): the places, each equipment
+// line with its set point, the dangerous goods with their facts, and what its desk finds missing, so the booking fixes can
+// be checked here without opening the JSON. b = the simulator's booking (the request as it holds it).
+export function heldSummary(b = {}) {
+  const places = (b.shipmentLocations || []).map(l => `${l.locationTypeCode} ${l.location?.UNLocationCode || l.location?.locationName || "?"}${
+    l.location?.address?.city ? ` (${l.location.address.city})` : ""}`).join(" · ");
+  // F3/F4 (2026-11-25): a reefer shipped as a dry box, a shipper-owned container (its number and tare), the other reefer
+  // settings, the requested empty pick-up.
+  const reeferExtra = r => {
+    if (!r) return "";
+    const parts = [r.humiditySetpoint != null ? `${r.humiditySetpoint} % humidity` : "", r.airExchangeSetpoint != null ? `air ${r.airExchangeSetpoint} ${r.airExchangeUnit}` : "",
+      r.o2Setpoint != null ? `O₂ ${r.o2Setpoint} %` : "", r.co2Setpoint != null ? `CO₂ ${r.co2Setpoint} %` : "",
+      ...Object.entries(r).filter(([k, v]) => /^is[A-Z]/.test(k) && v === true && k !== "isControlledAtmosphereRequired")
+        .map(([k]) => k.replace(/^is/, "").replace(/(Required|Open|Mode)$/, m => (m === "Open" ? " open" : m === "Mode" ? " mode" : "")).replace(/([A-Z])/g, " $1").trim().toLowerCase())];
+    return parts.filter(Boolean).join(", ");
+  };
+  const equipment = (b.requestedEquipments || []).map(e => {
+    const goods = (e.commodities || []).filter(c => !c.outerPackaging?.dangerousGoods?.length).map(c => c.commodityType).filter(Boolean).join("; ");
+    const extra = reeferExtra(e.activeReeferSettings);
+    return [`${e.units} × ${e.ISOEquipmentCode}`, e.activeReeferSettings ? `${e.activeReeferSettings.temperatureSetpoint} °C` : "", extra,
+      e.isNonOperatingReefer ? "non-operating (as a dry box)" : "",
+      e.isShipperOwned ? `shipper-owned ${(e.equipmentReferences || []).join(", ")}${e.tareWeight ? `, tare ${e.tareWeight.value} kg` : ""}`.trim() : "",
+      e.originEmptyContainerPickup ? `empty from ${e.originEmptyContainerPickup.depotReleaseLocation?.locationName || e.originEmptyContainerPickup.depotReleaseLocation?.UNLocationCode || "a depot"}${
+        e.originEmptyContainerPickup.dateTime ? ` ${String(e.originEmptyContainerPickup.dateTime).slice(0, 16).replace("T", " ")}` : ""}` : "",
+      goods].filter(Boolean).join(" · ");
+  });
+  // The other parties (F1): who's who beside the shipper and consignee.
+  const dp = b.documentParties || {};
+  const parties = [
+    dp.serviceContractOwner?.partyName ? `contract owner ${dp.serviceContractOwner.partyName}` : "",
+    ...(dp.other || []).map(o => `${o.partyFunction} ${o.party?.partyName || ""}`.trim()),
+    dp.issueTo?.partyName ? `B/L to ${dp.issueTo.partyName}` : "",
+    dp.shipper?.purchaseOrderReferences?.length ? `shipper's POs ${dp.shipper.purchaseOrderReferences.join(", ")}` : "",
+    dp.consignee?.purchaseOrderReferences?.length ? `consignee's POs ${dp.consignee.purchaseOrderReferences.join(", ")}` : "",
+  ].filter(Boolean).join(" · ");
+  const dg = (b.requestedEquipments || []).flatMap(e => (e.commodities || []).flatMap(c => c.outerPackaging?.dangerousGoods || []).map(d => {
+    const yes = Object.entries(d).filter(([k, v]) => /^is[A-Z]/.test(k) && v === true).map(([k]) => k.replace(/^is/, "").replace(/([A-Z])/g, " $1").trim().toLowerCase());
+    return [`UN ${d.UNNumber} ${d.properShippingName}`, `class ${d.imoClass}`, d.packingGroup ? `PG ${["", "I", "II", "III"][d.packingGroup]}` : "",
+      d.limits?.flashPoint != null ? `flash point ${d.limits.flashPoint} °C` : "", d.EMSNumber ? `EmS ${d.EMSNumber}` : "",
+      yes.length ? `yes: ${yes.join(", ")}` : ""].filter(Boolean).join(" · ");
+  }));
+  return { places, equipment, dg, parties, missing: b.deskMissing || [] };
+}
+
+const HeldCard = ({ booking }) => {
+  const h = heldSummary(booking);
+  const row = (label, value, testId) => (
+    <>
+      <dt style={{ fontFamily: T.body, color: T.textMuted }}>{label}</dt>
+      <dd data-testid={testId} style={{ margin: 0, fontFamily: T.mono, color: T.text, overflowWrap: "anywhere" }}>{value}</dd>
+    </>
+  );
+  return (
+    <div data-testid="dcsa-carrier-held" style={{ border: `1px solid ${T.border}`, borderRadius: 10, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ fontFamily: T.mono, fontSize: 10.5, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: T.textMuted }}>
+        What {booking.carrierCode || "the carrier"} received
+      </div>
+      <dl style={{ display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "5px 14px", margin: 0, fontSize: 12.5 }}>
+        {row("Places", h.places || "—", "dcsa-carrier-held-places")}
+        {row("Equipment", h.equipment.length ? h.equipment.join(" | ") : "—", "dcsa-carrier-held-equipment")}
+        {row("Dangerous goods", h.dg.length ? h.dg.join(" | ") : "none", "dcsa-carrier-held-dg")}
+        {row("Parties", h.parties || "—", "dcsa-carrier-held-parties")}
+        {row("Desk check", h.missing.length ? h.missing.join("; ") : "nothing missing", "dcsa-carrier-held-missing")}
+      </dl>
+    </div>
+  );
+};
+
 export default function DcsaCarrierPanel({ navigate }) {
   const [tab, setTab] = useState("bookings");
   return (
@@ -79,6 +147,13 @@ function BookingsTab({ navigate }) {
   const [feedback, setFeedback] = useState("");
   const [thread, setThread] = useState([]);
   const [busy, setBusy] = useState(false);
+  // How the demo carrier answers the next booking request (story TKT-CDKTEN): as normal, no answer in time, or its system down.
+  const [nextAnswer, setNextAnswer] = useState(null);
+  useEffect(() => { api.dcsaSim.status().then(s => setNextAnswer(s?.nextBookingAnswer || null)).catch(() => {}); }, []);
+  const chooseAnswer = async a => {
+    try { const r = await api.dcsaSim.nextAnswer(a); setNextAnswer(r.nextBookingAnswer || null); }
+    catch (e) { toast.error(e.message); }
+  };
 
   const load = useCallback(() => api.dcsaSim.bookings()
     .then(rows => { setBookings(rows); setError(""); return rows; })
@@ -122,6 +197,16 @@ function BookingsTab({ navigate }) {
         <Btn variant="secondary" size="sm" onClick={() => load()} disabled={busy} data-testid="dcsa-carrier-refresh-btn">
           <IconRefresh size={12} /> Refresh
         </Btn>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }} role="group" aria-label="Next answer to a booking request" data-testid="dcsa-carrier-next-answer">
+        <span style={{ fontFamily: T.mono, fontSize: 10, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: T.textMuted }}>Next answer to a booking request</span>
+        {[[null, "As normal"], ["timeout", "No answer in time"], ["down", "System down (503)"]].map(([k, label]) => (
+          <button key={label} type="button" aria-pressed={nextAnswer === k} onClick={() => chooseAnswer(k)}
+            style={{ fontFamily: T.body, fontSize: 12, fontWeight: 600, borderRadius: 999, padding: "4px 12px", cursor: "pointer",
+              border: `1px solid ${nextAnswer === k ? T.accent : T.border}`, background: nextAnswer === k ? `${T.accent}22` : "transparent", color: nextAnswer === k ? T.accent : T.textMuted }}>
+            {label}</button>
+        ))}
+        <span style={{ fontFamily: T.body, fontSize: 11.5, color: T.textMuted }}>Then send a booking request to see what users are told.</span>
       </div>
 
       {bookings === null ? <Spinner size="sm" /> : error ? (
@@ -205,6 +290,8 @@ function BookingsTab({ navigate }) {
               ) : (
                 <div style={{ fontFamily: T.body, fontSize: 12.5, color: T.textMuted, fontStyle: "italic" }}>The carrier has nothing left to decide on this booking.</div>
               )}
+
+              <HeldCard booking={selected} />
 
               <div>
                 <div style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted, marginBottom: 6 }}>What CargoDesk received from the carrier</div>

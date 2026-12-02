@@ -51,7 +51,7 @@ const CONTRACT_STATUSES = ["Active","Draft","Expired","On Hold"];
 
 
 const EMPTY_FORM = {
-  contractNumber: "", contractRef: "", carrierCode: "", namedAccountId: "", namedAccount: "",
+  contractNumber: "", contractRef: "", carrierCode: "", namedAccountId: "", namedAccount: "", signedByBranchId: "",
   movementType: "FCL", containerTypes: [], commodityTypes: "", dgAllowed: false, imdgClasses: [],
   validFrom: "", validTo: "", currency: "USD", status: "Active", notes: "",
   legs: [],
@@ -142,6 +142,9 @@ const emptyRouting = () => ({ name: "", transitDays: 0, notes: "" });
 
 const ContractModal = ({ editing, prefill, onSave, onClose }) => {
   const src = editing || prefill;
+  // Our legal entities, for "Signed by" (F1, 2026-11-25): DCSA's service contract owner.
+  const [entities, setEntities] = useState([]);
+  useEffect(() => { api.branches.list().then(r => setEntities(Array.isArray(r) ? r : r?.results || [])).catch(() => setEntities([])); }, []);
   const [f, setF] = useState(() => {
     // A new contract starts with one empty routing line, ready for its first leg.
     if (!src) return { ...EMPTY_FORM, routings: [emptyRouting()], legs: [emptyLeg(0)] };
@@ -152,6 +155,7 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
       carrierCode:    src.carrierCode    || "",
       namedAccountId: src.namedAccountId || "",
       namedAccount:   src.namedAccount   || "",
+      signedByBranchId: src.signedByBranchId || "",
       movementType:   src.movementType   || "FCL",
       containerTypes: src.containerTypes || [],
       commodityTypes: src.commodityTypes || "",
@@ -465,6 +469,20 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
             value={{ id: f.namedAccountId, name: f.namedAccount }}
             onChange={({ id, name }) => setF(p => ({ ...p, namedAccountId: id, namedAccount: name }))}
           />
+        </div>
+        {/* Signed by (F1, 2026-11-25, mockup 4623b3c4 version 3, question 15 approved B): who signed the contract with the carrier,
+            sent as DCSA's service contract owner beside the contract number. Empty: the booking agent's legal entity. */}
+        <div style={{ gridColumn: "1 / -1" }}>
+          <Field label="Signed by (our legal entity)">
+            <select id="contract-signed-by" data-testid="contract-signed-by" value={f.signedByBranchId}
+              onChange={e => setF(p => ({ ...p, signedByBranchId: e.target.value }))} style={selectBase}>
+              <option value="">The booking agent's: the export office's legal entity</option>
+              {entities.map(b => <option key={b.id} value={b.id}>{b.name}{b.countryCode ? ` (${b.countryCode})` : ""}</option>)}
+            </select>
+          </Field>
+          <div style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted, marginTop: 4 }}>
+            The carrier is told who signed this contract with it (DCSA service contract owner). The named account above goes separately.
+          </div>
         </div>
         {/* Movement Type */}
         <Field label="Movement Type">

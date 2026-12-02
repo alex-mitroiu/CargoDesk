@@ -618,7 +618,69 @@ consignee's. Anything else (merchant's haulage, a carrier's leg from a yard or a
 address: with merchant's haulage the trucker we choose is told by the Pickup / Delivery service. The Service Type field
 doesn't decide it. A profile with no address (for a classified location, no GPS coordinates) or no contact stops the
 request, saying what to add. The printed booking request (BR01) shows the same: the shipper's (consignee's) address and
-contact and the door when the carrier hauls from (to) it, else "at the terminal (CY)".
+contact and the door when the carrier hauls from (to) it, else "at the terminal (CY)". When the goods are collected
+somewhere else, "Pick up at" under the Pick-up leg (and "Deliver at" under a Delivery leg to a door) names that place from
+any customer profile (ARCHITECTURE.md §8.59, 2026-11-25): its name and address go as the place of receipt (delivery) and
+the containers' positioning, the shipper (consignee) keeps its own details, and the carrier calls the shipper, since the
+DCSA booking has no contact for a place. A door in another country than the address sent stops the request; another town
+is a warning. A carrier's pick-up from an inland terminal, container yard or CFS goes as the place of receipt (receipt
+stays CY). A carrier that confirms fewer containers than asked keeps the booking confirmed, and the space configuration
+counts only what it confirmed. Since 2026-11-25 the booking also carries what CargoDesk already holds (F1, F2, F5): the
+notify party and the Also Notify Party, the named account of the contract booked on, each equipment line's volume, its HS
+codes in DCSA's current extended form, Schedule B numbers and whether an export licence is needed, how the carrier's own
+pre- and on-carriage moves (truck, rail, barge), when it takes the goods at an inland place of receipt, and the routing
+reference of a sailing picked from the carrier's schedules. The screens state the rest (F1–F4, ARCHITECTURE.md §8.59
+fifth round, 2026-11-25), each field checked against the DCSA specs before it is sent:
+- **The container form:** whose container it is (the carrier's, or shipper-owned with its tare weight, booked on an equipment
+  line of its own). A reefer either runs or travels as a dry box (non-operating). An operating reefer's settings beyond its
+  temperature can be stated: humidity, air exchange, O₂ and CO₂ for a controlled atmosphere, and six settings to tick, such as
+  pre-cooling or a generator set. Only what is filled in or ticked is sent, and only with the set temperature.
+- **Carrier Booking → Details:** the transport document and loading section also states whether the carrier may substitute
+  equipment, the arrival window wanted, purchase order numbers for the shipper and the consignee, and an eBL platform with
+  our id on it. The eBL settings go with the Shipping Instructions only; the booking names us as the party the B/L is issued to.
+- **The empty pick-up:** the Pickup service's empty depot goes per equipment line.
+- **The contract:** its "Signed by" names the legal entity that signed it, sent as the service contract owner beside the
+  contract number.
+
+The Shipping Instructions, the House B/L and the VGM carry the same container facts, as far as their own DCSA versions
+define them.
+**The booking's life against DCSA's state diagram** (ARCHITECTURE.md §8.61, checked 2026-12-01): every use case of DCSA
+Booking 2.0.4's diagram is followed. Four rules came from that check:
+- **The carrier asks again.** It may ask a second time for an update or an amendment, with something new to say. Each ask is
+  recorded and gets its own task.
+- **A decline takes a waiting amendment with it.** If the carrier declines a confirmed booking while an amendment waits, the
+  booking is rejected, with the amendment.
+- **A cancellation stops changes.** Once we asked to cancel a confirmed booking, no update or amendment goes until the carrier
+  answers.
+- **The Master B/L decides on amendments.** An amendment through the booking may go only while the carrier's Master B/L is a
+  draft, issued, or waiting to be surrendered for amendment.
+
+When the Master B/L is surrendered for delivery, the carrier marks the booking completed. It can't be updated or cancelled
+any more, and CargoDesk stops asking the carrier for its status. Booking & Review then says "Completed by <carrier>" and offers no
+booking actions.
+
+**When a call to the carrier fails** (ARCHITECTURE.md §8.62, 2026-12-02): every failed call (the booking request, an update, a
+cancellation, a status check, the Shipping Instructions, a VGM declaration) is kept under a reference such as CE-7K3QXM, with one of
+six causes:
+- **No answer in time** (CARRIER-TIMEOUT): the carrier may have it. A booking request then waits to hear from the carrier: its later
+  answer is matched by our own reference, and Send again is possible only after 30 minutes, with a warning about a second booking.
+- **Not reached** (CARRIER-UNREACHABLE): the carrier doesn't have it; send it again.
+- **Sign-in refused** (CARRIER-AUTH): the admin fixes the credentials in Carrier Integrations.
+- **Refused by the carrier** (CARRIER-REFUSED): its own words are shown; correct them and send again.
+- **The carrier's system down** (CARRIER-DOWN): try again later.
+- **An unreadable answer** (CARRIER-BAD-ANSWER): the admin raises it with the carrier.
+
+The user sees what didn't work, briefly, with the code and the reference, beside the booking's own status (a confirmed booking
+stays confirmed). The admin looks the reference up in Carrier Integrations → Connection errors; the server log line starts with the
+same reference. Each carrier connection has a health state in System Health → Carriers: failing after two failures in a row, when
+admins get one alert; while CargoDesk can't sign in to or reach a carrier, Send update and Cancel wait. Send update goes only when
+something the carrier receives has changed, or when it answers the carrier's ask or change. The errors move to the archive database
+after 90 days and are kept there for good; the lookup still finds them.
+
+**A carrier with its own booking API** (CMA CGM, ARCHITECTURE.md §8.60): CargoDesk still builds the DCSA booking; Carrier Booking →
+Details adds the few things the carrier asks for that DCSA can't say, per equipment line (the partner code of the customer we book
+for, the empty's operator, a reefer's vents, the IMDG amendment), and "Before you send" lists what's still needed, what the carrier
+has no field for, and the request it will receive.
 **Pickup and Delivery: the trucker's run** (ARCHITECTURE.md §8.56, 2026-11-20): with merchant's haulage, the Pickup
 (export) or Delivery (import) service plans the run as stops in order, shared by every container unless one gets its own:
 export the empty depot, the shipper's door, the terminal; import the terminal, the consignee's door, the empty depot; any

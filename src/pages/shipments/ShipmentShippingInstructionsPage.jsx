@@ -9,6 +9,7 @@ import { Textarea } from "../../components/primitives/Form";
 import EdiMessageList from "../../components/shared/EdiMessageList";
 import GenerateDocumentModal from "../../components/shared/GenerateDocumentModal";
 import MasterBlPanel from "../../components/shared/MasterBlPanel";
+import ConnectionLine from "../../components/shared/ConnectionLine";
 import { IconFileCertificate, IconRefresh, IconWarning } from "../../components/primitives/Icon";
 import { canEditShipmentSide } from "../../utils/officeSide";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
@@ -51,6 +52,8 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
   const [masterBl, setMasterBl] = useState(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  // What didn't work when CargoDesk last sent the instructions (story TKT-CDKTEN, the user's decision 7 of 2026-12-01).
+  const [connError, setConnError] = useState(null);
 
   const shipmentContainers = containers.filter(c => c.shipmentId === shipment.id);
 
@@ -58,7 +61,9 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
     api.shippingInstructions.get(shipment.id),
     api.ediMessages.list(shipment.id),
     api.masterBl.get(shipment.id).catch(() => null),
-  ]).then(([row, m, mbl]) => {
+    api.carrierConnection.get(shipment.id, "si").catch(() => null),
+  ]).then(([row, m, mbl, cn]) => {
+    setConnError(cn?.error || null);
     setSi(row);
     setMessages(m);
     setMasterBl(mbl);
@@ -102,7 +107,7 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
       await api.shippingInstructions.submit(shipment.id);
       toast.success("Shipping Instructions submitted");
       await load();
-    } catch (e) { toast.error(e.message); }
+    } catch (e) { toast.error(e.message); load(); }
     setBusy(false);
   };
 
@@ -112,7 +117,7 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
       await api.shippingInstructions.sendUpdate(shipment.id);
       toast.success(`Update sent to ${shipment.carrierCode || "the carrier"}`);
       await load();
-    } catch (e) { toast.error(e.message); }
+    } catch (e) { toast.error(e.message); load(); }
     setBusy(false);
   };
 
@@ -173,6 +178,7 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
           drafting its Master B/L from them.
         </div>
       </div>
+      {connError && <ConnectionLine error={connError} carrier={shipment.carrierCode || "the carrier"} testId="si-connection" />}
 
       {isDraft && (
         <div style={{ background: HZ.surface, backdropFilter: "blur(20px)", border: `1px solid ${HZ.border}`,

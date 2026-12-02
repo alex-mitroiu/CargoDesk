@@ -1,4 +1,5 @@
 "use strict";
+const { configOf } = require("../lib/carrier-integrations/auth");
 
 // Inbound carrier webhook receiver (Epic TKT-KG4E49, story 4) — DCSA's Booking API is
 // asynchronous by design (a 202 Accepted response, then a later callback to a notification
@@ -22,6 +23,28 @@ const { validateRequest, errorsText, specVersion } = require("../lib/dcsa/valida
 module.exports = function carrierWebhooksRoutes(app, ctx) {
   const { query, ok, err, getCarrierAdapter, getSettings, dcsaSimulator } = ctx;
 
+  // A booking waiting to hear from the carrier after its request timed out, matched by our reference in the carrier's booking.
+  async function adoptTimedOut(reqRef, carrierCode) {
+    const waiting = await query(`SELECT cb.* FROM carrier_bookings cb WHERE cb.status='Pending' AND cb.last_response_status='send_unknown'
+      AND COALESCE(cb.carrier_booking_request_reference, '') = '' ${carrierCode ? "AND cb.carrier_code=$1" : ""} ORDER BY cb.updated_at DESC LIMIT 20`,
+      carrierCode ? [carrierCode] : []);
+    for (const b of waiting) {
+      const integ = await ctx.carrierIntegrationFor(b.carrier_code, "booking");
+      if (!integ?.adapter?.getBookingStatus || integ.adapter.prepareBooking) continue;
+      const got = await integ.adapter.getBookingStatus(integ.config, reqRef).catch(() => null);
+      const refs = Array.isArray(got?.raw?.references) ? got.raw.references : [];
+      if (!got?.ok || !refs.some(r => r.type === "CR" && r.value === b.shipment_id)) continue;
+      const now = new Date().toISOString();
+      await query("UPDATE carrier_bookings SET carrier_booking_request_reference=$1, last_response_status='received', carrier_state_at=$2, updated_at=$2 WHERE id=$3", [reqRef, now, b.id]);
+      await query(`UPDATE carrier_call_errors SET resolved_at=$1, resolved_how='the carrier had it: matched by our reference' WHERE shipment_id=$2 AND area='booking'
+        AND operation='booking-request' AND received='maybe' AND resolved_at IS NULL`, [now, b.shipment_id]);
+      await ctx.logEvent?.(b.shipment_id, "CARRIER_REQUEST_FOUND", "carrier_booking", null, reqRef,
+        JSON.stringify({ reason: `${b.carrier_code} had the request that timed out: matched by our reference` }), "CargoDesk").catch(() => null);
+      return (await query("SELECT * FROM carrier_bookings WHERE id=$1", [b.id]))[0];
+    }
+    return null;
+  }
+
   // ─── Pushes from a carrier's DCSA publisher (2026-10-28) ────────────────────────
   // Track & Trace 3.0 events, Arrival Notice 1.0 notices and notifications, Port Call 2.0 events: signed
   // like the notifications, checked against the standard's own request schema, answered 200 with the
@@ -41,7 +64,7 @@ module.exports = function carrierWebhooksRoutes(app, ctx) {
       if ((await getSettings()).api_carrier_integrations_enabled === 'false') return fail("Carrier integrations are currently disabled", 503);
       [integration] = await query("SELECT * FROM carrier_integrations WHERE id=$1 AND is_active=TRUE", [req.params.integrationId]);
       if (!integration) return fail("Integration not found or inactive", 404);
-      config = { baseUrl: integration.base_url, authHeaderName: integration.auth_header_name, credential: integration.credential, webhookSecret: integration.webhook_secret };
+      config = configOf(integration);
     }
     const adapter = getCarrierAdapter(integration.adapter_key);
     if (!adapter) return fail("No adapter registered for this integration", 500);
@@ -99,8 +122,7 @@ module.exports = function carrierWebhooksRoutes(app, ctx) {
         return err(res, "Carrier integrations are currently disabled", 503);
       [integration] = await query("SELECT * FROM carrier_integrations WHERE id=$1 AND is_active=TRUE", [req.params.integrationId]);
       if (!integration) return err(res, "Integration not found or inactive", 404);
-      config = { baseUrl: integration.base_url, authHeaderName: integration.auth_header_name,
-        credential: integration.credential, webhookSecret: integration.webhook_secret };
+      config = configOf(integration);
     }
 
     const adapter = getCarrierAdapter(integration.adapter_key);
@@ -170,7 +192,7 @@ module.exports = function carrierWebhooksRoutes(app, ctx) {
     if (!reqRef && !carrierRef)
       return err(res, "Callback carries neither a carrierBookingRequestReference nor a carrierBookingReference to correlate against", 400);
 
-    const [booking] = simulated
+    let [booking] = simulated
       ? await query(
           `SELECT * FROM carrier_bookings WHERE COALESCE(carrier_booking_request_reference, '') LIKE 'SIM-%'
              AND (carrier_booking_request_reference=$1 OR ($2 <> '' AND booking_ref=$2))
@@ -179,15 +201,26 @@ module.exports = function carrierWebhooksRoutes(app, ctx) {
           `SELECT * FROM carrier_bookings WHERE carrier_code=$1 AND COALESCE(carrier_booking_request_reference, '') <> ''
              AND (carrier_booking_request_reference=$2 OR ($3 <> '' AND booking_ref=$3))
            ORDER BY updated_at DESC LIMIT 1`, [integration.carrier_code, reqRef || "", carrierRef || ""]);
+    // A request that timed out (B5, story TKT-CDKTEN): CargoDesk never got the carrier's reference, so this one is unknown. The
+    // carrier's booking under it is read (DCSA GET /v2/bookings/{ref}); it carries our own reference (CR = the shipment), which
+    // names the booking waiting to hear from the carrier. Nothing is adopted on a guess.
+    if (!booking && reqRef) booking = await adoptTimedOut(reqRef, simulated ? null : integration.carrier_code);
     if (!booking) return err(res, "No booking sent through this integration matches this reference", 404);
 
     const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [booking.shipment_id]);
     if (!shipment) return err(res, "Shipment not found for this booking", 404);
 
+    // Notifications can arrive out of order: one older than the newest applied (by its CloudEvent `time`) is acknowledged and
+    // ignored, so a late "cancellation received" never undoes a "cancellation confirmed" (2026-12-01).
+    const eventTime = (() => { const t = Date.parse(parsedBody?.time || ""); return Number.isFinite(t) ? new Date(t).toISOString() : ""; })();
+    if (eventTime && booking.carrier_event_time && eventTime < booking.carrier_event_time)
+      return ok(res, { received: "an older notification than the state already applied: ignored", stale: true }, 200);
+
     // routes/edi.js applyCarrierState — the same handling a poll gets; a repeated notification
     // records nothing new (changed: false).
     const { message, booking: updatedBooking, changed } = await ctx.applyCarrierState(shipment, booking, response.state,
       { source: "callback", raw: parsedBody, simulated });
+    if (eventTime) await query("UPDATE carrier_bookings SET carrier_event_time=$1 WHERE id=$2 AND (carrier_event_time='' OR carrier_event_time < $1)", [eventTime, booking.id]);
     ok(res, { received: message, booking: updatedBooking, changed }, 201);
   });
 };

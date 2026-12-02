@@ -19,6 +19,7 @@
 // carrier's AMENDMENT_* answer; a notification or GET that doesn't mention the amendment leaves it as it was.
 
 const { normalizeTransportDocumentState, TD_STATUS_SPELLING, amendedTransportDocument } = require("../lib/carrier-integrations/dcsa-ebl-v3");
+const { seaRouteFor, isSeaLeg } = require("../lib/sea-route");
 
 const REVIEW_TASK = "master_bl_draft";
 const ORIGINALS_TASK = "master_bl_amendment_originals";
@@ -49,8 +50,10 @@ function compareDraft(sent, doc, shipment = {}) {
   add("notify", "Notify party", party(sp.notifyParties?.[0]), party(dp.notifyParties?.[0]));
   add("portOfLoading", "Port of loading", shipment.pol, doc.transports?.portOfLoading?.UNLocationCode);
   add("portOfDischarge", "Port of discharge", shipment.pod, doc.transports?.portOfDischarge?.UNLocationCode);
-  add("vessel", "Vessel / voyage", shipment.vessel ? `${shipment.vessel} ${shipment.voyage || ""}`.trim() : undefined,
-    (doc.transports?.vesselVoyages || [])[0] ? `${doc.transports.vesselVoyages[0].vesselName} ${doc.transports.vesselVoyages[0].carrierExportVoyageNumber}` : undefined);
+  // Every vessel in order, as the carrier's document lists them (vesselVoyages; a feeder first): `shipment.vessels` is the
+  // shipment's sea legs the same way (send audit, 2026-11-24 — the main vessel alone read as a change on any transshipment).
+  const docVessels = (doc.transports?.vesselVoyages || []).map(v => `${v.vesselName || ""} ${v.carrierExportVoyageNumber || ""}`.trim()).filter(Boolean).join("; ");
+  add("vessel", "Vessel / voyage", shipment.vessels || (shipment.vessel ? `${shipment.vessel} ${shipment.voyage || ""}`.trim() : undefined), docVessels || undefined);
   const sentEq = new Map((s.utilizedTransportEquipments || []).map(u => [u.equipmentReference || u.equipment?.equipmentReference, u]));
   const docEq = new Map((doc.utilizedTransportEquipments || []).map(u => [u.equipment?.equipmentReference || u.equipmentReference, u]));
   const cargoOf = (items, ref) => {
@@ -90,11 +93,8 @@ module.exports = function masterBlRoutes(app, ctx) {
     carrierStateAt: r.carrier_state_at || null, createdAt: r.created_at, updatedAt: r.updated_at,
   });
   // The parts of a transport document the carrier decides (ports, vessel), compared with themselves.
-  const placesOf = doc => {
-    const vv = (doc?.transports?.vesselVoyages || [])[0];
-    return { pol: doc?.transports?.portOfLoading?.UNLocationCode, pod: doc?.transports?.portOfDischarge?.UNLocationCode,
-      vessel: vv?.vesselName, voyage: vv?.carrierExportVoyageNumber };
-  };
+  const placesOf = doc => ({ pol: doc?.transports?.portOfLoading?.UNLocationCode, pod: doc?.transports?.portOfDischarge?.UNLocationCode,
+    vessels: (doc?.transports?.vesselVoyages || []).map(v => `${v.vesselName || ""} ${v.carrierExportVoyageNumber || ""}`.trim()).filter(Boolean).join("; ") });
   const amendmentSource = td => `${td.reference}@${td.amendment_requested_at || ""}`;
 
   async function tdEvent(td, type, from, to, detail = {}, actor = "") {
@@ -258,7 +258,15 @@ module.exports = function masterBlRoutes(app, ctx) {
     if (!td) return null;
     const doc = parse(td.payload);
     const events = await query("SELECT * FROM transport_document_events WHERE transport_document_id=$1 ORDER BY created_at", [td.id]);
-    const [shipment] = await query("SELECT pol, pod, vessel, voyage FROM shipments WHERE id=$1", [shipmentId]);
+    // Against the carrier's draft: the sea legs' ports and the first sea-going vessel (lib/sea-route.js), as the carrier's
+    // transport document names them (its first vesselVoyage) — not the route's ends and the main vessel, which a Pick-up
+    // leg or a feeder made read as changes the carrier never made (send audit, 2026-11-24).
+    const [row] = await query("SELECT id, pol, pod, vessel, voyage, vessel_imo FROM shipments WHERE id=$1", [shipmentId]);
+    const route = row ? await seaRouteFor(query, row) : null;
+    const seaLegs = row ? (await query("SELECT leg_type, mot, vessel, voyage FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order, created_at", [row.id]))
+      .filter(isSeaLeg).filter(l => l.vessel) : [];
+    const shipment = route ? { pol: route.pol, pod: route.pod,
+      vessels: seaLegs.length ? seaLegs.map(l => `${l.vessel} ${l.voyage || ""}`.trim()).join("; ") : row.vessel ? `${row.vessel} ${row.voyage || ""}`.trim() : "" } : null;
     const amended = parse(td.amendment_payload);
     return { ...mapMaster(td), document: doc, comparison: compareDraft(await sentInstructions(shipmentId), doc, shipment || {}),
       // The amendment asked for and not yet issued (or declined): what it changes, "sent" = requested, "carrier" = issued.

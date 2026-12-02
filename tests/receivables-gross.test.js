@@ -182,9 +182,13 @@ const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
     assert("(setup) the shipment's booking has the B/L linked", fLink.status === 200 && fLink.body.blDocumentId === fBl.body.id, JSON.stringify(fLink.body).slice(0, 200));
     const delF = await request("DELETE", `/api/shipments/${shipF}`, null, token);
     assert("a shipment whose booking has a linked B/L deletes (200)", delF.status === 200, JSON.stringify(delF.body));
+    // Since TKT-K1RODK's "shipment not found" (e47f0c6) the URL guard answers for a deleted shipment: 404 SHIPMENT_NOT_FOUND,
+    // where the booking route used to answer null. The booking goes with the shipment (ON DELETE CASCADE).
+    const fBooking = await request("GET", `/api/shipments/${shipF}/carrier-booking`, null, token);
     assert("...booking and B/L gone with it",
-      (await request("GET", `/api/shipments/${shipF}/carrier-booking`, null, token)).body === null
-      && (await request("DELETE", `/api/shipments/${shipF}/documents/${fBl.body.id}`, null, token)).status === 404);
+      fBooking.status === 404 && fBooking.body?.code === "SHIPMENT_NOT_FOUND"
+      && (await request("DELETE", `/api/shipments/${shipF}/documents/${fBl.body.id}`, null, token)).status === 404,
+      JSON.stringify(fBooking.body));
   } catch (e) {
     console.error("\nFatal:", e.message);
     failed++;

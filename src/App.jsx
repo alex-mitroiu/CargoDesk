@@ -773,7 +773,7 @@ function App() {
   const horizonPage = !!user && !authLoading && (page === "detail" || page === "dashboard" || (page === "home" && ccActive)
     || Object.values(SHIPMENT_SUBPAGES).includes(page) || Object.values(ACCOUNTING_SUBPAGES).includes(page)
     || Object.values(CARRIER_BOOKING_SUBPAGES).includes(page) || Object.values(CUSTOMS_FILING_SUBPAGES).includes(page)
-    || SERVICE_PAGE_KEYS.includes(page) || page === "mdm-facilities");
+    || SERVICE_PAGE_KEYS.includes(page) || page === "mdm-facilities" || page === "mdm-carrier-integrations" || page === "test-tools");
   if (T.hz !== horizonPage) applyTheme(isDark, horizonPage);
   if (horizonPage) loadHorizonFonts();
 
@@ -1044,6 +1044,16 @@ function App() {
       const t = setInterval(load, 60000);
       return () => clearInterval(t);
     }, []);
+    // Carrier connections that are failing, or recovered in the last 24 hours (story TKT-CDKTEN, 2026-12-01, mockup da469eb5 screen 6):
+    // one alert per connection, admins only (decision 4: failing after two failures in a row).
+    const [carrierAlerts, setCarrierAlerts] = useState([]);
+    useEffect(() => {
+      if (!isAdminUser) { setCarrierAlerts([]); return undefined; }
+      const load = () => api.carrierConnection.alerts().then(setCarrierAlerts).catch(() => {});
+      load();
+      const t = setInterval(load, 60000);
+      return () => clearInterval(t);
+    }, [isAdminUser]);
 
     const BELL_DISMISS_KEY = "cargodesk_dismissed_bell";
     const todayStr = new Date().toISOString().split('T')[0];
@@ -1072,7 +1082,8 @@ function App() {
       const remainingMilestones = visibleMilestoneAlerts.filter(m => `${m.shipmentId}-${m.milestoneKey}` !== id);
       const remainingEscalations = visibleEscalations.filter(e => `esc-${e.id}` !== id);
       const remainingHolds = visibleSpaceHolds.filter(h => `hold-${h.shipmentId}-${h.state}` !== id);
-      if (remainingBell.length === 0 && remainingBookingBell.length === 0 && remainingExpiring.length === 0 && remainingExpiringQuotes.length === 0 && remainingOverdueInv.length === 0 && remainingMilestones.length === 0 && remainingEscalations.length === 0 && remainingHolds.length === 0 && activeSysMsgs.length === 0) setBellOpen(false);
+      const remainingCarrierAlerts = visibleCarrierAlerts.filter(a => carrierAlertId(a) !== id);
+      if (remainingBell.length === 0 && remainingBookingBell.length === 0 && remainingExpiring.length === 0 && remainingExpiringQuotes.length === 0 && remainingOverdueInv.length === 0 && remainingMilestones.length === 0 && remainingEscalations.length === 0 && remainingCarrierAlerts.length === 0 && remainingHolds.length === 0 && activeSysMsgs.length === 0) setBellOpen(false);
     };
 
     // Active allocations above their alert threshold, sorted worst-first (max 5 shown).
@@ -1128,7 +1139,11 @@ function App() {
     const visibleEscalations = myEscalations.filter(e => !dismissedBell[`esc-${e.id}`]);
     const visibleSpaceHolds = spaceHoldAlerts.filter(h => !dismissedBell[`hold-${h.shipmentId}-${h.state}`]);
 
-    const bellCount = visibleEscalations.length + visibleSpaceHolds.length + visibleBellItems.length + visibleBookingBellItems.length + visibleExpiringContracts.length + visibleExpiringQuotes.length + visibleOverdueInvoiceDeadlines.length + visibleMilestoneAlerts.length + activeSysMsgs.length;
+    // A failing alert and its recovery are different items (dismissing one doesn't hide the other).
+    const carrierAlertId = a => `carrier-${a.key}-${a.kind}-${a.kind === "failing" ? a.failingSince : a.recoveredAt}`;
+    const visibleCarrierAlerts = carrierAlerts.filter(a => !dismissedBell[carrierAlertId(a)]);
+
+    const bellCount = visibleCarrierAlerts.length + visibleEscalations.length + visibleSpaceHolds.length + visibleBellItems.length + visibleBookingBellItems.length + visibleExpiringContracts.length + visibleExpiringQuotes.length + visibleOverdueInvoiceDeadlines.length + visibleMilestoneAlerts.length + activeSysMsgs.length;
 
     useEffect(() => {
       const h = e => {
@@ -1322,6 +1337,36 @@ function App() {
                             onMouseLeave={e => e.currentTarget.style.color = T.textMuted}>
                             ✕
                           </button>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+
+                {/* ── Carrier connections (admins; story TKT-CDKTEN) ── */}
+                {visibleCarrierAlerts.length > 0 && (
+                  <>
+                    <div style={{ padding: "10px 16px 8px", borderBottom: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span style={{ fontFamily: T.body, fontSize: 12, fontWeight: 700, color: T.accent }}>Carrier connections</span>
+                      <span style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>
+                        {visibleCarrierAlerts.filter(a => a.kind === "failing").length} failing
+                      </span>
+                    </div>
+                    {visibleCarrierAlerts.map(a => {
+                      const failing = a.kind === "failing";
+                      const when = iso => (iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+                      return (
+                        <div key={carrierAlertId(a)} data-testid={`bell-carrier-${a.key}`} data-kind={a.kind} style={{ display: "flex", alignItems: "flex-start", gap: 10, borderBottom: `1px solid ${T.border}22`, padding: "10px 12px 10px 16px" }}>
+                          <span aria-hidden style={{ width: 8, height: 8, borderRadius: "50%", marginTop: 5, flexShrink: 0, background: failing ? T.danger : T.success }} />
+                          <div style={{ flex: 1, minWidth: 0, fontFamily: T.body, fontSize: 12 }}>
+                            <div style={{ fontWeight: 600, color: T.text }}>{failing ? `${a.label}: the connection is failing` : `${a.label}: the connection works again`}</div>
+                            <div style={{ color: T.textMuted }}>
+                              {failing ? `Since ${when(a.failingSince)} (${a.lastFailureCode}${a.lastFailureRef ? `, ${a.lastFailureRef}` : ""}). Bookings on it can't be checked or changed until it's fixed: see System Health.`
+                                : `Back at ${when(a.recoveredAt)}.`}
+                            </div>
+                          </div>
+                          <button type="button" onClick={() => dismissBellItem(carrierAlertId(a))} title="Dismiss until tomorrow"
+                            style={{ background: "none", border: "none", cursor: "pointer", color: T.textMuted, fontSize: 14, padding: "0 0 0 4px", lineHeight: 1, flexShrink: 0 }}>×</button>
                         </div>
                       );
                     })}

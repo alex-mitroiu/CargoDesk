@@ -8,6 +8,7 @@ import DatePicker from "../../components/primitives/DatePicker";
 import { Textarea, inputBase } from "../../components/primitives/Form";
 import { IconFolder } from "../../components/primitives/Icon";
 import EdiMessageList from "../../components/shared/EdiMessageList";
+import ConnectionLine from "../../components/shared/ConnectionLine";
 import { buildVgmDeclarationHtml } from "../../utils/documentBuilders";
 
 // ─── VGM Export Service page ────────────────────────────────────────────────
@@ -268,8 +269,14 @@ const VgmServicePage = ({ shipment, containers = [], side, canEdit, onEditContai
   const [declarations, setDeclarations] = useState([]);
 
   const shipmentContainers = containers.filter(c => c.shipmentId === shipment.id);
+  // What didn't work when CargoDesk last sent a VGM declaration (story TKT-CDKTEN, the user's decision 7 of 2026-12-01). The
+  // declarations go when a container is saved with its VGM, so the line is read again whenever the containers change.
+  const [connError, setConnError] = useState(null);
   const loadDeclarations = () => api.vgm.declarations(shipment.id).then(setDeclarations).catch(() => setDeclarations([]));
   useEffect(() => { loadDeclarations(); }, [shipment.id]);
+  useEffect(() => {
+    api.carrierConnection.get(shipment.id, "vgm").then(r => setConnError(r?.error || null)).catch(() => setConnError(null));
+  }, [shipment.id, containers]);
   // Every vgm_declaration/vgm_acceptance/vgm_rejection message across every container on this
   // shipment — one shared thread rather than splitting per-container, since each message's own
   // payload already names its containerNumber (EdiMessageList shows the raw payload).
@@ -343,6 +350,7 @@ const VgmServicePage = ({ shipment, containers = [], side, canEdit, onEditContai
 
   return (
     <div id="svcvgm-page" style={{ maxWidth: 1100, margin: "0 auto" }}>
+      {connError && <div style={{ marginBottom: 18 }}><ConnectionLine error={connError} carrier={shipment.carrierCode || "the carrier"} testId="vgm-connection" /></div>}
 
       {/* Header / service summary */}
       <div id="svcvgm-header" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: 10, boxShadow: T.cardShadow,

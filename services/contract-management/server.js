@@ -76,6 +76,10 @@ async function initSchema() {
   // on the same pattern (Postgres's ADD COLUMN IF NOT EXISTS is natively idempotent, safe on
   // every boot) for why this isn't folded into the CREATE TABLE above.
   await query(`ALTER TABLE contracts ADD COLUMN IF NOT EXISTS commodity_types TEXT DEFAULT ''`);
+  // Who signed the contract with the carrier (F1, 2026-11-25; the monolith's lib/schema.js has the same pair): DCSA's
+  // serviceContractOwner. The monolith checks the legal entity before passing it on.
+  await query(`ALTER TABLE contracts ADD COLUMN IF NOT EXISTS signed_by_branch_id TEXT NOT NULL DEFAULT ''`);
+  await query(`ALTER TABLE contracts ADD COLUMN IF NOT EXISTS signed_by_name TEXT NOT NULL DEFAULT ''`);
   await query(`
     CREATE TABLE IF NOT EXISTS contract_legs (
       id                     TEXT PRIMARY KEY,
@@ -183,6 +187,7 @@ const mapContract = r => ({
   dgAllowed: r.dg_allowed, imdgClasses: JSON.parse(r.imdg_classes || "[]"),
   validFrom: r.valid_from, validTo: r.valid_to, currency: r.currency, status: r.status,
   notes: r.notes, createdAt: r.created_at,
+  signedByBranchId: r.signed_by_branch_id || "", signedByName: r.signed_by_name || "",
 });
 // polLinkedAllowed/podLinkedAllowed/polCarrierHaulage/podCarrierHaulage read via `!!` rather than
 // `=== 1` — a real bug this migration would otherwise introduce silently: `true === 1` is
@@ -695,6 +700,8 @@ app.post("/internal/contracts", async (req, res) => {
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
     [id, contractNumber, contractRef, carrierCode, namedAccountId, namedAccount, movementType,
      !!dgAllowed, validFrom, validTo, currency, status, notes, createdAt, effCommodityTypes]);
+  if ("signedByBranchId" in (req.body || {})) await query("UPDATE contracts SET signed_by_branch_id=$1, signed_by_name=$2 WHERE id=$3",
+    [String(req.body.signedByBranchId || "").trim(), String(req.body.signedByName || "").trim().slice(0, 70), id]);
   await saveContractContainerTypes(id, containerTypes);
   await saveContractImdgClasses(id, imdgClasses);
   const routingIds = await saveRoutings(id, routings);
@@ -730,6 +737,8 @@ app.put("/internal/contracts/:id", async (req, res) => {
     [contractNumber, contractRef, carrierCode, namedAccountId, namedAccount, movementType,
      !!dgAllowed, validFrom, validTo, currency, status, notes, effCommodityTypes, req.params.id]);
   if (result.length === 0) return err(res, "Not found", 404);
+  if ("signedByBranchId" in (req.body || {})) await query("UPDATE contracts SET signed_by_branch_id=$1, signed_by_name=$2 WHERE id=$3",
+    [String(req.body.signedByBranchId || "").trim(), String(req.body.signedByName || "").trim().slice(0, 70), req.params.id]);
   await saveContractContainerTypes(req.params.id, containerTypes);
   await saveContractImdgClasses(req.params.id, imdgClasses);
   const routingIds = await saveRoutings(req.params.id, routings);

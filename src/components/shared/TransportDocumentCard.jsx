@@ -45,9 +45,16 @@ const summaryOf = o => {
   if (o.placeOfIssue) items.push({ label: "Issued at", value: o.placeOfIssue });
   if (o.partialLoad != null) items.push({ label: "Partial loading", value: o.partialLoad ? "allowed" : "not allowed" });
   if (o.customsReferences.length) items.push({ label: "Customs references", value: String(o.customsReferences.length) });
+  if (o.equipmentSubstitution === true) items.push({ label: "Other equipment", value: "fine" });
+  if (o.arrivalFrom) items.push({ label: "Arrive", value: `${o.arrivalFrom} – ${o.arrivalTo}` });
+  if (o.purchaseOrders.shipper.length + o.purchaseOrders.consignee.length) items.push({ label: "Purchase orders", value: String(o.purchaseOrders.shipper.length + o.purchaseOrders.consignee.length) });
+  if (o.eblPlatform) items.push({ label: "eBL", value: o.eblPlatform });
   return items.length ? items : [{ label: "Nothing stated", value: "none of these is sent" }];
 };
-const statedCount = dcsa => Object.keys(dcsa || {}).length;
+const statedCount = (dcsa, o) => Object.keys(dcsa || {}).length + (o ? (o.purchaseOrders.shipper.length ? 1 : 0) + (o.purchaseOrders.consignee.length ? 1 : 0) + (o.eblPlatform ? 1 : 0) : 0);
+const SUBSTITUTION = [[false, "No"], [true, "Yes, e.g. a 40' HC for a 40'"]];
+const posText = list => (list || []).join(", ");
+const posOf = text => String(text || "").split(/[,;\n]/).map(v => v.trim()).filter(Boolean);
 
 // sentToCarrier: the booking already went (awaiting the answer or confirmed): a change goes with the next update, sent from
 // Booking & Review (audit E, 2026-11-24, TKT-EYDOU0).
@@ -59,12 +66,17 @@ export function TransportDocumentCard({ shipment, open, onToggle, sentToCarrier 
     if (!d?.options) return;
     setData(d);
     setDraft({ numberOfDocuments: d.options.numberOfDocuments == null ? "" : String(d.options.numberOfDocuments), placeOfIssue: d.options.placeOfIssue,
-      customsReferences: d.options.customsReferences.map(r => ({ type: r.type, countryCode: r.countryCode, value: r.values.join(", ") })) });
+      customsReferences: d.options.customsReferences.map(r => ({ type: r.type, countryCode: r.countryCode, value: r.values.join(", ") })),
+      arrivalFrom: d.options.arrivalFrom || "", arrivalTo: d.options.arrivalTo || "",
+      poShipper: posText(d.options.purchaseOrders?.shipper), poConsignee: posText(d.options.purchaseOrders?.consignee),
+      eblPlatform: d.options.eblPlatform || "", eblPlatformId: d.options.eblPlatformId || "" });
   };
   const load = useCallback(() => api.bookingRequestOptions.get(shipment.id).then(fromServer).catch(e => toast.error(e.message)), [shipment.id]);
   useEffect(() => { load(); }, [load]);
   if (!data || !draft) return null;
-  const o = data.options;
+  // Every field present, also from a server (or a test) that predates F1–F3.
+  const o = { equipmentSubstitution: null, arrivalFrom: "", arrivalTo: "", eblPlatform: "", eblPlatformId: "", ...data.options,
+    purchaseOrders: { shipper: data.options.purchaseOrders?.shipper || [], consignee: data.options.purchaseOrders?.consignee || [] } };
   const canEdit = !!data.canEdit && !busy;
   const save = async body => {
     setBusy(true);
@@ -78,7 +90,19 @@ export function TransportDocumentCard({ shipment, open, onToggle, sentToCarrier 
   const refsBody = rows => ({ customsReferences: rows.map(r => ({ type: r.type, countryCode: r.countryCode, values: String(r.value || "").split(",").map(v => v.trim()).filter(Boolean) })) });
   const refsChanged = rows => JSON.stringify(refsBody(rows).customsReferences.filter(r => r.type || r.countryCode || r.values.length))
     !== JSON.stringify(o.customsReferences);
-  const n = statedCount(data.dcsa);
+  const n = statedCount(data.dcsa, o);
+  // The arrival window saves when both days are there, or both are cleared.
+  const saveArrival = d => {
+    if ((d.arrivalFrom && d.arrivalTo) || (!d.arrivalFrom && !d.arrivalTo)) {
+      if (d.arrivalFrom !== o.arrivalFrom || d.arrivalTo !== o.arrivalTo) save({ arrivalFrom: d.arrivalFrom, arrivalTo: d.arrivalTo });
+    }
+  };
+  // The eBL platform saves with our id on it (DCSA's issueTo needs both), or cleared.
+  const saveEbl = d => {
+    if (!d.eblPlatform) { if (o.eblPlatform) save({ eblPlatform: "" }); return; }
+    if (d.eblPlatformId.trim() && (d.eblPlatform !== o.eblPlatform || d.eblPlatformId.trim() !== o.eblPlatformId)) save({ eblPlatform: d.eblPlatform, eblPlatformId: d.eblPlatformId.trim() });
+  };
+  const partiesJson = data.parties && Object.keys(data.parties).length ? data.parties : null;
   const status = (
     <span data-testid="transport-document-status" style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", padding: "2px 8px", borderRadius: 5,
       background: n ? HZ.cyanBg : HZ.neutralBg, color: n ? HZ.cyan : HZ.textMuted, border: `1px solid ${n ? `color-mix(in srgb, ${HZ.cyan} 40%, transparent)` : HZ.border}` }}>
@@ -148,12 +172,82 @@ export function TransportDocumentCard({ shipment, open, onToggle, sentToCarrier 
         <span style={hint()}>Asked by some customs at booking time, e.g. Egypt's ACID number. Each: the type as that customs calls it, its country, the value. customsReferences.</span>
       </div>
 
+      {/* F1–F3 (2026-11-25, mockup 4623b3c4 version 3, question 13, approved): what the carrier should know beyond the cargo. */}
+      <div data-testid="td-beyond" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: "14px 18px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+          <span style={label()}>Another equipment type is fine</span>
+          <Choice id="td-substitution" options={SUBSTITUTION} value={o.equipmentSubstitution === true} disabled={!canEdit} onChange={v => save({ equipmentSubstitution: v })} />
+          <span style={hint()}>May the carrier give another type than asked? isEquipmentSubstitutionAllowed (sent as no until it's yes).</span>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+          <span style={label()}>Must arrive between</span>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+            <input type="date" aria-label="Arrive from" data-testid="td-arrival-from" value={draft.arrivalFrom} disabled={!canEdit} style={input(!canEdit)}
+              onChange={e => { const d = { ...draft, arrivalFrom: e.target.value }; setDraft(d); saveArrival(d); }} />
+            <input type="date" aria-label="Arrive by" data-testid="td-arrival-to" value={draft.arrivalTo} disabled={!canEdit} style={input(!canEdit)}
+              onChange={e => { const d = { ...draft, arrivalTo: e.target.value }; setDraft(d); saveArrival(d); }} />
+          </div>
+          <span style={hint()}>At the place of delivery: the first and the last day. Not sent with a sailing from the carrier's own schedules (DCSA: not with a routing reference).</span>
+          {data.arrivalDropped && <span data-testid="td-arrival-dropped" style={{ ...hint(), color: HZ.warn }}>Not sent now: the sailing has the carrier's routing reference.</span>}
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+          <span style={label()}>Issue the B/L to</span>
+          <div data-testid="td-issue-to" style={{ ...input(true), opacity: 1 }}>{data.ourEntity ? `${data.ourEntity} (us)` : "No legal entity behind the export office"}</div>
+          <span style={hint()}>Who receives the original: us, the booking agent. Sent with a bill of lading only. issueTo.</span>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+          <label style={label()} htmlFor="td-ebl-platform">Electronic B/L platform</label>
+          <select id="td-ebl-platform" data-testid="td-ebl-platform" value={draft.eblPlatform} disabled={!canEdit} style={input(!canEdit)}
+            onChange={e => { const d = { ...draft, eblPlatform: e.target.value }; setDraft(d); saveEbl(d); }}>
+            <option value="">None: a paper B/L</option>
+            {(data.platforms || []).map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}
+          </select>
+          {draft.eblPlatform && (
+            <input aria-label="Our ID on the platform" data-testid="td-ebl-id" placeholder="Our ID on that platform" value={draft.eblPlatformId} disabled={!canEdit}
+              onChange={e => setDraft(d => ({ ...d, eblPlatformId: e.target.value }))} onBlur={() => saveEbl(draft)} style={input(!canEdit)} />
+          )}
+          <span style={hint()}>Goes in the Shipping Instructions (isElectronic, issueTo with sendToPlatform and our ID): the booking can't say a B/L is electronic.</span>
+          {data.eblProblem && <span data-testid="td-ebl-problem" style={{ ...hint(), color: HZ.warn }}>Shipping Instructions refused: {data.eblProblem}.</span>}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "14px 18px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+          <label style={label()} htmlFor="td-po-shipper">Shipper's purchase orders</label>
+          <input id="td-po-shipper" data-testid="td-po-shipper" placeholder="e.g. DI-PO-88412, DI-PO-88413" value={draft.poShipper} disabled={!canEdit} style={input(!canEdit)}
+            onChange={e => setDraft(d => ({ ...d, poShipper: e.target.value }))}
+            onBlur={() => { if (JSON.stringify(posOf(draft.poShipper)) !== JSON.stringify(o.purchaseOrders.shipper)) save({ purchaseOrders: { shipper: posOf(draft.poShipper) } }); }} />
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+          <label style={label()} htmlFor="td-po-consignee">Consignee's purchase orders</label>
+          <input id="td-po-consignee" data-testid="td-po-consignee" placeholder="e.g. BHG-45120" value={draft.poConsignee} disabled={!canEdit} style={input(!canEdit)}
+            onChange={e => setDraft(d => ({ ...d, poConsignee: e.target.value }))}
+            onBlur={() => { if (JSON.stringify(posOf(draft.poConsignee)) !== JSON.stringify(o.purchaseOrders.consignee)) save({ purchaseOrders: { consignee: posOf(draft.poConsignee) } }); }} />
+        </div>
+        <span style={{ ...hint(), gridColumn: "1 / -1" }}>Separated by commas, each up to 35 characters. purchaseOrderReferences on the shipper and the consignee.</span>
+      </div>
+
+      <div data-testid="td-empty-pickup" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted }}>
+        <span style={{ ...label(), padding: "2px 8px", borderRadius: 5, background: HZ.neutralBg, border: `1px solid ${HZ.border}` }}>Empty pick-up</span>
+        {data.emptyPickups?.length
+          ? data.emptyPickups.map(e => <span key={e.line}>{e.place}{e.facility ? ` (${e.facility})` : ""}{e.dateTime ? `, ${e.dateTime.slice(0, 16).replace("T", " ")}` : ""}</span>)
+          : <span>From the Pickup service's empty-pick-up stop, when it has one with a depot: none now, so the carrier names the depot.</span>}
+      </div>
+
       <div style={inset()}>
         <div style={sectionLabelStyle()}>In the booking request · DCSA Booking 2.0</div>
         <pre data-testid="transport-document-dcsa" style={{ margin: 0, fontFamily: HZ_MONO, fontSize: 11.5, lineHeight: 1.55, color: HZ.text, background: HZ.surface2,
           border: `1px solid ${HZ.border}`, borderRadius: 10, padding: "10px 12px", overflowX: "auto" }}>
-          {n ? JSON.stringify(data.dcsa, null, 2) : "// nothing stated: none of these fields is sent"}
+          {Object.keys(data.dcsa || {}).length || partiesJson ? JSON.stringify({ ...data.dcsa, ...(partiesJson ? { documentParties: partiesJson } : {}) }, null, 2)
+            : "// nothing stated: none of these fields is sent"}
         </pre>
+        {data.shippingInstructions && (
+          <>
+            <div style={sectionLabelStyle()}>In the Shipping Instructions · DCSA eBL 3.0</div>
+            <pre data-testid="transport-document-si" style={{ margin: 0, fontFamily: HZ_MONO, fontSize: 11.5, lineHeight: 1.55, color: HZ.text, background: HZ.surface2,
+              border: `1px solid ${HZ.border}`, borderRadius: 10, padding: "10px 12px", overflowX: "auto" }}>{JSON.stringify(data.shippingInstructions, null, 2)}</pre>
+          </>
+        )}
         <div style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted }}>
           Only what's stated goes. Kept on the shipment, set before sending; changed after sending, it goes with the next update or amendment.
           {!data.canEdit && " Only the shipment's OCC/BK (export side), an admin or an operator can change it."}

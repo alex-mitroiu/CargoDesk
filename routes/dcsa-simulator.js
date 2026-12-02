@@ -32,7 +32,14 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
     // An admin also gets the token the demo carrier's own API requires (release audit R2), to call it directly.
     const admin = (req.user?.roles || [req.user?.role]).includes("admin");
     ok(res, { production, available: await dcsaSimulator.allowed(), capabilities: [...dcsaSimulator.CAPABILITIES],
+      nextBookingAnswer: dcsaSimulator.getNextBookingAnswer ? dcsaSimulator.getNextBookingAnswer() : null,
       ...(admin && { accessToken: dcsaSimulator.accessToken() }) });
+  });
+
+  // How the demo carrier answers the next booking request (story TKT-CDKTEN): { answer: null | "timeout" | "down" }.
+  app.post("/api/test-tools/dcsa-sim/next-answer", write, async (req, res) => {
+    if (!(await dcsaSimulator.allowed())) return err(res, "The demo carrier is off (App Settings → Demo carrier)", 409);
+    ok(res, { nextBookingAnswer: dcsaSimulator.setNextBookingAnswer(req.body?.answer || null) });
   });
 
   // ─── Test Tools: play the carrier ───────────────────────────────────────────
@@ -51,7 +58,9 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
     const byRef = new Map(rows.map(r => [r.carrier_booking_request_reference, r]));
     ok(res, sims.filter(s => byRef.has(s.carrierBookingRequestReference)).map(s => {
       const r = byRef.get(s.carrierBookingRequestReference);
-      return { ...s, shipmentId: r.shipment_id, pol: r.pol || null, pod: r.pod || null, cargoDeskBooking: mapCarrierBooking(r) };
+      // The ports the carrier was booked for (its POL/POD), not the shipment's route ends (B2, 2026-11-24).
+      const at = code => (s.shipmentLocations || []).find(l => l.locationTypeCode === code)?.location?.UNLocationCode || null;
+      return { ...s, shipmentId: r.shipment_id, pol: at("POL") || r.pol || null, pod: at("POD") || r.pod || null, cargoDeskBooking: mapCarrierBooking(r) };
     }));
   });
 

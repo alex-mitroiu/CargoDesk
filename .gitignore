@@ -164,6 +164,8 @@ services/customers/customers.db
 # pgdata/ (added when the monolith itself migrated to Postgres) needs the identical rule.
 pgdata/
 services/*/pgdata/
+# The archive database's embedded data (lib/archive.js, 2026-12-01): kept for good, backed up with pgdata/, never committed.
+pgdata-archive/
 # db/cargodesk.sample.db is the one exception — a committed, pre-seeded copy carrying only
 # static MDM reference data (ports/carriers/vessels/commodities/regions/trade lanes/countries),
 # never shipments/contracts/customers/users. server.js copies it to cargodesk.db automatically

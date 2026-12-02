@@ -346,6 +346,22 @@ const UserManualPage = () => {
             <em>Ships dangerous goods</em>, then give the contact and its 24-hour phone, and the
             provider (e.g. CHEMTREC) and the shipper's reference with it if it has one. The Dangerous
             Goods Declaration (DG01) prints the same contact.</P>
+          <P>Under the UN number, <strong>IMDG facts the carrier is told</strong> holds the packing group,
+            flash point, EmS, subsidiary risk and, for an N.O.S. entry, the technical name. Below them
+            are nine questions the carrier must have answered (marine pollutant, limited quantity,
+            waste and six more). Each starts at <em>Not stated</em>. The booking request is refused
+            until all nine have a Yes or No; nothing is guessed as "no". The line at the bottom says what
+            the booking would do now. A missing flash point for class 3, or a missing packing group, is
+            a warning when the request is sent, not a refusal. DG01 prints all of it.</P>
+          <P><strong>Whose container</strong> is the carrier's unless you pick <em>Shipper-owned (SOC)</em>; then give its{" "}
+            <Tag>Tare weight (kg)</Tag>. The carrier books a shipper-owned container on its own line, with its number and
+            tare, and the request is refused without the tare. A reefer is <em>Operating</em> or{" "}
+            <em>Non-operating (as a dry box)</em>: a non-operating one is booked on its own line with no temperature. Under an
+            operating reefer's set temperature, <strong>More reefer settings</strong> takes the humidity, the air exchange
+            (m³/h or ft³/h), O₂ and CO₂ (which ask the carrier for a controlled atmosphere), and six settings to tick: vents
+            open, drain holes open, genset, pre-cool before release, cold treatment and bulb mode. Only what you fill in or
+            tick is sent, and only with the set temperature: settings without one stop the booking request, and the panel
+            says so.</P>
           <Screenshot src={imgCargoList} alt="The Cargo page showing a container tree" caption="The Cargo page — every container on the shipment on the left, its own cargo breakdown underneath it. Both '+ Add Container' and '⬆ Import Containers' sit right above the list." />
         </StepBody>
         <Step n={3}>Or import a whole spreadsheet at once</Step>
@@ -517,6 +533,30 @@ const UserManualPage = () => {
             delivery leg to a door does the same with the consignee's address. With Merchant's Haulage the carrier gets no
             address: the trucker you choose gets it from the Pickup or Delivery service. A profile without an address (or, for a classified location, its GPS coordinates) or without a phone
             or e-mail stops the request, saying what to add.</P>
+          <P>When the goods are collected somewhere else (a supplier's plant, a cold store, a 3PL warehouse), name that place
+            in <Tag>Pick up at</Tag> under the Pick-up leg (<Tag>Deliver at</Tag> under a Delivery leg to a door): any customer
+            profile. The carrier gets that company's name and address as the place of receipt and where the containers are
+            positioned; the shipper keeps its own details. The DCSA booking has no contact for a place, so the carrier calls
+            the shipper. A door whose country differs from the address sent stops the request; a different town is only a
+            warning, since a port code often names the nearest town. A carrier's pick-up from an inland terminal, container
+            yard or CFS goes as the place of receipt too.</P>
+          <P>The booking also tells the carrier the notify party (and the Also Notify Party from Parties &amp; Offices), the
+            named account of the contract you book on, each container type's volume and HS codes, the packages' Schedule B
+            numbers and whether an export licence is needed (from the AES fields on Cargo), how the carrier's own haulage moves
+            (the leg's Movement by: truck, rail or barge) and, for a sailing picked from the carrier's own schedules, its
+            routing. Fill those in where they are and they go; nothing is sent for what's empty.</P>
+          <P>In <Tag>Transport document and loading</Tag> you can also say:</P>
+          <ul style={{ margin: "0 0 10px", paddingLeft: 20 }}>
+            <li style={{ fontFamily: T.body, fontSize: 14, color: T.text, lineHeight: 1.8 }}>whether <em>another equipment type is fine</em>;</li>
+            <li style={{ fontFamily: T.body, fontSize: 14, color: T.text, lineHeight: 1.8 }}>when the goods <em>must arrive between</em> (not
+              sent with a sailing picked from the carrier's schedules, since its routing already fixes the arrival);</li>
+            <li style={{ fontFamily: T.body, fontSize: 14, color: T.text, lineHeight: 1.8 }}>the shipper's and the consignee's purchase order numbers;</li>
+            <li style={{ fontFamily: T.body, fontSize: 14, color: T.text, lineHeight: 1.8 }}>an <Tag>Electronic B/L platform</Tag> with our ID on it.</li>
+          </ul>
+          <P>The platform goes with the Shipping Instructions, as one original; the booking itself only names us as the party
+            the B/L is issued to. When the Pickup service has an empty pick-up stop at a depot, that depot goes to the
+            carrier for each container type. On a contract, <Tag>Signed by (our legal entity)</Tag> names who signed it
+            with the carrier: the booking sends it as the contract's owner next to the contract number.</P>
           <P>With <strong>Merchant's Haulage</strong>, plan the trucker's run on <Tag>Export Services → Pickup</Tag> (or{" "}
             <Tag>Import Services → Delivery</Tag>). Click <Tag>Add the usual stops</Tag> (the empty depot, the shipper's door, the
             terminal; on import the terminal, the consignee's door, the empty depot), pick each place (a terminal or depot from
@@ -547,6 +587,53 @@ const UserManualPage = () => {
             states them, its charges). If something changed, choose: <Tag>Accept the carrier's
             version</Tag> (it goes onto the shipment), <Tag>Ask the carrier to amend</Tag>, or{" "}
             <Tag>Escalate…</Tag>.</P>
+          <P>The carrier can come back later. When it asks for an update (before confirming) or an
+            amendment (after), the banner on <Tag>Booking & Review</Tag> quotes what it said and leads to{" "}
+            <Tag>Send update to carrier</Tag>. When it rolls a confirmed booking to another sailing, the
+            banner says what changed, and the shipment keeps its sailing until you accept the carrier's
+            version. Either way a High task appears on the board and closes by itself once someone
+            acts.</P>
+          <P>When the carrier confirms <strong>fewer containers than you asked for</strong>, the booking is
+            still Confirmed; the banner names what it took (for example 1 of the 2 × 45G1, the ISO code of a 40' high cube), and the
+            space configuration counts only what the carrier confirmed. Book the rest on another sailing or
+            carrier, or ask the carrier to amend. After you send an amendment, the banner says it waits
+            for the carrier, and <Tag>Withdraw the amendment</Tag> takes it back (with a reason); the
+            carrier keeps the booking as it was.</P>
+          <P>If the shipment changes after the carrier got the request (containers, set points, dangerous
+            goods, the route, parties), <Tag>Details</Tag> shows a card <strong>Changed since the carrier
+            got it</strong> with what was sent and what it is now, and the Shipments list marks the booking
+            in amber. Send the update from there, or leave it if the change doesn't matter to the carrier.</P>
+          <P>The carrier can ask more than once. A second request for an update or an amendment, with
+            something new, shows on the banner and gets its own task. Some answers close what you can do:
+            after you ask to cancel a confirmed booking, nothing else goes until the carrier answers. An
+            amendment can go only while the carrier's Master B/L is a draft, issued, or waiting to be
+            surrendered for amendment. Once the B/L is surrendered for delivery, the carrier marks the
+            booking <strong>completed</strong>, and it can't be updated or cancelled any more. If the
+            carrier declines a confirmed booking while your amendment waits, the booking is rejected
+            and can be escalated like any other.</P>
+          <P><Tag>Send update to carrier</Tag> is on only when something the carrier receives has changed
+            (the card above says what), or when you answer the carrier's request or its change. Otherwise the
+            button says why it's off. A completed booking shows <strong>Completed by</strong> the carrier and
+            no booking actions.</P>
+          <P><strong>When a call to the carrier fails</strong>, a <strong>Connection</strong> line appears
+            beside the booking's status (on Details, Review, Shipping Instructions and the VGM page). It says
+            what didn't work and who can fix it, with a cause code and a reference such as{" "}
+            <Tag>CE-7K3QXM</Tag>: give the reference to your admin, who looks it up under Master Data →
+            Carrier Integrations → Connection errors. The causes: no answer in time, not reached, sign-in
+            refused, refused by the carrier (its own words are shown), the carrier's system down, and an
+            answer that couldn't be used. A booking request with <strong>no answer in time</strong> may still
+            have reached the carrier: the booking waits to hear from it, and its answer is matched to the
+            booking when it comes. After 30 minutes you can send it again; CargoDesk asks first, because the
+            carrier may end up with two bookings. When CargoDesk can't sign in to or reach a carrier at all,
+            the line says it's a known problem (your admin was told), and Send update and Cancel wait until
+            the connection works. System Health lists every carrier connection.</P>
+          <P>For a carrier booked through its own API (CMA CGM), <Tag>Details</Tag> has a fold with what
+            that carrier asks for beside the DCSA booking, per equipment line: the CMA CGM partner code of the
+            customer you book for (kept on the customer under Identifiers), how and by whom the empty is
+            collected (the Pickup service's trucker unless you type another), a reefer's vents, the IMDG
+            amendment. <strong>Before you send</strong>, next to <Tag>Send Booking Request</Tag>, lists what's
+            still needed (Send waits for it), what the carrier has no field for, and the request it will
+            receive.</P>
           <P>A booking the carrier rejects, changes, or doesn't answer can be <strong>escalated</strong>{" "}
             to OCC/AY (export office) or CCL/CO (import office). They find another carrier or sailing —
             Lane Steering suggests the order — and send it back as instructions; you then click{" "}

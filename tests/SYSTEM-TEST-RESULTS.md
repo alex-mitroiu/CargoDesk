@@ -1230,3 +1230,142 @@ A first full run (2026-11-23) read Cypress 8/42 for nothing: the replica's clone
 screenshots among them, so Vite failed on every page). The clone is now synced by content (scratchpad `replica-sync.cjs`)
 and the run repeated. The audit's live checks (an untouched FOB shipment booked, a dangerous goods send refused, a Completed
 shipment, an off-list Freight Terms) ran on the replica before and after the fixes (`tests/release-audit-0918.test.js`).
+
+### 2026-11-24: the carrier booking fixes and the send audit (TKT-K7ICYT, unreleased)
+
+The gap review's High bugs B1, B2, B3, L1, L2 (B4 with B1) and the send audit's findings A1–A9 (TKT-4AZSZA), server side;
+ARCHITECTURE.md §8.59. The screens wait for mockup 4623b3c4. Same CI-style setup (empty databases, no seed step,
+`REFERENCE_DOWNLOADS=off`).
+
+| Check | Result |
+|---|---|
+| Full backend, each file on its own | **141/141 files** (with the new `tests/carrier-booking-fixes.test.js`, 59 checks) |
+| Vitest | **612/612 in 58 files** (2 new: the printed ports, `houseBlPrint.test.js`) |
+| Cypress | not run: no screen changed yet |
+
+The first run of the new test found a regression in the fix itself, kept: with every DG container short of a fact, the refusal
+stopped naming the shipper's missing emergency contact; fixed. It also showed that DCSA SI 3.0.3 has no dangerous goods on
+the shipper's side, so the SI builder's own DG block had been getting complete DG shipments' instructions refused (A2).
+
+### 2026-11-25: round 2 of the carrier booking fixes (unreleased)
+
+The approved screens (DG facts, the Booking & Review banners, Test Tools "What the carrier received", DG01), the carrier's
+pick-up place for inland terminals (P1), the door-place warning (P2), changed since sent (L3, server), withdrawing an amendment
+(L5, server), confirmed bookings addressed by their booking number (A10), the form's reefer fix (A11). TC-120.
+
+| Check | Result |
+|---|---|
+| Full backend, each file on its own | **141/141 files** (`carrier-booking-fixes.test.js` 72 checks) |
+| Vitest | **624/624 in 61 files** |
+| Cypress, one spec per run in Edge | **7/7 specs, 29/29 tests**: the new `carrier-booking-fixes.cy.js` 4/4, and `booking-carrier-answers`, `carrier-booking-lifecycle`, `carrier-booking-negative`, `dcsa-amend-equip-arrival`, `dcsa-demo-carrier`, `house-bl` 25/25 |
+| Production build | OK |
+
+`dcsa-lifecycle.test.js` needed one change: its fake carrier and its PUT check now expect the booking number once confirmed (A10).
+
+### 2026-11-25: round 3 of the carrier booking fixes (unreleased)
+
+Mockup 4623b3c4 version 2 approved: the changed-since-sent card (L3), Withdraw the amendment (L5), a partial confirmation
+counted in space (L4, option A, with the demo carrier's Confirm in part), "Pick up at" / "Deliver at" on a carrier's door leg
+with a country mismatch refused (P2, option A). TC-121.
+
+| Check | Result |
+|---|---|
+| Full backend, each file on its own | **141/141 files** (`carrier-booking-fixes.test.js` 83 checks) |
+| Vitest | **627/627 in 61 files** |
+| Cypress, one spec per run in Edge | `carrier-booking-fixes.cy.js` **8/8**; `carrier-booking-folds`, `schedules`, `schedules-route-dialogs`, `schedules-happy-path`, `shipment-form` **26/26** |
+| Production build | OK |
+
+Found while testing: after Send update to carrier, the banner kept asking for the update until the carrier's acknowledgement
+arrived, so a fast click could send it twice. It now says "Update sent" as soon as it goes (`bookingBanner.js`). The L3 card's
+equipment text now carries the line's weight; a weight change used to read the same on both sides.
+
+### 2026-11-25: F1–F5, the booking's DCSA fields from what CargoDesk holds (unreleased)
+
+Other parties (N1, N2, NAC), volumes, extended HS codes, Schedule B, export licences, the carrier's carriage modes, the date at
+an inland place of receipt, the routing reference; the request's format version for "changed since sent". TC-122.
+
+| Check | Result |
+|---|---|
+| Full backend, each file on its own | **142/142 files** (the new `booking-request-fields.test.js` 18 checks) |
+| A built request with every new field | valid DCSA Booking 2.0.4 (`validateOutbound`) |
+| "Changed since sent" on a copy of the user's database, two sweeps | 199 open bookings checked: **0** flagged for CargoDesk's own format change (193 would have been without the baseline), the **12** whose sailing or contract really changed still flagged, the same on both sweeps |
+
+Found while checking: the request sent HS codes only in the field Booking 2.0.4 deprecates (`HSCodes`); it now sends
+`extendedHSCodes` too. The gap review's F1 named the contract's named account as the service contract owner; DCSA's owner is
+the party that signed the contract, so the named account goes as NAC and the owner waits for the user.
+
+### 2026-11-25/27: F1–F4's screens (fifth round, unreleased)
+
+Shipper-owned and non-operating containers, a reefer's settings, substitution, the arrival window, purchase orders, the eBL
+platform, the empty pick-up from the Pickup plan, the contract's "Signed by". TC-123.
+
+| Check | Result |
+|---|---|
+| Full backend on the CI replica (empty database, no seed step), each file on its own, 2026-11-27 | **142/143 files**; the one failure (`main-vessel-carrier-changes.test.js`, 40/41) came from the new test, fixed below |
+| After the fix, on a fresh replica database: `booking-request-equipment.test.js` then `main-vessel-carrier-changes.test.js` | **26/26** and **41/41** |
+| Vitest | **630/630** in 62 files |
+| Cypress `carrier-booking-fixes.cy.js` in Edge, with the F1–F4 screens (2026-11-25) | **12/12** |
+| Every booking, SI and VGM body the new test builds | valid DCSA Booking 2.0.4, eBL 3.0.3 and VGM 1.0 (`validateOutbound`), the written Conditions included |
+
+Found while testing: the new `booking-request-equipment.test.js` (9th in `npm test`) saved a real MAEU sailing NLRTM → USNYC
+16 days out and left it. A saved sailing comes before the demo schedules in Schedule Search, so the 93rd file's search on that
+lane found no demo transshipments. The application works as designed; the test now removes its sailing when it ends, like its
+contract and depot. The 2026-11-25 full run had passed only because the new test didn't exist yet.
+
+### 2026-11-27: the CarrierBooking API Hub and the CMA CGM connector, server side (unreleased)
+
+CMA CGM booked through its own API (Booking Request 1.12.0) beside the canonical DCSA booking, against a demo CMA CGM; OAuth2 and
+API-key sign-in for every carrier; the dangerous goods' net weight. TC-124.
+
+| Check | Result |
+|---|---|
+| Full backend on the CI replica (empty database, no seed step), each file on its own | **145/145 files** (the two new ones included) |
+| `cmacgm-connector.test.js` after the last changes (behalfOf required, the preview, LEI named), with 4 neighbouring booking files | **74/74**; the four **83/83, 26/26, 170/170, 40/40** |
+| `cmacgm-spec-drift.test.js` against CMA's live OpenAPI file | CMA still publishes **1.12.0**; every field CargoDesk sends is there with its type, nothing new required |
+| Vitest | **630/630** in 62 files (one unhandled error on the first run only, not seen in two reruns; its text wasn't captured) |
+| The research document's example: DCSA 2.0.4 + the extension through the mapper | CMA's example field for field, valid against CargoDesk's schema of CMA's request |
+
+Found while building: CMA's packaging list has no UN/ECE Rec 21 field (goodsPackaging left out; optional at CMA); CMA requires
+the DG net weight, which CargoDesk didn't record (added as DCSA netWeight for every carrier); a party's other identifying codes
+(an LEI) were dropped without a word (now named); without a partner code the booking would have gone as our own (now refused,
+question 4).
+
+### 2026-12-01: the booking against DCSA Booking 2.0.4's state diagram (unreleased)
+
+Every use case of the diagram (UC1–UC14) checked; five gaps fixed (UC2/UC6 repeated asks, UC10 with an amendment waiting, UC12
+COMPLETED, UC13 updates while a cancellation waits, the note on amendments and the Master B/L). TC-125.
+
+| Check | Result |
+|---|---|
+| Full backend on the CI replica (empty database, no seed step), each file on its own | **146/146 files** (the new `dcsa-booking-states.test.js` 15 checks) |
+| Vitest | **630/630** in 62 files; one unhandled error, not a failure (see below) |
+
+Found while testing: the CI replica's `node_modules` had been deleted (a temp-folder cleanup), so the first run hung at the
+first start; the replica now links the repo's `node_modules` (and `services/mdm`'s). The Vitest unhandled error, also seen
+once on 2026-11-27, comes from `App.test.jsx`: the landing page's weather widget (`LandingPage.jsx` fetchWeather) calls
+open-meteo over the network, and a reply that lands after the test environment is torn down sets state with no `window`. It
+depends on network timing; no test fails from it. Not fixed (outside this check).
+
+### 2026-12-02: the CMA CGM screens and carrier connection errors (unreleased)
+
+The CMA CGM booking screens as the user answered on 2026-12-01 (H8, TC-126), and carrier connection errors with the carrier health
+check, Send update only when something changed, the timeout's wait (B5) and the archive (TKT-CDKTEN, TC-127; ARCHITECTURE.md §8.62).
+
+| Check | Result |
+|---|---|
+| Full backend on the CI replica (empty database, no seed step), each file on its own | **147/147 files** (the new `carrier-connection-errors.test.js` 28 checks; `cmacgm-connector.test.js` 87 checks with the H8 reads and the CMA timeout) |
+| Vitest | **661/661** in 65 files (new: `CarrierExtensionFold.test.jsx`, `CarrierApiScreens.test.jsx`, `CarrierConnectionScreens.test.jsx`; banner, Details page and DG facts cases); no unhandled error |
+| Edge, CI replica, dark and light | Carrier Integrations (sign-in, Test sign-in), the CMA details fold, Before you send, a booking sent to the demo CMA CGM and confirmed from Test Tools; the connection line (down, not reached, timeout), Review with nothing changed (Send update off, saying why), the known outage, System Health → Carriers, the admins' bell, the reference lookup, Test Tools' next answers; no page errors |
+
+Found while testing:
+- **Out-of-order carrier notifications (pre-existing, fixed).** Notifications are sent in order but can arrive out of order. A late
+  "cancellation received" put a cancelled booking's carrier state back to CONFIRMED / CANCELLATION_RECEIVED (seen in
+  `dcsa-booking-states.test.js` once Send update stopped going unchanged and the timing shifted). The webhook now ignores a
+  notification older than the newest applied (CloudEvent `time`, `carrier_bookings.carrier_event_time`).
+- Node's `fetch` reports a blocked port (e.g. 9) as "bad port" with no network code: the test's closed port is 59999.
+- Older tests sent unchanged updates (now refused, NOTHING_CHANGED): `dcsa-lifecycle`, `dcsa-simulator` and `dcsa-booking-states`
+  weigh a container again first.
+- The demo carrier's own timeout resolves itself: its late notification is matched by our reference, as designed. The waiting state was
+  photographed against a local port that accepts and never answers.
+- The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
+

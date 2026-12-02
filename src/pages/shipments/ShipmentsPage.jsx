@@ -473,6 +473,13 @@ const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, financ
                     {[s.bookingState.sub, s.bookingState.since && sinceText(s.bookingState.since)].filter(Boolean).join(" · ")}
                   </span>
                 )}
+                {/* L3 (mockup 4623b3c4 version 2, approved): the shipment no longer matches what the carrier holds. */}
+                {s.bookingChangedSinceSent?.length > 0 && (
+                  <span data-testid={`booking-cell-${s.id}-drift`} style={{ fontFamily: T.body, fontSize: 11, color: T.warning, maxWidth: "100%", overflow: "hidden",
+                    textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`Changed since sent: ${s.bookingChangedSinceSent.join(", ")}`}>
+                    Changed since sent · {s.bookingChangedSinceSent.join(", ")}
+                  </span>
+                )}
               </div>
               <div>{(() => {
                 if (!financeEnabled) return null;

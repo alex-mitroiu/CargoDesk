@@ -89,6 +89,12 @@ describe("Space holds", () => {
   it("the form says the fixed 5 and 7 days, and its own rule opens with a switch", () => {
     goto("space-configs");
     cy.contains("button", "＋ Add Configuration", { timeout: 15000 }).should("not.be.disabled").click();
+    // The Holds block shows once a contract reference is picked: this run's contract has one, picked for you.
+    cy.get('[data-testid="space-config-form"]').within(() => {
+      cy.get('input[placeholder="Search carrier code or name…"]').type("HLCU");
+      cy.contains("button", "HLCU").trigger("mousedown", { button: 0 });
+      cy.get('select[aria-label="Contract number"]').select(`SH-UI-${stamp}`);
+    });
     cy.get('[data-testid="scf-holds"]').scrollIntoView().within(() => {
       cy.contains("5 days").should("be.visible");
       cy.contains("7 days before its departure").should("be.visible");

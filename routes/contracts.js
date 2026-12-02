@@ -70,7 +70,21 @@ module.exports = function contractsRoutes(app, ctx) {
     ["contract_number", "contractNumber"], ["contract_ref", "contractRef"], ["carrier_code", "carrierCode"],
     ["named_account_id", "namedAccountId"], ["named_account", "namedAccount"], ["movement_type", "movementType"],
     ["valid_from", "validFrom"], ["valid_to", "validTo"], ["currency", "currency"], ["status", "status"], ["notes", "notes"],
+    ["signed_by_name", "signedByName"],
   ];
+  // Who signed the contract with the carrier (F1, 2026-11-25, question 15 approved B): one of our legal entities, or none (then
+  // the booking names the booking agent's, the legal entity behind the shipment's export office). A save that doesn't carry
+  // signedByBranchId keeps what is stored. → {} (not sent) | { fields } | { error }.
+  async function signerOf(body = {}) {
+    if (!("signedByBranchId" in body)) return {};
+    const id = String(body.signedByBranchId || "").trim();
+    if (!id) return { fields: { signedByBranchId: "", signedByName: "" } };
+    const [b] = await query("SELECT id, name FROM branches WHERE id=$1", [id]);
+    if (!b) return { error: `Signed by: ${id} isn't one of the legal entities (Organisation → Legal entities)` };
+    return { fields: { signedByBranchId: b.id, signedByName: String(b.name || "").slice(0, 70) } };
+  }
+  const saveSigner = (id, fields) => fields
+    ? query("UPDATE contracts SET signed_by_branch_id=$1, signed_by_name=$2 WHERE id=$3", [fields.signedByBranchId, fields.signedByName, id]) : null;
   // oldContainerTypes/oldImdgClasses are pre-resolved by the caller from the junction tables
   // BEFORE saveContractArray below deletes and re-inserts them — container_types/imdg_classes no
   // longer live on oldRow itself (TKT-5YYLNT: those columns are frozen, no longer written to).
@@ -802,8 +816,10 @@ module.exports = function contractsRoutes(app, ctx) {
     if (norm.problems.length) return err(res, lineProblemsError(norm.problems));
     const commodity = await resolveCommodityTypes(req.body?.commodityTypes);
     if (commodity.error) return err(res, commodity.error);
+    const signer = await signerOf(req.body || {});
+    if (signer.error) return err(res, signer.error);
     if (await isRemote()) {
-      try { return ok(res, await callContractService("POST", "/internal/contracts", { ...req.body, commodityTypes: commodity.value, routings: norm.routings, legs: norm.legs, rates: norm.rates }), 201); }
+      try { return ok(res, await callContractService("POST", "/internal/contracts", { ...req.body, ...(signer.fields || {}), commodityTypes: commodity.value, routings: norm.routings, legs: norm.legs, rates: norm.rates }), 201); }
       catch (e) { return err(res, e.message, e.status || 502); }
     }
     const { contractNumber="", contractRef="", carrierCode="", namedAccountId="", namedAccount="",
@@ -823,6 +839,7 @@ module.exports = function contractsRoutes(app, ctx) {
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [id, contractNumber, contractRef, carrierCode, namedAccountId, namedAccount, movementType,
            !!dgAllowed, validFrom, validTo, currency, status, notes, createdAt, effCommodityTypes]);
+    await saveSigner(id, signer.fields);
     await saveContractContainerTypes(id, containerTypes);
     await saveContractImdgClasses(id, imdgClasses);
     const routingIds = await saveRoutings(id, routings);
@@ -838,6 +855,8 @@ module.exports = function contractsRoutes(app, ctx) {
   });
 
   app.put("/api/contracts/:id", write, async (req, res) => {
+    const signer = await signerOf(req.body || {});
+    if (signer.error) return err(res, signer.error);
     if (await isRemote()) {
       // The service owns no shipments, so the routing-in-use guard runs here first, against the
       // routings the service currently holds (same split as DELETE's reference guard below).
@@ -850,7 +869,7 @@ module.exports = function contractsRoutes(app, ctx) {
         if (commodity.error) return err(res, commodity.error);
         const inUse = await routingsInUse((current.routings || []).map(r => r.id), norm.routings);
         if (inUse.length) return err(res, routingInUseError(inUse, Object.fromEntries((current.routings || []).map(r => [r.id, r.name]))), 409);
-        return ok(res, await callContractService("PUT", `/internal/contracts/${req.params.id}`, { ...req.body, commodityTypes: commodity.value, routings: norm.routings, legs: norm.legs, rates: norm.rates }));
+        return ok(res, await callContractService("PUT", `/internal/contracts/${req.params.id}`, { ...req.body, ...(signer.fields || {}), commodityTypes: commodity.value, routings: norm.routings, legs: norm.legs, rates: norm.rates }));
       }
       catch (e) { return err(res, e.message, e.status || 502); }
     }
@@ -904,6 +923,7 @@ module.exports = function contractsRoutes(app, ctx) {
       [contractNumber, contractRef, carrierCode, namedAccountId, namedAccount, movementType,
            !!dgAllowed, validFrom, validTo, currency, effStatus, notes, effCommodityTypes, req.params.id]);
     if (updated.length === 0) return err(res, "Not found", 404);
+    await saveSigner(req.params.id, signer.fields);
     await saveContractContainerTypes(req.params.id, containerTypes);
     await saveContractImdgClasses(req.params.id, imdgClasses);
     const routingIds = await saveRoutings(req.params.id, routings);
@@ -919,7 +939,8 @@ module.exports = function contractsRoutes(app, ctx) {
     const lgs  = await query("SELECT * FROM contract_legs  WHERE contract_id=$1 ORDER BY leg_order", [req.params.id]);
     const rts  = await query("SELECT * FROM contract_rates WHERE contract_id=$1 ORDER BY sort_order", [req.params.id]);
     const rtgs = await query("SELECT * FROM contract_routings WHERE contract_id=$1 ORDER BY sort_order", [req.params.id]);
-    await logContractFieldDiffs(req.params.id, oldRow, { contractNumber, contractRef, carrierCode, namedAccountId, namedAccount, movementType, containerTypes, dgAllowed, imdgClasses, validFrom, validTo, currency, status: effStatus, notes }, oldContainerTypes, oldImdgClasses);
+    await logContractFieldDiffs(req.params.id, oldRow, { contractNumber, contractRef, carrierCode, namedAccountId, namedAccount, movementType, containerTypes, dgAllowed, imdgClasses, validFrom, validTo, currency, status: effStatus, notes,
+      signedByName: signer.fields ? signer.fields.signedByName : (oldRow?.signed_by_name || "") }, oldContainerTypes, oldImdgClasses);
     const oldRatesWithRoutingName = oldRates.map(r => ({ ...r, routingName: oldRoutingsById[r.routing_id] || '' }));
     const newRatesWithRoutingName = rates.map(r => ({
       ...r,
