@@ -19,7 +19,7 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
 | Backend API tests | `tests/*.test.js` (plain Node, `fetch` against the running monolith) | 143 files; 132 in the `npm test` chain, the rest in the per-service `test:*` scripts. A full pass runs 140: the chain plus the distribution and contract-service suites | `npm test`, or one file: `node tests/<name>.test.js` |
 | Microservice tests | `services/*/tests/*.test.js` | per service | `npm run test:contract-service`, `test:mdm-service`, `test:kanban-service`, `test:customer-service`, `test:screening-service`, `test:distribution-service` |
 | Frontend unit tests | `src/**/*.test.js(x)` (Vitest + Testing Library) | 58 files, 610 tests | `npm run test:frontend` |
-| Browser tests | `cypress/e2e/*.cy.js` | 42 specs, 309 tests (1 pending by design) | `npx cypress run` (from this VS Code shell: `env -u ELECTRON_RUN_AS_NODE npx cypress run`); in Edge, one spec per run (step 4) |
+| Browser tests | `cypress/e2e/*.cy.js` | 44 specs, 325 tests (1 pending by design) | `npx cypress run` (from this VS Code shell: `env -u ELECTRON_RUN_AS_NODE npx cypress run`), one run over every spec, as CI (step 4) |
 
 **How to run a full pass**
 1. Start the stack (`npm run dev`), or restart only the monolith. Stop it with
@@ -28,9 +28,10 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
    `LOGIN_RATE_MAX=1000 DOC_ACTION_RATE_MAX=500 EXPORT_RATE_MAX=200 AI_EXTRACT_RATE_MAX=200 AI_CHAT_RATE_MAX=200`.
 3. Run the backend files one at a time and read each result. `npm test` is a `&&` chain that stops
    silently at the first failing file, so its final tally can hide every file after it.
-4. Run Vitest, then Cypress against :5173. In Edge 158 and later (Cypress 15.21), run one spec per `cypress run`,
-   each with a time limit: a run with several specs crashes when it moves to the second ("* is not a valid URL"),
-   and a spec that hangs would otherwise go unnoticed.
+4. Run Vitest, then Cypress against :5173, with a time limit on the run: a spec that hangs would otherwise go
+   unnoticed. Chrome/Edge 158 need Cypress 15.21.2 or later: with 15.21.0 a run with several specs crashed when it
+   moved to the second ("* is not a valid URL", cypress-io/cypress#35195), which is why runs from 2026-11-21 to
+   2026-12-02 went one spec at a time.
 
 **Test data rules**
 - Every test that creates a shipment provisions its own offices (`ensureOffices()`):

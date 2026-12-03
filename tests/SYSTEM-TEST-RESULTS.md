@@ -1384,3 +1384,13 @@ step, `REFERENCE_DOWNLOADS=off`).
 Found by the full run: `tests/contract-improvements.test.js` made a scratch contract valid to 2027-01-01 and a space configuration
 from today for 30 days, refused from 2026-12-02 (4 checks). Fixed: the contract runs to the start of the year after next. About 25
 more files mix fixed dates with today (TKT-WZ9QM1).
+
+### 2026-12-03: Cypress 15.21.2, one run over every spec again
+
+CI's Cypress job had been red since run #142 (2026-11-30), failing about 40–60 s into Run Cypress with no failed test and no
+screenshot: GitHub's runner image moved to Chrome 158, and Cypress 15.21.0 then aborts on opening the second spec ("* is not a
+valid URL", cypress-io/cypress#35195, fixed in 15.21.2). The backend and frontend jobs of run #143 (v0.91.19) were green.
+
+| Check | Result |
+|---|---|
+| Cypress 15.21.2, every spec in ONE run in Edge 158, the CI replica's empty databases | **44/44 specs, 324 of 325 tests (1 pending by design), 13 min** |
