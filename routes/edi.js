@@ -1256,8 +1256,6 @@ module.exports = function ediRoutes(app, ctx) {
 
     const requestedBy = user?.name || user?.email || "";
     let booking = await upsertPendingBooking(shipment, correlationId, requestedBy);
-    // A space hold that ended unsent counts again now the request goes out (TKT-K1RODK, lib/space-holds.js).
-    await ctx.spaceHolds?.retake(shipment.id).catch(e => console.warn("Space hold retake failed:", e.message));
 
     // Sent to the carrier (TKT-KG4E49) — or the simulator. Never a 500 on failure: the carrier
     // answers asynchronously anyway, and a failed send is marked on the booking and returned.
@@ -1303,6 +1301,9 @@ module.exports = function ediRoutes(app, ctx) {
       }
       [booking] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
     }
+    // A space hold that ended unsent counts again once the request is with the carrier (TKT-K1RODK, lib/space-holds.js): after the
+    // send, so a send that failed doesn't take the space back (the pre-release audit of 2026-12-03; retake checks it).
+    await ctx.spaceHolds?.retake(shipment.id).catch(e => console.warn("Space hold retake failed:", e.message));
 
     broadcast(shipment.id, { type: "booking_status_changed", booking: mapCarrierBooking(booking) });
 
@@ -1678,7 +1679,17 @@ module.exports = function ediRoutes(app, ctx) {
     const reason = String(req.body?.reason || "").trim().slice(0, 1000);
     const result = await integ.adapter.cancelAmendment(integ.config, carrierRefOf(booking), { reason });
     if (!result.ok && result.unsupported) return err(res, result.error, 409);
-    if (!result.ok) return err(res, `${booking.carrier_code} did not accept the withdrawal (${result.error}). Nothing was changed — try again.`, 502);
+    // Every carrier call tells the connection's health; a failure is kept under a reference (story TKT-CDKTEN; the pre-release
+    // audit of 2026-12-03 found this one left out).
+    const connWd = { integ, carrierCode: booking.carrier_code, operation: "amendment-withdrawal", area: "booking", shipmentId: shipment.id,
+      bookingId: booking.id, user: req.user?.name || req.user?.email || "" };
+    if (!result.ok) {
+      const connectionError = await ctx.carrierConnections.failed({ ...connWd, result, request: `PATCH booking ${carrierRefOf(booking)} (amendment withdrawal)` });
+      return res.status(502).json({ connectionError, error: connectionError
+        ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
+        : `${booking.carrier_code} did not accept the withdrawal (${result.error}). Nothing was changed — try again.` });
+    }
+    await ctx.carrierConnections.worked(connWd);
     const [amendmentMsg] = await query(`SELECT id FROM edi_messages WHERE shipment_id=$1 AND direction='out' AND message_type='booking_amendment'
       AND correlation_id=$2 AND status <> 'withdrawn' ORDER BY created_at DESC LIMIT 1`, [shipment.id, booking.correlation_id]);
     if (amendmentMsg) await query("UPDATE edi_messages SET status='withdrawn' WHERE id=$1", [amendmentMsg.id]);

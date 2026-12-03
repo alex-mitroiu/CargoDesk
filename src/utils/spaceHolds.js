@@ -6,7 +6,9 @@ export const HOLD_DAYS = 5;
 export const CUTOFF_DAYS = 7;
 
 const holdable = bookingStatus => !bookingStatus || bookingStatus === "Created";
-export const releasedHold = s => !!s && s.spaceHoldOutcome === "released" && holdable(s.bookingStatus);
+// A request whose send failed never reached the carrier: for a hold it is not sent yet (lib/space-holds.js holdStatus).
+const holdStatus = s => (s.bookingStatus === "Pending" && s.bookingSendFailed ? "Created" : s.bookingStatus);
+export const releasedHold = s => !!s && s.spaceHoldOutcome === "released" && holdable(holdStatus(s));
 
 // "Sun 22 Nov" for an ISO day.
 export const holdDay = day =>

@@ -968,6 +968,13 @@ const UserManualPage = () => {
           over). A shipment counts in the week of its ETD, or of its cargo-ready date until it has one;
           a weekly row shows <Tag>TEU/wk</Tag> and the week, and its Linked Shipments shows every week.
           The minimum commitment is always for the whole period.</P>
+        <P><strong>Space holds</strong> — a shipment booked on a space configuration only holds its space until its booking
+          request reaches the carrier: at most 5 days from taking it, and never later than 7 days before its ETD (it always keeps
+          it until the day after). Then the space goes back to the pool, or, if the configuration has a rule of its own (the Holds
+          block on its form: its own days, and whether to release the space or flag the shipment), the shipment is flagged and
+          keeps it. Sending the booking request takes the space again; a request that failed to send doesn't. The shipment's{" "}
+          <Tag>Contracts &amp; Schedules</Tag> page says until when it holds the space, the Holds column counts the holds per
+          configuration, and the bell lists the holds of the export offices you handle.</P>
         <Screenshot src={imgDashboard} alt="The Consumption Dashboard Overview tab" caption="The Consumption Dashboard's Overview tab — allocated/confirmed/remaining TEU, an on-time health bar, and the shipments falling inside the selected week." />
         <H3>Steering</H3>
         <P>The <Tag>Steering</Tag> tab shows how many shipments sailing in the chosen dates followed
@@ -1327,7 +1334,7 @@ const UserManualPage = () => {
         <P><strong>Offices</strong> — the carrier's own offices and companies: name, location (any UN/LOCODE, so an office in Madrid is <Tag>ESMAD</Tag> even though Madrid isn't a port), address, contact, working hours, what it can do, and its <strong>creditor code</strong> (how your finance system knows it when it bills you). An office that shipments or invoices already name can't be removed; set it inactive instead.</P>
         <P><strong>Coverage</strong> — which office acts where. Each row is a port or a whole country, for exports or imports, and a role: <strong>Booking</strong> (takes your bookings, exports only), <strong>Import office</strong> (handles the arrival, imports only) or <strong>Billing</strong> (the company that invoices you). A row for a port beats a row for its country. For example: Spain, export, booking → Madrid; ESBCN, export, billing → Barcelona. With no billing row, the booking office bills the export side and the import office the import side. <strong>Check a route</strong> shows the four offices any port of loading and discharge would get.</P>
         <P><strong>Our account numbers</strong> — your customer number at the carrier for each of your legal entities that books with it, and (if the carrier asks) the name it gives that code. A booking carries the number of the legal entity behind the shipment's export office.</P>
-        <P><strong>Connection</strong> — the carrier's DCSA connection (Carrier Integrations). There is one per carrier; what differs by country or entity is the account number.</P>
+        <P><strong>Connection</strong> — the carrier's DCSA connection (Carrier Integrations). There is one per carrier; what differs by country or entity is the account number. If you change a connection's address (its base URL or its token URL), enter its saved secret again: a saved credential, API key or client secret is only sent to the address it was saved for, and the form marks the fields to fill.</P>
         <H3>Vessels</H3>
         <P>The IMO vessel registry: each ship with its IMO number, flag, build year and tonnage. Search by name, IMO, or type. A test or demo installation starts with a sample list of 350 retired ships to try CargoDesk with; a production installation starts with none. Ships arrive by themselves once AIS Vessel Tracking is on (each one the first time its report comes in), and you can add one with <Tag>＋ Add Vessel</Tag>. A vessel with no confirmed name yet shows <em>"Name pending — awaiting a clean AIS report"</em> rather than garbled data; it fills in automatically once a real position report comes through.</P>
         <Screenshot src={imgMdmVessels} alt="The Master Data Vessels list" caption="Master Data → Vessels — a searchable index of the IMO registry." />

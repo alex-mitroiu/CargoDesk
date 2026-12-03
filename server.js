@@ -2884,7 +2884,7 @@ app.param("shipmentId", shipmentStatusLock);
 const IMPORTED_SENDING_PATHS = [
   /^\/documents\/[^/]+\/send-(email|edi|webhook)$/,
   /^\/edi-messages\/booking-request$/,
-  /^\/carrier-booking\/(send-update|accept-changes|check-status|cancel)$/,
+  /^\/carrier-booking\/(send-update|accept-changes|check-status|cancel|withdraw-amendment)$/,
   /^\/shipping-instructions\/(submit|send-update|cancel|reset)$/,
   /^\/master-bl\/(approve|refresh|amend|amendment\/cancel)$/,
   /^\/house-bl\/(issue-ebl|approval\/send)$/,
@@ -3748,9 +3748,9 @@ const recomputeSpaceBadge = async shipmentId => {
         // confirmed or pending — the picker's rule when it was booked. One the carrier has
         // confirmed is measured against the other confirmed bookings only, so a pending booking
         // added later flags itself, not the shipment that already holds confirmed space.
-        const [ownBooking] = await query("SELECT status FROM carrier_bookings WHERE shipment_id=$1", [shipmentId]);
-        // A released hold (TKT-K1RODK) holds no space, so it can't exceed any: no badge until its request is sent.
-        const ownReleased = spaceHoldRules.releasedHold(shipment.space_hold_outcome, ownBooking?.status);
+        const [ownBooking] = await query("SELECT status, last_response_status FROM carrier_bookings WHERE shipment_id=$1", [shipmentId]);
+        // A released hold (TKT-K1RODK) holds no space, so it can't exceed any: no badge until its request reaches the carrier.
+        const ownReleased = spaceHoldRules.releasedHold(shipment.space_hold_outcome, ownBooking?.status, ownBooking?.last_response_status);
         const othersStatus = ownBooking?.status === "Confirmed"
           ? "cb.status = 'Confirmed'"
           : "COALESCE(cb.status, '') NOT IN ('Rejected', 'Cancelled')"; // confirmed + pending (incl. not booked yet)

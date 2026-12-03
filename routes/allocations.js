@@ -1,7 +1,7 @@
 "use strict";
 
 const { mondayOf, isoWeekNumber, mondaysBetween, spaceDateOf } = require("../lib/iso-week");
-const { countsSql, validateRule } = require("../lib/space-holds");
+const { countsSql, holdStatusSql, validateRule } = require("../lib/space-holds");
 
 module.exports = function allocationsRoutes(app, ctx) {
   const { query, transaction, ok, err, uid, requireRole, mapAllocation, logEntityEvent, linkedPortCodes, findMatchingContractLegs,
@@ -114,7 +114,7 @@ module.exports = function allocationsRoutes(app, ctx) {
     // Per shipment: a Confirmed booking the carrier confirmed only in part counts what it confirmed (carrier_bookings.confirmed_teu,
     // the gap review's L4, the user's option A, 2026-11-25); the containers it left out count nowhere until they're booked.
     const rows = await query(`
-      SELECT s.allocation_id AS allocation_id, cb.status AS booking_status, s.etd AS etd, s.cargo_ready_date AS cargo_ready_date,
+      SELECT s.allocation_id AS allocation_id, ${holdStatusSql("cb")} AS booking_status, s.etd AS etd, s.cargo_ready_date AS cargo_ready_date,
              CASE WHEN cb.status = 'Confirmed' AND cb.confirmed_teu IS NOT NULL
                   THEN LEAST(COALESCE(SUM(${TEU_EXPR("c")}), 0), cb.confirmed_teu) ELSE COALESCE(SUM(${TEU_EXPR("c")}), 0) END AS teu
       FROM containers c
@@ -123,7 +123,7 @@ module.exports = function allocationsRoutes(app, ctx) {
       WHERE s.allocation_id IS NOT NULL AND s.allocation_id != ''
         AND COALESCE(s.status, '') <> 'Cancelled' -- no demand left, booked or not (a never-booked one used to stay "pending")
         AND ${countsSql("s", "cb")} -- a hold that ended unsent went back to the pool (lib/space-holds.js, TKT-K1RODK)
-      GROUP BY s.id, s.allocation_id, cb.status, cb.confirmed_teu, s.etd, s.cargo_ready_date
+      GROUP BY s.id, s.allocation_id, cb.status, cb.last_response_status, cb.confirmed_teu, s.etd, s.cargo_ready_date
     `);
     const map = new Map();
     const add = (bucket, status, teu) => {

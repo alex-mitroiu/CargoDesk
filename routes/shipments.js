@@ -61,6 +61,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
              COALESCE(sell.total, 0) AS margin_sell_usd,
              COALESCE(ms.overdue_count, 0) AS overdue_count,
              cb.status AS booking_status,
+             cb.last_response_status AS booking_last_response,
              cb.requested_at AS booking_requested_at,
              cb.decided_at AS booking_decided_at,
              cb.changed_fields AS booking_changed_fields,

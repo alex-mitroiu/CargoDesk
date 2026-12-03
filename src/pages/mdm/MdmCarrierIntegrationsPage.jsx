@@ -42,17 +42,20 @@ export const signInSummary = r => {
   return r.hasApiKey ? { text: "API key only", ok: true } : { text: "Not set", ok: false };
 };
 
-// A write-only secret: blank keeps the saved one.
-const Secret = ({ id, label, value, onChange, isSet, placeholder }) => {
+// A write-only secret: blank keeps the saved one — unless the address it goes to changed (reenter): a saved secret is only
+// sent where it was saved for (the pre-release audit of 2026-12-03), so the server asks for it again.
+const Secret = ({ id, label, value, onChange, isSet, placeholder, reenter = false }) => {
   const [show, setShow] = useState(false);
+  const again = isSet && reenter && !value.trim();
   return (
     <label htmlFor={id} style={{ minWidth: 0 }}><span style={lbl()}>{label}</span>
       <div style={{ display: "flex", gap: 6 }}>
         <input id={id} type={show ? "text" : "password"} value={value} onChange={e => onChange(e.target.value)} autoComplete="new-password"
-          placeholder={isSet ? "Leave blank to keep it" : placeholder} style={{ ...inp(), fontFamily: HZ_MONO }} />
+          placeholder={again ? "Enter it again" : isSet ? "Leave blank to keep it" : placeholder} style={{ ...inp(), fontFamily: HZ_MONO }} />
         <button type="button" onClick={() => setShow(x => !x)} style={pillBtnStyle()}>{show ? "Hide" : "Show"}</button>
       </div>
-      <span style={{ ...hint(), fontFamily: HZ_MONO, color: isSet ? HZ.good : HZ.textMuted }}>{isSet ? "● Set" : "Not set"}</span>
+      {again ? <span style={{ ...hint(), color: HZ.warn }}>The address changed: enter it again</span>
+        : <span style={{ ...hint(), fontFamily: HZ_MONO, color: isSet ? HZ.good : HZ.textMuted }}>{isSet ? "● Set" : "Not set"}</span>}
     </label>
   );
 };
@@ -74,6 +77,9 @@ const IntegrationForm = ({ init, adapters, onSave, onCancel }) => {
   const allowed = adapter ? adapter.capabilities : CAPABILITY_OPTIONS.map(o => o.code);
   const toggleCapability = code => set({ capabilities: form.capabilities.includes(code) ? form.capabilities.filter(c => c !== code) : [...form.capabilities, code] });
   const valid = form.carrierCode && form.adapterKey && (form.authType !== "oauth2" || (form.tokenUrl.trim() && form.clientId.trim()));
+  // Same comparison as the server (routes/carrier-integrations.js): trimmed, without a trailing slash.
+  const moved = (now, was) => isEdit && String(now || "").trim().replace(/\/+$/, "") !== String(was || "").trim().replace(/\/+$/, "");
+  const tokenMoved = moved(form.tokenUrl, init?.tokenUrl), baseMoved = moved(form.baseUrl, init?.baseUrl);
 
   const save = async () => {
     setSaving(true);
@@ -123,7 +129,7 @@ const IntegrationForm = ({ init, adapters, onSave, onCancel }) => {
                 <input id="ci-token" value={form.tokenUrl} onChange={e => set({ tokenUrl: e.target.value })} placeholder="https://auth.example.com/oauth2/token" style={{ ...inp(), fontFamily: HZ_MONO }} /></label>
               <label htmlFor="ci-client" style={{ minWidth: 0 }}><span style={lbl()}>Client ID</span>
                 <input id="ci-client" value={form.clientId} onChange={e => set({ clientId: e.target.value })} style={{ ...inp(), fontFamily: HZ_MONO }} /></label>
-              <Secret id="ci-secret" label="Client secret" value={form.clientSecret} onChange={v => set({ clientSecret: v })} isSet={!!init?.hasClientSecret} placeholder="The client secret" />
+              <Secret id="ci-secret" label="Client secret" value={form.clientSecret} onChange={v => set({ clientSecret: v })} isSet={!!init?.hasClientSecret} placeholder="The client secret" reenter={tokenMoved} />
               <label htmlFor="ci-scope" style={{ minWidth: 0 }}><span style={lbl()}>Default scope</span>
                 <input id="ci-scope" value={form.oauthScopes} onChange={e => set({ oauthScopes: e.target.value })} placeholder="Optional" style={{ ...inp(), fontFamily: HZ_MONO }} />
                 <span style={hint()}>{adapter?.ownApi ? "Each of the carrier's APIs asks for its own scope; the connector asks for it." : "Sent when the token is asked for."}</span></label>
@@ -141,7 +147,7 @@ const IntegrationForm = ({ init, adapters, onSave, onCancel }) => {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 }}>
               <label htmlFor="ci-hname" style={{ minWidth: 0 }}><span style={lbl()}>Header</span>
                 <input id="ci-hname" value={form.authHeaderName} onChange={e => set({ authHeaderName: e.target.value })} placeholder="Authorization" style={{ ...inp(), fontFamily: HZ_MONO }} /></label>
-              <Secret id="ci-hval" label="Value" value={form.credential} onChange={v => set({ credential: v })} isSet={!!init?.hasCredential} placeholder="The key or token" />
+              <Secret id="ci-hval" label="Value" value={form.credential} onChange={v => set({ credential: v })} isSet={!!init?.hasCredential} placeholder="The key or token" reenter={baseMoved} />
             </div>
           </div>
         )}
@@ -149,7 +155,7 @@ const IntegrationForm = ({ init, adapters, onSave, onCancel }) => {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 }}>
             <label htmlFor="ci-keyh" style={{ minWidth: 0 }}><span style={lbl()}>API key header</span>
               <input id="ci-keyh" value={form.apiKeyHeader} onChange={e => set({ apiKeyHeader: e.target.value })} placeholder="Optional, e.g. KeyId" style={{ ...inp(), fontFamily: HZ_MONO }} /></label>
-            <Secret id="ci-key" label="API key" value={form.apiKey} onChange={v => set({ apiKey: v })} isSet={!!init?.hasApiKey} placeholder="Optional" />
+            <Secret id="ci-key" label="API key" value={form.apiKey} onChange={v => set({ apiKey: v })} isSet={!!init?.hasApiKey} placeholder="Optional" reenter={baseMoved} />
           </div>
           <span style={hint()}>For a carrier's APIs that take a key instead of a token{adapter?.ownApi ? ` (${adapter.carrierName}'s reference lists)` : ""}.</span>
         </div>

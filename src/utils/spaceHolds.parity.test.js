@@ -20,6 +20,13 @@ describe("Space holds: browser and server agree", () => {
     expect(browser.releasedHold({ spaceHoldOutcome: outcome, bookingStatus })).toBe(server.releasedHold(outcome, bookingStatus));
   });
 
+  // A request whose send failed stays Pending but never reached the carrier: a hold that ended stays released (audit 2026-12-03).
+  it.each([["released", "Pending", true, true], ["released", "Pending", false, false], ["released", "Confirmed", true, false], ["", "Pending", true, false]])(
+    "a hold %s with a booking %s, send failed %s, counts the same way (released: %s)", (outcome, bookingStatus, sendFailed, released) => {
+      expect(browser.releasedHold({ spaceHoldOutcome: outcome, bookingStatus, bookingSendFailed: sendFailed })).toBe(released);
+      expect(server.releasedHold(outcome, bookingStatus, sendFailed ? "send_failed" : "")).toBe(released);
+    });
+
   it("chips say how long a hold has left, or that it ended", () => {
     expect(browser.holdChip({ state: "held", daysLeft: 5 }).text).toBe("Held · ends in 5 days");
     expect(browser.holdChip({ state: "held", daysLeft: 1 }).text).toBe("Held · ends tomorrow");

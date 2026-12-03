@@ -67,6 +67,29 @@ describe("Carrier Integrations (mockup 77800e4c screen 1)", () => {
     expect(body).toMatchObject({ authType: "oauth2", clientId: "cargodesk-demo", capabilities: ["booking"], clientSecret: "", apiKey: "" });
   });
 
+  it("a changed address asks for the saved secret again (the pre-release audit of 2026-12-03)", async () => {
+    api.carrierIntegrations.list.mockResolvedValue([CMDU]);
+    api.carrierIntegrations.adapterDetails.mockResolvedValue(ADAPTERS);
+    render(<MdmCarrierIntegrationsPage />);
+    fireEvent.click(within(await screen.findByTestId("ci-row-CMDU")).getByRole("button", { name: "Edit" }));
+    const form = await screen.findByTestId("carrier-integration-form");
+    const secret = document.getElementById("ci-secret"), key = document.getElementById("ci-key");
+    expect(secret.placeholder).toBe("Leave blank to keep it");
+    expect(form).not.toHaveTextContent("The address changed");
+    // A trailing slash is the same address.
+    fireEvent.change(document.getElementById("ci-token"), { target: { value: `${CMDU.tokenUrl}/` } });
+    expect(secret.placeholder).toBe("Leave blank to keep it");
+    fireEvent.change(document.getElementById("ci-token"), { target: { value: "https://elsewhere.example/token" } });
+    expect(secret.placeholder).toBe("Enter it again");
+    expect(key.placeholder).toBe("Leave blank to keep it");
+    fireEvent.change(document.getElementById("ci-base"), { target: { value: "https://elsewhere.example/api" } });
+    expect(key.placeholder).toBe("Enter it again");
+    expect(within(form).getAllByText("The address changed: enter it again")).toHaveLength(2);
+    // Typed again: the hint goes.
+    fireEvent.change(secret, { target: { value: "new-secret" } });
+    expect(within(form).getAllByText("The address changed: enter it again")).toHaveLength(1);
+  });
+
   it("a DCSA connection with one fixed header asks for the header and its value, and keeps the webhook secret", async () => {
     api.carrierIntegrations.list.mockResolvedValue([HLCU]);
     api.carrierIntegrations.adapterDetails.mockResolvedValue(ADAPTERS);

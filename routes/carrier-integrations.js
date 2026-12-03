@@ -128,8 +128,22 @@ module.exports = function carrierIntegrationsRoutes(app, ctx) {
 
     // Blank/omitted credential or webhookSecret means "keep the existing one" — same UX rule
     // carrier_eadapter_configs.credential and office_mail_settings.smtp_password already follow.
-    const cred = credential.trim() ? credential : existing.credential;
-    const secret = webhookSecret.trim() ? webhookSecret : existing.webhook_secret;
+    const cred = str(credential).trim() ? credential : existing.credential;
+    const secret = str(webhookSecret).trim() ? webhookSecret : existing.webhook_secret;
+    // A stored secret goes only to the address it was saved for (the pre-release audit of 2026-12-03): the secrets are
+    // write-only, so a token URL or base URL changed with the secret left blank would hand the stored one to the new address
+    // (an operator could read it there). The secret has to be entered again with the new address.
+    const sameUrl = (a, b) => str(a).trim().replace(/\/+$/, "") === str(b).trim().replace(/\/+$/, "");
+    const leftBlank = sent => sent !== null && !str(sent).trim();
+    const mustReenter = [];
+    if (existing.client_secret && !sameUrl(s.token_url, existing.token_url) && leftBlank(body.clientSecret))
+      mustReenter.push("the client secret (the token URL changed)");
+    if (!sameUrl(baseUrl, existing.base_url)) {
+      if (existing.credential && !str(body.credential).trim()) mustReenter.push("the credential (the base URL changed)");
+      if (existing.api_key && leftBlank(body.apiKey)) mustReenter.push("the API key (the base URL changed)");
+    }
+    if (mustReenter.length)
+      return err(res, `Enter ${mustReenter.join(" and ")} again: a saved secret is only sent to the address it was saved for`, 400);
     const now = new Date().toISOString();
     await query(`UPDATE carrier_integrations SET adapter_key=$1, is_active=$2, capabilities=$3,
       base_url=$4, auth_header_name=$5, credential=$6, webhook_secret=$7, notes=$8, updated_at=$9,

@@ -7,6 +7,7 @@
 //   POST /api/space-holds/sweep          run the hourly sweep now (admin, operator; tests narrow it by shipmentIds)
 
 const { mondayOf, isoWeekNumber, spaceDateOf } = require("../lib/iso-week");
+const { holdStatusSql } = require("../lib/space-holds");
 
 module.exports = function spaceHoldsRoutes(app, ctx) {
   const { query, ok, err, auth, requireRole, mapShipment, applyShipmentAccessFilter, spaceHolds } = ctx;
@@ -26,10 +27,10 @@ module.exports = function spaceHoldsRoutes(app, ctx) {
   // Literal paths on /api/space-holds only (no :id route shares the base).
   app.get("/api/space-holds/mine", auth(), async (req, res) => {
     const rows = await query(
-      `SELECT s.*, cb.status AS booking_status, a.hold_own_rule, a.hold_days, a.hold_cutoff_days, a.hold_action,
+      `SELECT s.*, ${holdStatusSql("cb")} AS booking_status, a.hold_own_rule, a.hold_days, a.hold_cutoff_days, a.hold_action,
               a.contract_number AS alloc_contract_number, a.space_basis AS alloc_space_basis
        FROM shipments s JOIN allocations a ON a.id=s.allocation_id LEFT JOIN carrier_bookings cb ON cb.shipment_id=s.id
-       WHERE COALESCE(s.status, '') NOT IN ('Cancelled', 'Completed') AND COALESCE(cb.status, '') IN ('', 'Created')`);
+       WHERE COALESCE(s.status, '') NOT IN ('Cancelled', 'Completed') AND COALESCE(${holdStatusSql("cb")}, '') IN ('', 'Created')`);
     const due = await spaceHolds.upcoming(rows);
     if (!due.length) return ok(res, []);
     const seen = new Set((await applyShipmentAccessFilter(due.map(d => mapShipment(d.s)), req.user, req)).map(s => s.id));

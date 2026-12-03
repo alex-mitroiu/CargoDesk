@@ -22,6 +22,9 @@ import http from "node:http";
 import { ensureOffices } from "./helpers/offices.mjs";
 
 const BASE = "http://localhost:3001";
+// The scratch contracts' validity runs to the start of the year after next, so an allocation from today for 30 days
+// always fits inside it (a fixed 2027-01-01 stopped fitting on 2026-12-02).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-01-01`;
 let passed = 0;
 let failed = 0;
 
@@ -91,7 +94,7 @@ async function login() {
       const num = `TESTCNTR-${Date.now()}`;
       const r = await request("POST", "/api/contracts", {
         contractNumber: num, carrierCode: "MAEU", status: "Active",
-        validFrom: "2026-01-01", validTo: "2027-01-01",
+        validFrom: "2026-01-01", validTo: VALID_TO,
         legs: [{ pol: "NLRTM", pod: "USNYC" }],
         rates: [
           { serviceCode: "OF", amount: 500, currency: "USD", unit: "per_container" },
@@ -107,7 +110,7 @@ async function login() {
     console.log("\ncommodityTypes — registry codes, defaults to FAK (9999) when blank, unknown codes refused");
     {
       const base = { contractNumber: `TESTCOMM-${Date.now()}`, carrierCode: "MAEU", status: "Active",
-        validFrom: "2026-01-01", validTo: "2027-01-01" };
+        validFrom: "2026-01-01", validTo: VALID_TO };
 
       const blank = await request("POST", "/api/contracts", { ...base, contractRef: "blank" }, token);
       assert("blank commodityTypes defaults to FAK (9999) on create", blank.body.commodityTypes === "9999", JSON.stringify(blank.body.commodityTypes));
@@ -204,7 +207,7 @@ async function login() {
       const withLegRate = await request("GET", `/api/contracts/${draftContractId}`, null, token);
       await request("PUT", `/api/contracts/${draftContractId}`, {
         ...withLegRate.body,
-        validFrom: "2026-01-01", validTo: "2027-01-01",
+        validFrom: "2026-01-01", validTo: VALID_TO,
         legs: [{ pol: "DEHAM", pod: "USNYC" }],
         rates: [{ serviceCode: "OF", amount: 400, currency: "USD", unit: "per_container" }],
       }, token);

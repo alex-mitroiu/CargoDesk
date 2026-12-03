@@ -1619,6 +1619,31 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-128: The 0.91.19 audit: a secret stays with its address, a failed send holds no space (2026-12-03, epic TKT-7BDUTC)
+**Feature:** Carrier Integrations (routes/carrier-integrations.js, MdmCarrierIntegrationsPage.jsx), space holds (lib/space-holds.js), withdrawing an amendment (routes/edi.js), the archive (lib/archive.js); ARCHITECTURE.md §8.62, §8.63
+**Precondition:** an admin; MAEU played by the demo carrier; a carrier connection with a saved API key and an OAuth2 client secret; a space configuration with its own rule (hold days 0)
+**Steps:**
+1. Master Data → Carrier Integrations: edit the connection, change the token URL, leave the client secret blank, Save; type the secret, Save; then change the base URL with the API key blank, Save
+2. Add a trailing slash to the base URL and Save
+3. A shipment on the space configuration: Test Tools → the demo carrier's next answer "its system down"; Send Booking Request
+4. Run the space hold sweep; look at the configuration's pending figure
+5. Send the booking request again while the demo carrier is down; then with it working
+6. A confirmed MAEU booking with an amendment waiting at the carrier: point MAEU's connection at an address that doesn't answer and Withdraw the amendment; look the reference up in Carrier Integrations → Connection errors
+7. Withdraw the amendment on an imported (QA) copy of a shipment
+
+**Expected Result:**
+- 1: the form says "The address changed: enter it again" under the client secret; the save is refused naming the client secret; with it typed, saved; the base URL change is refused naming the API key
+- 2: saved (the same address)
+- 3: the send fails; the booking stays Pending with the send failed
+- 4: the hold ended (released): the shipment no longer counts as pending
+- 5: the failed send leaves it released; the working one takes the space again
+- 6: refused with the cause (not reached) and a CE- reference; the lookup shows "the amendment's withdrawal"; System Health counts the failure; with the connection back, the withdrawal goes and the failure is settled
+- 7: refused: an imported shipment sends nothing to a carrier
+
+**Status:** PASS (2026-12-03, automated: tests/release-audit-0919.test.js 25/25 on the CI replica; CarrierApiScreens.test.jsx; spaceHolds.parity.test.js)
+
+---
+
 ### TC-127: when a carrier call fails, and the archive (2026-12-02, TKT-CDKTEN)
 **Feature:** carrier connection errors (ARCHITECTURE.md §8.62): lib/carrier-integrations/call-errors.js, lib/carrier-connections.js, lib/archive.js, routes/carrier-connections.js; routes/edi.js (send, update, cancel, the status check, NOTHING_CHANGED, the timeout's wait), routes/carrier-webhooks.js (a late notification matched by our reference; older notifications ignored); the connection line, System Health → Carriers, the bell, Carrier Integrations → Connection errors, Test Tools' next answers
 **Precondition:** not in production (MAEU played by the demo carrier); an admin; a Rotterdam exporter and a New Jersey importer; for the outage, a ZIMU connection pointed at a closed port

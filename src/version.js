@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.18";
-export const BUILD     = "2026-11-24";
-export const CODENAME  = "Notation";
-export const BUILD_FINGERPRINT = "b417a064";
+export const VERSION   = "0.91.19";
+export const BUILD     = "2026-12-03";
+export const CODENAME  = "Laytime";
+export const BUILD_FINGERPRINT = "9d99adbd";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.19",
+    date:     "2026-12-03",
+    codename: "Laytime",
+    summary:  "Every carrier, one booking, and a clear answer when a carrier call fails — the carrier booking gap review is closed (reefer set points and settings per equipment line, shipper-owned and non-operating reefers, the nine DCSA dangerous goods facts, the request's ports and vessel from the sea legs, a roll or vessel swap on a confirmed booking kept, the carrier's requests for an update or an amendment as tasks, what changed since the carrier got the request, withdrawing an amendment, and the booking following DCSA Booking 2.0.4's state diagram, completed bookings included); the CarrierBooking API Hub keeps DCSA Booking 2.0.4 as the one booking for every carrier and connects a carrier with its own API through a connector and a namespaced extension, starting with CMA CGM (Booking Request 1.12.0, OAuth2 sign-in, its shipment API polled for the answer, the CMA details per equipment line, Before you send, and a demo CMA CGM in Test Tools); a failed carrier call names one of six causes and a CE- reference the server log shares, each carrier connection's health shows in System Health with one alert to admins when it fails, a booking request with no answer in time waits for the carrier before it can go again, Send update goes only when something changed, and the errors move to an archive database after 90 days, kept for good; a shipment's space on a space configuration is only held until its booking request reaches the carrier (at most 5 days, never later than 7 days before its ETD, or the configuration's own rule), then released or flagged by an hourly sweep; a missing or hidden shipment gets one clear answer and the app goes back to the list; pre-release audit TKT-7BDUTC: a saved carrier secret goes only to the address it was saved for, a booking request whose send failed no longer holds its space for good, withdrawing an amendment reports like every other carrier call, and a failure that keeps coming back stays live until 90 days after its last try.",
+  },
   {
     version:  "0.91.18",
     date:     "2026-11-24",

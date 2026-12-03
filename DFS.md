@@ -350,6 +350,13 @@ reason first and is recorded on the shipment as *out of order* / *off the steeri
 Steering's Check shows the same answer for a shipment typed in. The Dashboard's **Steering** tab counts, for its
 dates, how many shipments followed the steering (the steering rate), by trade lane and carrier, with the ones
 that didn't and why.
+**Space holds** (since 2026-11-26, ARCHITECTURE.md §8.63): a shipment booked on a space configuration only holds that space until
+its booking request reaches the carrier: at most 5 days from taking it, and never later than 7 days before its ETD (but always
+until the day after it was taken). An hourly check then gives the space back to the pool (the shipment keeps its link but no
+longer counts) or, where the configuration has a rule of its own (its own days, release or flag), flags the shipment instead.
+Sending the booking request takes the space again; with no room the shipment shows Space Exceeded. A request that failed to send
+never reached the carrier, so its hold still ends. Contracts & Schedules says until when the shipment holds its space, Space
+Configurations counts the holds, and the bell lists the holds of the export offices the user handles.
 **Roles**: admin, operator, trade_manager (write); all roles (read).
 **Primary data**: `contracts`* , `contract_legs`* , `contract_rates`* , `allocations`, `lane_steerings`, `shipments` (the steering verdict).
 *(owned by the Contract Management Service when `contract_source=remote`, monolith-local
@@ -675,7 +682,9 @@ stays confirmed). The admin looks the reference up in Carrier Integrations → C
 same reference. Each carrier connection has a health state in System Health → Carriers: failing after two failures in a row, when
 admins get one alert; while CargoDesk can't sign in to or reach a carrier, Send update and Cancel wait. Send update goes only when
 something the carrier receives has changed, or when it answers the carrier's ask or change. The errors move to the archive database
-after 90 days and are kept there for good; the lookup still finds them.
+after 90 days and are kept there for good; the lookup still finds them. A failure that keeps coming back stays live until 90 days
+after its last try. Withdrawing an amendment reports the same way. A carrier connection's saved secret (credential, API key, client
+secret) goes only to the address it was saved for: when the connection's address changes, the secret is entered again.
 
 **A carrier with its own booking API** (CMA CGM, ARCHITECTURE.md §8.60): CargoDesk still builds the DCSA booking; Carrier Booking →
 Details adds the few things the carrier asks for that DCSA can't say, per equipment line (the partner code of the customer we book

@@ -1369,3 +1369,18 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-03: v0.91.19 "Laytime" — the release run and the audit (TKT-7BDUTC)
+
+Everything since v0.91.18 (the user's e47f0c6 and 0b418a1) with the audit's fixes A–D, on the CI replica's empty databases (no seed
+step, `REFERENCE_DOWNLOADS=off`).
+
+| Check | Result |
+|---|---|
+| Full backend, each file on its own | **150/150 files (149 in the full run; tests/contract-improvements.test.js, its dates out of date, 39/39 after the fix)** |
+| Vitest | **686/686 in 68 files** (new: the address-change case in `CarrierApiScreens.test.jsx`; the send-failed cases in `spaceHolds.parity.test.js`) |
+| Cypress in Edge | Cypress space-holds.cy.js 4/4 and carrier-booking-fixes.cy.js 12/12 in Edge (the specs these changes reach; all 44 specs ran on 0b418a1 after the rebase) |
+| Production build | OK |
+
+Found by the full run: `tests/contract-improvements.test.js` made a scratch contract valid to 2027-01-01 and a space configuration
+from today for 30 days, refused from 2026-12-02 (4 checks). Fixed: the contract runs to the start of the year after next. About 25
+more files mix fixed dates with today (TKT-WZ9QM1).
