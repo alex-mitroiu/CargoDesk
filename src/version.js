@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.20";
+export const VERSION   = "0.91.21";
 export const BUILD     = "2026-12-04";
-export const CODENAME  = "Tally";
-export const BUILD_FINGERPRINT = "0af73c95";
+export const CODENAME  = "Survey";
+export const BUILD_FINGERPRINT = "7b334849";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.21",
+    date:     "2026-12-04",
+    codename: "Survey",
+    summary:  "Leaving a page saves first, and a shipment says what no longer passes — every shipment-page editor saves before you leave it (Back and Forward, the command palette, a link, Sign Out, the » bar), or keeps you on the page with the reason; the field still in focus saves itself; idle sign-out saves what passes and discards the rest, keeping nothing on the computer, and the sign-in page names what was discarded; the New/Edit Shipment form saves on the way out instead of asking to discard. Opening a shipment page re-checks the saved shipment against today's rules: a red summary under the header lists what no longer passes on that page, each a link to its field (outlined with the reason), the other pages' problems as links, and a save refused for older problems lists them with links to fix them there. Parties & Offices and Conditions move to Trade Horizon Next: a section nav with one highlighted action (Edit parties, Edit conditions), framed sections, each party with where it is, the offices side by side; plus the pre-release audit (TKT-T9YOX9, one finding) fixed.",
+  },
   {
     version:  "0.91.20",
     date:     "2026-12-04",

@@ -11,7 +11,7 @@ import { fmtCurr } from "../../utils/invoiceGenerator";
 import { emitCargoValueChanged } from "../../cargoValueBus";
 import { api } from "../../api";
 import { toast } from "../../toast";
-import { setNavigationGuard, clearNavigationGuard } from "../../navigationGuard";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { dgPolicyConflict } from "../../utils/dgPolicy";
 import { canEditShipmentSide } from "../../utils/officeSide";
 import { IconWarning, IconClipboard, IconPackage, IconArchive, IconClose, IconCoin } from "../../components/primitives/Icon";
@@ -154,6 +154,7 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
   const [landedCostOpen, setLandedCostOpen] = useState(false);
   const [importOpen,     setImportOpen]     = useState(false);
   const ctrFormRef = useRef(null);
+  const [ctrDirty, setCtrDirty] = useState(false);
 
   const loadPackages = useCallback(() => {
     Promise.all(ctrs.map(c => api.containerPackages.list(shipment.id, c.id).then(pkgs => [c.id, pkgs]).catch(() => [c.id, []])))
@@ -172,21 +173,16 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
       .catch(() => setDgPolicy(null));
   }, [shipment.contractId]);
 
-  // Navigation guard (TKT-OJYO71): while a container is selected (equivalent to the old
-  // Add/Edit Container modal being open), attempting to switch sections auto-validates +
-  // auto-saves via ContainerForm's own imperative trySave() instead of silently discarding
-  // an in-progress edit — only blocks (with the concrete field-level reason) if validation
-  // actually fails.
-  useEffect(() => {
-    if (selection?.kind !== "container" && selection?.kind !== "new-container") { clearNavigationGuard(); return; }
-    setNavigationGuard({
-      trySave: async () => {
-        if (!ctrFormRef.current) return { ok: true };
-        return ctrFormRef.current.trySave();
-      },
-    });
-    return () => clearNavigationGuard();
-  }, [selection]);
+  // Leaving the page (TKT-OJYO71; validation phase 3, src/hooks/useUnsavedChanges.js): while a container form holds
+  // unsaved edits, every way out validates and saves them through ContainerForm's own trySave(); fields that don't pass
+  // keep the page, with the reasons on the fields. An untouched form has nothing to lose and lets the user go.
+  useUnsavedChanges({
+    id: "container-form", label: "Container form",
+    enabled: selection?.kind === "container" || selection?.kind === "new-container",
+    isDirty: () => ctrDirty,
+    save: async () => (ctrFormRef.current ? ctrFormRef.current.trySave() : { ok: true }),
+    reveal: () => revealElement(document.querySelector('[data-testid="shipment-containers-form"]')),
+  });
 
   const ctrDgConflict = c => dgPolicyConflict(dgPolicy, c.isDg, c.dgClass);
   const dgConflicts = ctrs.filter(ctrDgConflict).length;
@@ -217,8 +213,10 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
     } catch { /* error already toasted by App.jsx handler */ }
   };
 
+  // → true when saved; a refusal is toasted here.
   const handleSavePackage = async data => {
     setSaving(true);
+    let saved = false;
     try {
       if (selection?.kind === "new-package") {
         const created = await api.containerPackages.create(shipment.id, selection.containerId, { ...data, parentId: selection.parentId });
@@ -234,8 +232,10 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
       // own Cargo Value rollup only refetches when the shipment's container ids change —
       // signal it directly so a priced/repriced item is reflected immediately (TKT-NSTDKF).
       emitCargoValueChanged(shipment.id);
+      saved = true;
     } catch (e) { toast.error(e.message); }
     finally { setSaving(false); }
+    return saved;
   };
 
   const handleDeletePackage = async () => {
@@ -458,7 +458,7 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
             {selection?.kind === "new-container" ? (
               <>
                 <h3 style={{ fontFamily: HZ_DISPLAY, fontSize: 15, fontWeight: 700, color: HZ.text, margin: "0 0 16px" }}>Add Container</h3>
-                <ContainerForm ref={ctrFormRef} init={{}} dgPolicy={dgPolicy}
+                <ContainerForm ref={ctrFormRef} init={{}} dgPolicy={dgPolicy} onDirtyChange={setCtrDirty}
                   existingContainerNumbers={ctrs.map(c => c.containerNumber?.toUpperCase()).filter(Boolean)}
                   onSave={handleSaveContainer} onCancel={() => setSelection(null)} />
               </>
@@ -480,7 +480,7 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
                     )}
                   </div>
                 </div>
-                <ContainerForm ref={ctrFormRef} key={selectedCtr.id} init={selectedCtr} dgPolicy={dgPolicy}
+                <ContainerForm ref={ctrFormRef} key={selectedCtr.id} init={selectedCtr} dgPolicy={dgPolicy} onDirtyChange={setCtrDirty}
                   existingContainerNumbers={ctrs.filter(c => c.id !== selectedCtr.id).map(c => c.containerNumber?.toUpperCase()).filter(Boolean)}
                   onSave={handleSaveContainer} onCancel={() => setSelection(null)} />
 

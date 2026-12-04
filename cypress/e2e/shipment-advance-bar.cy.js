@@ -4,7 +4,7 @@
  *   - » runs the same save check as the sidebar, then opens the next row of the tree: walking it
  *     from the first row visits every sidebar row in order, locked pages included (the Carrier
  *     Booking and Customs Filing locks leave the bar reachable), and there's no bar on the last row;
- *   - a failing save check (a half-filled container form on Cargo) keeps the page and flashes the bar;
+ *   - a failing save check (a container form with an invalid number on Cargo) keeps the page and flashes the bar;
  *   - Alt+→ does the same, except when a dialog covers the bar.
  *
  * Prerequisites:
@@ -109,10 +109,12 @@ describe("» Advance bar", () => {
     goto(`shipments/${shipmentId}/containers`);
     bar();
     cy.contains("button", "Add Container", { timeout: 20000 }).click();
+    // Something typed that can't be saved (an untouched form has nothing to lose and lets the user go, validation phase 3).
+    cy.get('[data-testid="shipment-containers-form-container-number-field"] input').type("AB");
     cy.hash().then(before => {
       bar().click();
       bar().should("have.attr", "data-state", "error");
-      cy.contains(/Container form has incomplete\/invalid fields/, { timeout: 10000 }).should("be.visible");
+      cy.contains(/Container form: incomplete or invalid fields/, { timeout: 10000 }).should("be.visible");
       cy.hash().should("eq", before);
     });
     cy.screenshot("advance-bar-1-save-check-failed", { capture: "viewport" });

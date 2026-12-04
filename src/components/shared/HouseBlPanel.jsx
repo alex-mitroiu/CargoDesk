@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "../../api";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { toast } from "../../toast";
 import { Modal } from "../primitives/Modal";
 import Btn from "../primitives/Btn";
@@ -205,6 +206,7 @@ const HouseBlPanel = ({ shipment, canEdit, docs = [], onChanged, onTermsChange }
   const [approvalTo, setApprovalTo] = useState("");
   const [changesText, setChangesText] = useState(null);
   const [issueAsk, setIssueAsk] = useState(false);
+  const startRef = useRef(null); // the draft's settings as they started (the statement, originals, copies, charges, terms, clauses)
   const docsKey = docs.filter(d => d.docType === "BL01").map(d => `${d.id}:${d.status}:${d.blSurrenderedAt || ""}:${d.blReleasedAt || ""}`).join("|");
 
   const load = useCallback(async () => {
@@ -224,10 +226,23 @@ const HouseBlPanel = ({ shipment, canEdit, docs = [], onChanged, onTermsChange }
   const basisKey = summary ? (basis?.id || "new") : null;
   useEffect(() => {
     if (basisKey === null) return;
-    setCounts({ originals: basis?.originals ?? (shipment.blReleaseType === "Seaway Bill" ? 0 : 3), copies: basis?.copies ?? 0, withCharges: !!basis?.withCharges });
-    setTermsKey(summary?.terms?.draft?.key || null);
-    setClausesText((basis?.extraClauses || []).join("\n"));
-  }, [basisKey]);
+    const start = { counts: { originals: basis?.originals ?? (shipment.blReleaseType === "Seaway Bill" ? 0 : 3), copies: basis?.copies ?? 0, withCharges: !!basis?.withCharges },
+      termsKey: summary?.terms?.draft?.key || null, clausesText: (basis?.extraClauses || []).join("\n") };
+    startRef.current = JSON.stringify({ ...start, choice: choice ?? (summary?.onBoard?.shippedOnBoard ? "onboard" : "received"), typed }); // load() sets the choice just after
+    setCounts(start.counts);
+    setTermsKey(start.termsKey);
+    setClausesText(start.clausesText);
+  }, [basisKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the page (validation phase 3) with the draft's settings changed generates the draft, as "Generate draft" does: it
+  // has no other save, and a draft can always be generated again. Issuing, surrendering, releasing and voiding are
+  // decisions: leaving never does them. Filled in below, once the panel has loaded.
+  const leave = useRef({ dirty: false, save: async () => ({ ok: true }) });
+  useUnsavedChanges({
+    id: "house-bl-draft", label: "House B/L draft",
+    isDirty: () => leave.current.dirty,
+    save: () => leave.current.save(),
+    reveal: () => revealElement(document.querySelector('[data-testid="house-bl-panel"]')),
+  });
   // The shipper's email for the draft's approval: its customer profile's, until someone types another.
   useEffect(() => {
     if (!shipment.shipperId) return;
@@ -287,10 +302,11 @@ const HouseBlPanel = ({ shipment, canEdit, docs = [], onChanged, onTermsChange }
   const versions = (summary.documents || []).filter(d => (live || amends || draft) && d.reference && d.reference === (live || amends || draft).reference && d.status !== "VOIDED")
     .sort((a, b) => a.version - b.version);
 
+  // → true when it went through; a refusal is toasted here.
   const act = async (key, fn, done) => {
     setBusy(key);
-    try { await fn(); if (done) toast.success(done); await load(); onChanged?.(); }
-    catch (ex) { toast.error(ex.message); await load(); onChanged?.(); }
+    try { await fn(); if (done) toast.success(done); await load(); onChanged?.(); return true; }
+    catch (ex) { toast.error(ex.message); await load(); onChanged?.(); return false; }
     finally { setBusy(null); }
   };
   const build = async docNum => {
@@ -299,6 +315,15 @@ const HouseBlPanel = ({ shipment, canEdit, docs = [], onChanged, onTermsChange }
     return api.documents.generate(shipment.id, { html: built.html, filename: built.filename, docType: "BL01", houseBl: built.houseBl });
   };
   const generateDraft = () => act("draft", () => build(houseBlNumber(shipment, summary)), "House B/L draft saved to Documents");
+  const draftDirty = !live && !!canEdit && !!startRef.current && JSON.stringify({ counts, termsKey, clausesText, choice, typed }) !== startRef.current;
+  leave.current = {
+    dirty: draftDirty,
+    save: async () => {
+      if (!countsOk) return { ok: false, error: "the originals must be 1 to 9 before the draft can be generated" };
+      if (!clausesOk) return { ok: false, error: "at most 10 clauses, each up to 300 characters, before the draft can be generated" };
+      return (await generateDraft()) ? { ok: true } : { ok: false, shown: true, error: "the draft wasn't generated" };
+    },
+  };
   // Issue takes the number first (the office series, gap G5) so the copy it prints carries it.
   const issue = () => act("issue", async () => {
     const { number: n } = await api.houseBl.number(shipment.id);

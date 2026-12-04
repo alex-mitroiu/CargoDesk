@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { todayIso } from "../../tokens";
 import { useAuth } from "../../AuthContext";
 import { api } from "../../api";
@@ -77,6 +78,8 @@ const ServiceForm = ({ side, offices, shipment, init = null, onSave, onCancel })
   const [requestedDate, setRequestedDate] = useState(init?.requestedDate || todayIso());
   const [notes,         setNotes]         = useState(init?.notes || "");
   const [saving,        setSaving]        = useState(false);
+  const [touched,       setTouched]       = useState(false); // something typed or picked (the type picked for you doesn't count)
+  const edit = set => v => { setTouched(true); set(v); };
 
   // Nicety, not required for correctness: pre-select Pickup/Delivery when this side's own
   // Pick-up/Delivery leg is Merchant's Haulage — that's the realistic case an operator is
@@ -93,10 +96,11 @@ const ServiceForm = ({ side, offices, shipment, init = null, onSave, onCancel })
   const resolvedType = serviceType === "Other" ? otherType.trim() : serviceType;
   const valid = !!resolvedType;
 
+  // → true once saved (onSave answers it; a refusal is toasted there).
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSave({
+      return await onSave({
         side, serviceType: resolvedType,
         vendorId: vendor.id, vendorName: vendor.name,
         officeId, requestedDate, notes,
@@ -104,20 +108,32 @@ const ServiceForm = ({ side, offices, shipment, init = null, onSave, onCancel })
     } finally { setSaving(false); }
   };
 
+  // Leaving the page with the dialog filled in (validation phase 3): saved as Request Service / Save Changes saves it (a
+  // request can still be cancelled or deleted); an "Other" service with no name keeps the page.
+  useUnsavedChanges({
+    id: `service-form-${side}`, label: isEdit ? `${side} service` : `New ${side.toLowerCase()} service request`,
+    isDirty: () => touched,
+    save: async () => {
+      if (!valid) return { ok: false, error: "name the service (Specify Service), or Cancel" };
+      return (await handleSave()) === false ? { ok: false, shown: true, error: "it wasn't saved" } : { ok: true };
+    },
+    reveal: () => revealElement(document.getElementById("svcform")),
+  });
+
   return (
     <Modal title={isEdit ? `Edit ${side} Service` : `Request ${side} Service`} onClose={onCancel} width={480}>
       <div id="svcform" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <Sel id="svcform-type" label="Service Type" value={serviceType} onChange={setServiceType} required
+        <Sel id="svcform-type" label="Service Type" value={serviceType} onChange={edit(setServiceType)} required
           options={availableTypes.map(t => ({ value: t, label: t }))} />
         {serviceType === "Other" && (
-          <Inp id="svcform-other-type" label="Specify Service" value={otherType} onChange={setOtherType} placeholder="e.g. Inspection" required />
+          <Inp id="svcform-other-type" label="Specify Service" value={otherType} onChange={edit(setOtherType)} placeholder="e.g. Inspection" required />
         )}
-        <CustomerCombobox label="Vendor" value={vendor} onChange={setVendor} />
-        <Sel id="svcform-office" label={`Office (${side === "Export" ? "EMO" : "IMO"})`} value={officeId} onChange={setOfficeId}
+        <CustomerCombobox label="Vendor" value={vendor} onChange={edit(setVendor)} />
+        <Sel id="svcform-office" label={`Office (${side === "Export" ? "EMO" : "IMO"})`} value={officeId} onChange={edit(setOfficeId)}
           options={[{ value: "", label: "None (optional)" },
             ...candidates.map(o => ({ value: o.id, label: `${o.code} — ${o.name}` }))]} />
-        <DatePicker id="svcform-requested-date" label="Requested Date" value={requestedDate} onChange={setRequestedDate} />
-        <Textarea id="svcform-notes" label="Notes" value={notes} onChange={setNotes} placeholder="Optional instructions…" />
+        <DatePicker id="svcform-requested-date" label="Requested Date" value={requestedDate} onChange={edit(setRequestedDate)} />
+        <Textarea id="svcform-notes" label="Notes" value={notes} onChange={edit(setNotes)} placeholder="Optional instructions…" />
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 6 }}>
           <Btn id="svcform-cancel-btn" variant="secondary" onClick={onCancel}>Cancel</Btn>
           <Btn id="svcform-save-btn" onClick={handleSave} disabled={!valid || saving}>
@@ -257,7 +273,8 @@ const ServicesPanel = ({ shipment }) => {
       toast.success(`${payload.side} service requested`);
       setRequestSide(null);
       load();
-    } catch (e) { toast.error(e.message || "Failed to request service"); }
+      return true;
+    } catch (e) { toast.error(e.message || "Failed to request service"); return false; }
   };
 
   const handleEditSave = async (payload) => {
@@ -266,7 +283,8 @@ const ServicesPanel = ({ shipment }) => {
       toast.success("Service updated");
       setEditingService(null);
       load();
-    } catch (e) { toast.error(e.message || "Failed to update service"); }
+      return true;
+    } catch (e) { toast.error(e.message || "Failed to update service"); return false; }
   };
 
   const handleAdvance = async (service, nextStatus) => {

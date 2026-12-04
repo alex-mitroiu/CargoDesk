@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { trackSave } from "../../navigationGuard";
 import { api } from "../../api";
 import { toast } from "../../toast";
 import { HZ, HZ_MONO, HZ_BODY } from "../../pages/shipments/shipmentDetailTheme";
@@ -158,12 +159,14 @@ export function CarrierExtensionFold({ shipment, view, onSaved, open, onToggle }
   const stated = view.booking?.behalfOf || "";
   const dflt = view.behalfOfDefault?.code || "";
 
-  const saveParts = async parts => {
+  // Saved as you go: a choice at once, a typed field when it's left. Leaving the page takes the focus off the field it
+  // still holds, so that one saves too, and waits for the save (validation phase 3, trackSave). → true when saved.
+  const saveParts = parts => trackSave((async () => {
     setBusy(true);
-    try { onSaved(await api.carrierExtensions.save(shipment.id, { name: view.extension.name, ...parts })); }
-    catch (e) { toast.error(e.message || "Not saved"); }
-    setBusy(false);
-  };
+    try { onSaved(await api.carrierExtensions.save(shipment.id, { name: view.extension.name, ...parts })); return true; }
+    catch (e) { toast.error(e.message || "Not saved"); return false; }
+    finally { setBusy(false); }
+  })());
   const saveLine = (line, value) => saveParts({ containers: Object.fromEntries(line.containerIds.map(cid => [cid, value])) });
   const saveBehalf = code => saveParts({ booking: compactValue({ ...(view.booking || {}), behalfOf: code || undefined }) || {} });
   const addToCustomer = async () => {

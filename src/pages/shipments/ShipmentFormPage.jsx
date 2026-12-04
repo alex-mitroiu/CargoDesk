@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { toast } from "../../toast";
 import useSaving from "../../hooks/useSaving";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { T, STATUSES, INCOTERMS_2020, IMDG_CLASSES, BL_RELEASE_TYPES, teuOf, buildTeuLookup } from "../../tokens";
 import { withFollowedPrincipal, principalHintText } from "../../utils/incotermPrincipal";
 import { incotermFreightTerms, followFreightTerms } from "../../utils/paymentTerms";
@@ -1769,7 +1770,7 @@ const errRing = show => show
 
 // ─── ShipmentForm ─────────────────────────────────────────────────────────────
 
-const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onDraftLegsChange, ctrManagerTrigger = 0, containers = [], containerTypeDefs = [] }) => {
+const ShipmentForm = ({ init = {}, onSave, onBack, draftLegs, onDraftLegsChange, ctrManagerTrigger = 0, containers = [], containerTypeDefs = [] }) => {
   const { canEdit, activeOffice, userOffices, allOffices } = useAuth();
   const [legs,    setLegs]   = useState([]);
   const [touched, setTouch]  = useState({});
@@ -1905,13 +1906,6 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
       .finally(() => setSchedLoading(false));
   }, [init.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const prevFRef = useRef(f);
-  useEffect(() => {
-    if (prevFRef.current === f) return; // same reference = no user change (survives Strict Mode double-invoke)
-    prevFRef.current = f;
-    onDirtyChange?.(true);
-  }, [f]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Sync notify party to consignee when "same as consignee" is active
   useEffect(() => {
     if (!sameNotify) return;
@@ -2025,7 +2019,9 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
     && (!isCentral || f.contractId.trim().length > 0)
     && (!init.id ? (legs.length > 0 && !!derivedPol && !!derivedPod && !!effectiveCarrierCode) : true);
 
-  const handleSave = () => {
+  // → { ok } or { ok: false, error, shown }. leaving: called by the editor registry on the way out (validation phase 3):
+  // the reason is returned for the registry to show, not toasted, and the page doesn't open the new shipment.
+  const handleSave = async ({ leaving = false } = {}) => {
     if (!valid) {
       setTouch({ incoterm: true, commodityCode: true, legs: true, parties: true, offices: true });
       const missing = [];
@@ -2039,10 +2035,15 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
         else if (!effectiveCarrierCode) missing.push("Carrier on leg");
       }
       if (isCentral && !f.contractId.trim()) missing.push("Contract (required for Central)");
-      if (missing.length) toast.error(`Missing required fields: ${missing.join(", ")}.`);
-      if (legProblems.length) toast.error(`Route legs: ${legProblems[0].message}` +
-        (legProblems.length > 1 ? ` (${legProblems.length - 1} more listed under the legs)` : ""));
-      return;
+      const why = [missing.length ? `missing required fields: ${missing.join(", ")}` : "",
+        legProblems.length ? `route legs: ${legProblems[0].message}` + (legProblems.length > 1 ? ` (${legProblems.length - 1} more listed under the legs)` : "") : ""]
+        .filter(Boolean);
+      if (!leaving) {
+        if (missing.length) toast.error(`Missing required fields: ${missing.join(", ")}.`);
+        if (legProblems.length) toast.error(`Route legs: ${legProblems[0].message}` +
+          (legProblems.length > 1 ? ` (${legProblems.length - 1} more listed under the legs)` : ""));
+      }
+      return { ok: false, error: why.join("; ") || "it can't be saved yet" };
     }
     // Containers managed via modal take priority; otherwise rebuild from quickCargo.
     let containersToSave = draftContainers;
@@ -2067,18 +2068,22 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
     if (contractDgPolicy && containersToSave.some(c => c.isDg)) {
       const dgContainers = containersToSave.filter(c => c.isDg);
       if (!contractDgPolicy.dgAllowed) {
-        toast.error("Cannot save: the selected contract does not permit DG cargo. Remove DG containers or change the contract.");
-        return;
+        const error = "the selected contract does not permit DG cargo: remove the DG containers or change the contract";
+        if (!leaving) toast.error("Cannot save: the selected contract does not permit DG cargo. Remove DG containers or change the contract.");
+        return { ok: false, error };
       }
       if (contractDgPolicy.imdgClasses.length > 0) {
         const blocked = dgContainers.find(c => c.dgClass && !contractDgPolicy.imdgClasses.includes(c.dgClass));
         if (blocked) {
-          toast.error(`Cannot save: IMDG class ${blocked.dgClass} is not permitted by the selected contract (allowed: ${contractDgPolicy.imdgClasses.join(", ")}).`);
-          return;
+          const error = `IMDG class ${blocked.dgClass} is not permitted by the selected contract (allowed: ${contractDgPolicy.imdgClasses.join(", ")})`;
+          if (!leaving) toast.error(`Cannot save: ${error}.`);
+          return { ok: false, error };
         }
       }
     }
-    onDirtyChange?.(false);
+    // Saved from here on (the page may move on while it saves: opening the new shipment); back to unsaved if it fails.
+    const before = pristine.current;
+    pristine.current = userView();
     // Editing an existing shipment with no (or no longer any) legs must never clobber its
     // already-saved pol/pod with an empty derived value — a real gap: create mode's own `valid`
     // gate already requires derivedPol/derivedPod to be non-empty before Save is reachable at
@@ -2086,19 +2091,45 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
     // via direct API import, must still be editable for unrelated fields like Booking
     // Reference) — this payload was still unconditionally sending the derived (here, blank)
     // value regardless, which the server correctly rejects as "pol and pod are required".
-    withSaving(() => onSave({
-      ...f,
-      pol: derivedPol || (init.id ? init.pol : ""),
-      pod: derivedPod || (init.id ? init.pod : ""),
-      etd: derivedEtd,
-      eta: derivedEta,
-      carrierCode: effectiveCarrierCode,
-      declaredValue: (f.declaredValue !== "" && Number(f.declaredValue) >= 0) ? Number(f.declaredValue) : null,
-    }, draftLegs || [], containersToSave, selectedSailing))
-      // onSave has already told the user (toast, or the can't-be-cancelled pop-up) and rethrows only
-      // so the form stays open; left uncaught it surfaced as an unhandled rejection on every failed save.
-      .catch(() => {});
+    try {
+      await withSaving(() => onSave({
+        ...f,
+        pol: derivedPol || (init.id ? init.pol : ""),
+        pod: derivedPod || (init.id ? init.pod : ""),
+        etd: derivedEtd,
+        eta: derivedEta,
+        carrierCode: effectiveCarrierCode,
+        declaredValue: (f.declaredValue !== "" && Number(f.declaredValue) >= 0) ? Number(f.declaredValue) : null,
+      }, draftLegs || [], containersToSave, selectedSailing, { leaving }));
+      return { ok: true };
+    } catch {
+      // onSave has already told the user (toast, or the can't-be-cancelled pop-up) and rethrows only so the form stays
+      // open; left uncaught it surfaced as an unhandled rejection on every failed save.
+      pristine.current = before;
+      return { ok: false, shown: true, error: "the shipment wasn't saved" };
+    }
   };
+
+  // Leaving the page (validation phase 3; replaces the form's own "Leave and discard them?" confirm): a complete form is
+  // saved as Create Shipment / Save Changes saves it, then the page moves on; an incomplete one keeps the page with its
+  // fields marked. Cancel is the way to drop it. Only what you changed counts: the offices the rule fills in, and the
+  // notify party copying the consignee, don't.
+  const userView = () => JSON.stringify({
+    f: { ...f, emoOfficeId: init.id || officePicked.emo ? f.emoOfficeId : "", imoOfficeId: init.id || officePicked.imo ? f.imoOfficeId : "",
+      ...(sameNotify ? { notifyId: "", notifyName: "" } : {}) },
+    sameNotify, legs: draftLegs || [], quickCargo, managed: useContainerManager ? draftContainers : null,
+    sailing: selectedSailing ? [selectedSailing.scheduleId || "", selectedSailing.vesselName || "", selectedSailing.voyageNumber || ""] : null,
+  });
+  const pristine = useRef(null);
+  if (pristine.current === null) pristine.current = userView();
+  const discardAndBack = () => { pristine.current = userView(); onBack?.(); };
+  useUnsavedChanges({
+    id: "shipment-form", label: init.id ? `Edit ${init.id}` : "New shipment",
+    enabled: !!canEdit,
+    isDirty: () => userView() !== pristine.current,
+    save: () => handleSave({ leaving: true }),
+    reveal: () => revealElement(document.querySelector('[data-testid="shipment-form-card"]')),
+  });
 
   const statusColor = { Active: T.success, Completed: T.info, Cancelled: T.danger, "On Hold": T.warning }[f.status] || T.textMuted;
 
@@ -2371,7 +2402,7 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
       <LegsTable
         shipmentId={init.id}
         draftLegs={draftLegs}
-        onDraftLegsChange={legs => { onDirtyChange?.(true); onDraftLegsChange?.(legs); }}
+        onDraftLegsChange={legs => onDraftLegsChange?.(legs)}
         onLegsChange={setLegs}
         inheritedCarrier={f.carrierCode}
         inheritedContractType={f.contractType}
@@ -3104,8 +3135,9 @@ const ShipmentForm = ({ init = {}, onSave, onBack, onDirtyChange, draftLegs, onD
       {/* ── Actions ───────────────────────────────────────────────────────────── */}
       <div id="shpform-actions" style={{ display: "flex", gap: 8, justifyContent: "flex-end", paddingTop: 8,
         borderTop: `1px solid ${T.border}`, marginTop: 8 }}>
-        <Btn variant="secondary" onClick={onBack} data-testid="shipment-form-cancel-btn">Cancel</Btn>
-        <Btn onClick={handleSave} data-testid="shipment-form-save-btn">
+        <Btn variant="secondary" data-testid="shipment-form-cancel-btn"
+          onClick={() => (userView() === pristine.current || window.confirm("Discard your changes to this shipment?")) && discardAndBack()}>Cancel</Btn>
+        <Btn onClick={() => handleSave()} data-testid="shipment-form-save-btn">
           <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
             {isSaving && <Spinner size="sm" color="currentColor" />}
             {isSaving ? "Saving…" : (init.id ? "Save Changes" : "Create Shipment")}
@@ -3140,7 +3172,7 @@ const BLANK_LEG = () => ({
   contractType: "SPOT", contractRef: "",
 });
 
-const ShipmentFormPage = ({ mode, init = {}, onSave, onBack, onDirtyChange, ctrManagerTrigger = 0, containers = [], containerTypeDefs = [] }) => {
+const ShipmentFormPage = ({ mode, init = {}, onSave, onBack, ctrManagerTrigger = 0, containers = [], containerTypeDefs = [] }) => {
   const [draftLegs, setDraftLegs] = useState(() => mode === "new" ? [BLANK_LEG()] : []);
 
   const isEdit = mode === "edit" && !!init.id;
@@ -3167,7 +3199,6 @@ const ShipmentFormPage = ({ mode, init = {}, onSave, onBack, onDirtyChange, ctrM
           init={init}
           onSave={onSave}
           onBack={onBack}
-          onDirtyChange={onDirtyChange}
           draftLegs={draftLegs}
           onDraftLegsChange={setDraftLegs}
           ctrManagerTrigger={ctrManagerTrigger}

@@ -121,10 +121,19 @@
    "sectionLabel": "2. Create the Shipment",
    "heading": "Step 4: Move through it with »",
    "anchor": "move-through-it-with",
-   "text": "A bar runs down the right edge of every shipment page, with » and the name of the next page written down it. Click it, or press Alt + →, to save what this page has unsaved and open the next item in the sidebar, in the sidebar's own order. Nothing is skipped: read-only pages, and pages locked until something else is set, are stops too.\nIf something can't be saved, for example a container form with fields still missing, you stay where you are: the bar flashes red and a message says what to fix. While a dialog is open, close it first. On the last item in the sidebar there's no bar."
+   "text": "A bar runs down the right edge of every shipment page, with » and the name of the next page written down it. Click it, or press Alt + →, to save what this page has unsaved and open the next item in the sidebar, in the sidebar's own order. Nothing is skipped: read-only pages, and pages locked until something else is set, are stops too.\nIf something can't be saved, for example a container form with fields still missing, you stay where you are: the bar flashes red and a message says what to fix. While a dialog is open, close it first. On the last item in the sidebar there's no bar.\nEvery other way off the page works the same: the sidebar, the browser's Back and Forward, the command palette and Sign Out save what you changed first, or keep you on the page and say what to fix. A form you opened and didn't touch never holds you up. Closing or reloading the tab can't wait for a save, so the browser asks before it drops unsaved changes.\nThat includes the New Shipment and Edit Shipment form: a complete form is saved on the way out; one with fields missing keeps you there and names them. To drop your changes, press Cancel. Leaving never does anything final for you: posting, reversing, issuing, releasing or voiding always waits for your own click.\nA shipment saved before today's rules may not pass them all. When you open one of its pages, a red box under the header says what no longer passes there, such as a missing shipper or an export office that has been closed. The field itself is outlined in red with the reason under it. Click a line to jump to the field; \"Also on other pages\" opens the page that fixes the rest. Once you fix the last one, the box says so. If a save is refused because the shipment has problems elsewhere, the box lists them all, each with a link to fix it there: a save that fixes one of them always goes through."
   },
   {
    "id": "manual:shipment:5",
+   "source": "User Manual",
+   "section": "shipment",
+   "sectionLabel": "2. Create the Shipment",
+   "heading": "Step 4: Move through it with » (continued)",
+   "anchor": "move-through-it-with",
+   "text": "When CargoDesk signs you out after a while without activity, it saves what can be saved first. Anything that can't be saved (a form with a field still wrong) is discarded: nothing is kept on the computer. The sign-in page says what was discarded, so you know what to enter again."
+  },
+  {
+   "id": "manual:shipment:6",
    "source": "User Manual",
    "section": "shipment",
    "sectionLabel": "2. Create the Shipment",
@@ -355,7 +364,7 @@
    "sectionLabel": "6. Add Parties & Offices",
    "heading": "Step 1: The core four parties",
    "anchor": "the-core-four-parties",
-   "text": "Open Parties & Offices and click Edit. Every shipment has four fixed roles worth setting as early as possible: Shipper, Consignee, Notify Party, and Principal — each one feeds compliance screening automatically the moment it's saved.\nYou rarely need to pick the Principal yourself: the Incoterm decides it. Under a C or D term (CFR, CIF, CPT, CIP, DAP, DPU, DDP) the seller pays the main carriage, so the shipper is the principal; under an E or F term (EXW, FCA, FAS, FOB) the buyer does, so the consignee is. Change the Incoterm, the shipper or the consignee, here, on Conditions or in the shipment form, and the principal follows, with the reason on the shipment's History. Pick someone else (a parent company, a third party who pays) and it stays put whatever the Incoterm does.\nThe principal is who the shipment's invoices are billed to (the consignee when there is none); their name is in the invoice's Bill To box. A credit note always goes to whoever its invoice billed, from the office that issued it, even if the principal or the payment terms have changed since. If the new principal is on a contract or space configuration named for another customer, saving warns you: pick another contract on Contracts & Schedules."
+   "text": "Open Parties & Offices and click Edit parties at the top right. Every shipment has four fixed roles worth setting as early as possible: Shipper, Consignee, Notify Party, and Principal — each one feeds compliance screening automatically the moment it's saved.\nYou rarely need to pick the Principal yourself: the Incoterm decides it. Under a C or D term (CFR, CIF, CPT, CIP, DAP, DPU, DDP) the seller pays the main carriage, so the shipper is the principal; under an E or F term (EXW, FCA, FAS, FOB) the buyer does, so the consignee is. Change the Incoterm, the shipper or the consignee, here, on Conditions or in the shipment form, and the principal follows, with the reason on the shipment's History. Pick someone else (a parent company, a third party who pays) and it stays put whatever the Incoterm does.\nThe principal is who the shipment's invoices are billed to (the consignee when there is none); their name is in the invoice's Bill To box. A credit note always goes to whoever its invoice billed, from the office that issued it, even if the principal or the payment terms have changed since. If the new principal is on a contract or space configuration named for another customer, saving warns you: pick another contract on Contracts & Schedules."
   },
   {
    "id": "manual:parties:3",
@@ -364,7 +373,7 @@
    "sectionLabel": "6. Add Parties & Offices",
    "heading": "Step 2: Everyone else",
    "anchor": "everyone-else",
-   "text": "Underneath, Additional Parties covers forwarders, customs brokers (export and import are separate roles, since they're often different companies), truckers, banks, insurance providers, and agents — add only the ones this specific shipment actually needs.\n(Screen: Parties & Offices. Below the four core parties, Export and Import each get their own card listing the offices handling that side of the shipment — the small pencil icon on each one is how you reassign it.)"
+   "text": "Underneath, Additional Parties covers forwarders, customs brokers (export and import are separate roles, since they're often different companies), truckers, banks, insurance providers, and agents — add only the ones this specific shipment actually needs.\n(Screen: Parties & Offices. The four core parties, each with where it is, then Offices: the controlling and billing offices, with Export and Import side by side below. Edit parties (top right) changes the parties; Reassign changes an office.)"
   },
   {
    "id": "manual:parties:4",
@@ -373,7 +382,7 @@
    "sectionLabel": "6. Add Parties & Offices",
    "heading": "Step 3: Involved Offices — who's actually running this shipment",
    "anchor": "involved-offices-who-s-actually-running-this-shipment",
-   "text": "Underneath Parties, Involved Offices shows which CargoDesk office is responsible for each side: the Export Managing Office (EMO), the Import Managing Office (IMO), and — if your organization uses one — a Controlling Office that oversees the whole shipment regardless of side. An export-side user can only ever change the Export office and its services; the same wall applies to import.\nThe Billing Office, when there is one, issues every invoice on the shipment, to every party, while each charge still counts for the office responsible for it. A new shipment takes it from its export office's settings (Organisation → Offices → Billing office); the export side's OCC/BK can change it or remove it here, and without one each office invoices its own charges."
+   "text": "Underneath Parties, Offices shows which CargoDesk office is responsible for each side, Export and Import side by side: the Export Managing Office (EMO), the Import Managing Office (IMO), and — if your organization uses one — a Controlling Office that oversees the whole shipment regardless of side. An export-side user can only ever change the Export office and its services; the same wall applies to import.\nThe Billing Office, when there is one, issues every invoice on the shipment, to every party, while each charge still counts for the office responsible for it. A new shipment takes it from its export office's settings (Organisation → Offices → Billing office); the export side's OCC/BK can change it or remove it here, and without one each office invoices its own charges."
   },
   {
    "id": "manual:parties:5",
@@ -382,7 +391,7 @@
    "sectionLabel": "6. Add Parties & Offices",
    "heading": "Step 4: Reassign an office — for example, if one location goes down",
    "anchor": "reassign-an-office-for-example-if-one-location-goes-down",
-   "text": "Click the small pencil icon next to any office. Search for the replacement by name, code, or country, pick it, and — this part is required, not optional — type a short reason. \"Regional outage, moving bookings to a standby office\" is exactly the kind of thing that belongs here; it gets logged permanently on the shipment's History as its own event, separate from a routine edit, so anyone looking back later can see exactly what happened and why.\n(Screen: Reassigning the Export Managing Office. The reason field is required — CargoDesk won't let the reassignment go through without one.)"
+   "text": "Click Reassign next to any office. Search for the replacement by name, code, or country, pick it, and — this part is required, not optional — type a short reason. \"Regional outage, moving bookings to a standby office\" is exactly the kind of thing that belongs here; it gets logged permanently on the shipment's History as its own event, separate from a routine edit, so anyone looking back later can see exactly what happened and why.\n(Screen: Reassigning the Export Managing Office. The reason field is required — CargoDesk won't let the reassignment go through without one.)"
   },
   {
    "id": "manual:parties:6",
@@ -400,7 +409,7 @@
    "sectionLabel": "6. Add Parties & Offices",
    "heading": "Step 6: Finding an office you marked inactive earlier",
    "anchor": "finding-an-office-you-marked-inactive-earlier",
-   "text": "Inactive offices don't just disappear. Scroll to the bottom of Involved Offices and open Inactive Offices — it's collapsed by default so it stays out of the way, but every office you've deactivated, on either side, is listed there with a one-click Reactivate button.\n(Screen: Inactive Offices, expanded. This one office was deliberately marked inactive earlier — Reactivate brings it straight back into use.)"
+   "text": "Inactive offices don't just disappear. Scroll to the bottom of Offices and open Inactive offices — it's collapsed by default so it stays out of the way, but every office you've deactivated, on either side, is listed there with a one-click Reactivate button.\n(Screen: Inactive Offices, expanded. This one office was deliberately marked inactive earlier — Reactivate brings it straight back into use.)"
   },
   {
    "id": "manual:parties:8",
@@ -409,7 +418,7 @@
    "sectionLabel": "6. Add Parties & Offices",
    "heading": "Step 7: Adding an extra office on the same side",
    "anchor": "adding-an-extra-office-on-the-same-side",
-   "text": "Sometimes one office isn't enough — a second office needs visibility on the same side without taking over the main EMO/IMO role. Use + Add Export Office (or Import) underneath the main office card for that.\nTip: Line agents fill themselves in. If the carrier has a registered local agent at your port, CargoDesk assigns it automatically — you'll only ever need to set one by hand if there isn't a match on file yet."
+   "text": "Sometimes one office isn't enough — a second office needs visibility on the same side without taking over the main EMO/IMO role. Use ＋ Add export office (or import) beside the side's name for that.\nTip: The carrier's offices fill themselves in. Each side's office card shows the carrier's office there (its booking office on Export, its import office on Import), picked from the carrier's offices for that port. Change one on Contracts & Schedules."
   },
   {
    "id": "manual:customs:1",
@@ -1489,7 +1498,7 @@
    "sectionLabel": "5.2 Shipment & Cargo Management (P1)",
    "heading": "5.2 Shipment & Cargo Management (P1) (continued)",
    "anchor": "",
-   "text": "Working through a shipment: a shipment's pages form one tree (the Explorer sidebar), in an order an admin sets for everyone. A bar down the right edge of every shipment page (») saves what the page has unsaved and opens the next item of that tree — the viewer's own tree (no Accounting for a trade manager, service pages only once ordered), read-only and prerequisite-locked pages included; Alt+→ does the same. It never skips: after ordering a service on Overview, » goes to the next item, not to the service. A save that fails keeps the user on the page with the reason; there is no bar on the last item (ARCHITECTURE.md §8.45).\nThe shipment header on Contracts & Schedules (for now; every shipment page once the design is approved) always shows the Principal, Shipper, Consignee and Incoterm, the container count with a dangerous-goods flag beside it, and the port of loading with its ETD and the port of discharge with its ETA. Once the carrier or AIS reports a departure or arrival, ETD reads ATD and ETA reads ATA."
+   "text": "Working through a shipment: a shipment's pages form one tree (the Explorer sidebar), in an order an admin sets for everyone. A bar down the right edge of every shipment page (») saves what the page has unsaved and opens the next item of that tree — the viewer's own tree (no Accounting for a trade manager, service pages only once ordered), read-only and prerequisite-locked pages included; Alt+→ does the same. It never skips: after ordering a service on Overview, » goes to the next item, not to the service. A save that fails keeps the user on the page with the reason; there is no bar on the last item (ARCHITECTURE.md §8.45). Every other way off a page does the same (validation phase 3, §8.64): the sidebar, the browser's Back and Forward, the command palette, Sign Out, and the New/Edit Shipment form's way out; a form nobody touched never holds the page, and leaving never does anything final (posting, reversing, issuing, voiding). Closing the tab gets the browser's own warning. Signing out after inactivity saves what passes and discards the rest: nothing is kept on the computer, and the sign-in page names what was discarded. Opening a shipment page re-checks the saved shipment against today's rules (validation phase 4, §8.64): what no longer passes shows at the field that holds it, with links to the field and to the other pages that fix the rest; a refused save lists them all. Parties & Offices and Conditions are drawn in Trade Horizon Next (§8.65): framed sections with a section nav and one highlighted action (Edit parties, Edit conditions); Conditions in Terms, Transport document, and Cargo and places; the parties with where each is, the offices with Export and Import side by side.\nThe shipment header on Contracts & Schedules (for now; every shipment page once the design is approved) always shows the Principal, Shipper, Consignee and Incoterm, the container count with a dangerous-goods flag beside it, and the port of loading with its ETD and the port of discharge with its ETA. Once the carrier or AIS reports a departure or arrival, ETD reads ATD and ETA reads ATA."
   },
   {
    "id": "dfs:dfs-5-2:4",

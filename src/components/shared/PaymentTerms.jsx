@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { api } from "../../api";
 import { toast } from "../../toast";
 import { Modal } from "../primitives/Modal";
@@ -101,6 +102,15 @@ export function PaymentTermsCard({ shipment, onSaved, open, onToggle, primary = 
     shipment.carrierCode, shipment.pol, shipment.pod]);
 
   const s = useMemo(() => (view && draft ? splitShipment(shipment, view, draft) : null), [shipment, view, draft]);
+  // Leaving the page with the terms changed (validation phase 3): saved as Save payment terms saves them. Filled in below,
+  // once the view has loaded (a hook can't wait for it).
+  const leave = useRef({ dirty: false, save: async () => ({ ok: true }) });
+  useUnsavedChanges({
+    id: "payment-terms", label: "Payment terms",
+    isDirty: () => leave.current.dirty,
+    save: () => leave.current.save(),
+    reveal: () => revealElement(document.querySelector('[data-testid="payment-terms-status"]')?.closest("section, div")),
+  });
   if (!view || !draft) return null;
   const canEdit = !!view.canEdit;
   const dirty = view.categories.some(c => draft[c.id].term !== c.term || draft[c.id].office !== c.office);
@@ -114,16 +124,23 @@ export function PaymentTermsCard({ shipment, onSaved, open, onToggle, primary = 
   const setTerm = (id, term) => setDraft(d => ({ ...d, [id]: { term,
     // The office follows the term unless a billing or additional office was picked for it.
     office: ["export", "import"].includes(d[id].office) ? (term === "PRE" ? "export" : "import") : d[id].office } }));
+  // → true when saved; a refusal is toasted here.
   const save = async body => {
     setBusy(true);
+    let saved = false;
     try {
       const v = await api.paymentTerms.save(shipment.id, body);
       toast.success(body.reset ? "Payment terms follow the Incoterm again" : "Payment terms saved");
+      saved = true;
       await load();
       onSaved?.(v);
     } catch (e) { toast.error(e.message); }
     finally { setBusy(false); }
+    return saved;
   };
+  leave.current = { dirty: canEdit && dirty,
+    save: async () => ((await save(followsDefaults ? { reset: true } : { categories: draft })) ? { ok: true }
+      : { ok: false, shown: true, error: "they weren't saved" }) };
 
   const good = view.saved && !dirty;
   // D1 (2026-11-23, mockup dffb8ab2): before the terms are saved the ocean freight follows Freight Terms, the rest the Incoterm.

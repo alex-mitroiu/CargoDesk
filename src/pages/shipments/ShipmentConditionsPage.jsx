@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { followPrincipal, principalShape, payerOf } from "../../utils/incotermPrincipal";
 import { isShipmentLocked } from "../../utils/shipmentLock";
-import { INCOTERMS_2020, BL_RELEASE_TYPES, contractVariant } from "../../tokens";
+import { INCOTERMS_2020, BL_RELEASE_TYPES } from "../../tokens";
 import { useAuth } from "../../AuthContext";
 import useSaving from "../../hooks/useSaving";
 import Btn from "../../components/primitives/Btn";
@@ -9,9 +10,11 @@ import { Inp, Sel, Field } from "../../components/primitives/Form";
 import { Modal } from "../../components/primitives/Modal";
 import { IconPencil } from "../../components/primitives/Icon";
 import { CommodityCombobox } from "../../components/shared/CommodityCombobox";
-import Badge from "../../components/primitives/Badge";
 import { CommodityDisplay } from "./ShipmentDetailPage";
-import { HZ, HZ_MONO, HZ_BODY, useHorizonFonts } from "./shipmentDetailTheme";
+import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
+import { PillNav, ctaStyle } from "./schedules/SchedulesParts";
+import { NextFrame, Fact, RoleTag, GroundWash, factGridStyle } from "../../components/shared/NextFacts";
+import { CheckMark, FieldProblem, problemsFor } from "../../components/shared/ShipmentCheck";
 
 // ─── Shipment Conditions Page ──────────────────────────────────────────────
 // Promoted out of the Overview page's "Contract & References" card + its
@@ -34,8 +37,10 @@ const BL_TO_ORDER_OPTIONS = [
   { value: "SHIPPER", label: "To order (blank, of the shipper)" },
 ];
 
-const ConditionsEditForm = ({ shipment, onSave, onCancel }) => {
-  const [f, setF] = useState({
+// check: the shipment's re-check (validation phase 4): a field it finds missing says so under it until it's filled.
+const ConditionsEditForm = ({ shipment, onSave, onCancel, check = null }) => {
+  const initial = useRef(null);
+  const [f, setF] = useState(() => (initial.current = {
     incoterm:              shipment.incoterm              || "",
     commodityCode:         shipment.commodityCode         || "",
     declaredValue:         shipment.declaredValue != null ? String(shipment.declaredValue) : "",
@@ -45,7 +50,7 @@ const ConditionsEditForm = ({ shipment, onSave, onCancel }) => {
     blNumber:              shipment.blNumber              || "",
     blReleaseType:         shipment.blReleaseType         || "",
     blToOrder:             shipment.blToOrder             || "",
-  });
+  }));
   const [isSaving, withSaving] = useSaving();
 
   const setDeclaredValue = v => {
@@ -62,12 +67,26 @@ const ConditionsEditForm = ({ shipment, onSave, onCancel }) => {
   const principalAfter = followPrincipal(principalShape(shipment), { ...principalShape(shipment), incoterm: f.incoterm });
 
   // Full-record PUT (same as PartiesEditForm) — every other field rides along unchanged.
-  const handleSave = () => withSaving(() => onSave({
+  const payload = () => ({
     ...shipment, ...f,
     ...(principalAfter.moved && { principalId: principalAfter.id, principalName: principalAfter.name }),
     blToOrder: f.blReleaseType === "Seaway Bill" ? "" : f.blToOrder,
     declaredValue: (f.declaredValue !== "" && Number(f.declaredValue) >= 0) ? Number(f.declaredValue) : null,
-  }));
+  });
+  const handleSave = () => withSaving(() => onSave(payload()));
+
+  // Leaving the page with the form open (Back/Forward, signing out; validation phase 3): changed values are saved as
+  // Save saves them; the server's refusal (already shown by the save) keeps the page.
+  useUnsavedChanges({
+    id: "conditions", label: "Conditions",
+    isDirty: () => JSON.stringify(f) !== JSON.stringify(initial.current),
+    save: async () => {
+      let saved = false;
+      await withSaving(async () => { saved = await onSave(payload()); });
+      return saved ? { ok: true } : { ok: false, shown: true, error: "the change wasn't saved" };
+    },
+    reveal: () => revealElement(document.querySelector('[data-testid="shipment-conditions-edit-form"]')),
+  });
 
   return (
     <div data-testid="shipment-conditions-edit-form" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -80,11 +99,13 @@ const ConditionsEditForm = ({ shipment, onSave, onCancel }) => {
               The principal becomes <b style={{ color: HZ.text }}>{principalAfter.name}</b>: under {f.incoterm} the {String(payerOf(f.incoterm) || "").toLowerCase()} pays the main carriage.
             </div>
           )}
+          <FieldProblem problem={problemsFor(check, ["incoterm"])[0]} show={!f.incoterm} testId="shipment-conditions-form-incoterm-problem" />
         </div>
         <div data-testid="shipment-conditions-form-commodity-field">
           <Field label="Commodity">
             <CommodityCombobox value={f.commodityCode} onChange={v => setF(p => ({ ...p, commodityCode: v }))} />
           </Field>
+          <FieldProblem problem={problemsFor(check, ["commodityCode"])[0]} show={!f.commodityCode} testId="shipment-conditions-form-commodity-problem" />
         </div>
       </div>
 
@@ -122,156 +143,113 @@ const ConditionsEditForm = ({ shipment, onSave, onCancel }) => {
   );
 };
 
-const Row = ({ id, label, node }) => (
-  <div id={id} data-testid={id ? `shipment-conditions-${id.replace(/^shpcond-/, "")}` : undefined}
-    style={{ display: "flex", alignItems: "center", gap: 16, padding: "13px 20px",
-    borderBottom: `1px solid ${HZ.border}` }}>
-    <span style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.textMuted, fontWeight: 600,
-      textTransform: "uppercase", letterSpacing: ".06em", width: 130, flexShrink: 0 }}>
-      {label}
-    </span>
-    {node}
-  </div>
-);
+const BL_SOURCE_TEXT = { SERIES: "From the office series", TYPED: "Typed in" };
+const fmtMoney = (v, ccy) => `${ccy || "USD"} ${Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const ShipmentConditionsPage = ({ shipment, onUpdate }) => {
+// check: the shipment's re-check on open (validation phase 4, src/hooks/useShipmentCheck.js): its problems marked here.
+// Trade Horizon Next (2026-12-04, mockup 2DgaCBJh, approved): the ground wash, a pill nav to the three frames with the page's
+// one glowing action (Edit conditions, today's dialog), then Terms (the hero), Transport document, and Cargo and places, each
+// a grid of facts. Every field of the earlier single list is there; the commodity and the declared value always show.
+const ShipmentConditionsPage = ({ shipment, onUpdate, check = null }) => {
   useHorizonFonts();
   const { canEditShipments } = useAuth();
   const canEdit = canEditShipments && !isShipmentLocked(shipment); // Completed / Cancelled: locked (TKT-SPXTGR)
   const [editing, setEditing] = useState(false);
+  const incotermName = INCOTERMS_2020.find(t => t.code === shipment.incoterm)?.name || "";
+  const payer = payerOf(shipment.incoterm);
+  const central = shipment.contractType === "Central";
+  const mark = (fields, testId, child) => (
+    <CheckMark fields={fields} check={check} testId={testId} style={{ alignSelf: "start" }}>{child}</CheckMark>
+  );
   return (
-  <div id="shpcond-page" data-testid="shipment-conditions-page" style={{ maxWidth: 640 }}>
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-      <div style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 700,
-        textTransform: "uppercase", letterSpacing: ".08em" }}>
-        Conditions
-      </div>
-      {canEdit && onUpdate && (
-        <Btn id="shpcond-edit-btn" data-testid="shipment-conditions-edit-btn" size="sm" variant="secondary" onClick={() => setEditing(true)}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><IconPencil size={12} />Edit</span>
-        </Btn>
-      )}
-    </div>
-    <div style={{ background: HZ.surface, backdropFilter: "blur(20px)", border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow, borderRadius: 10, overflow: "hidden" }}>
-      <Row id="shpcond-contract-type" label="Contract Type" node={
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Badge variant={contractVariant(shipment.contractType)}>{shipment.contractType}</Badge>
-          {shipment.contractRef && <span style={{ fontFamily: HZ_MONO, fontSize: 12, color: HZ.textMuted }}>{shipment.contractRef}</span>}
+  <div id="shpcond-page" data-testid="shipment-conditions-page" style={{ maxWidth: 1100, margin: "0 auto", position: "relative" }}>
+    <GroundWash />
+    <div style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", gap: 18 }}>
+      <PillNav testIdPrefix="shipment-conditions"
+        items={[["terms", "Terms", "shpcond-terms"], ["transport", "Transport document", "shpcond-transport"], ["cargo", "Cargo and places", "shpcond-cargo"]]}
+        actions={canEdit && onUpdate ? (
+          <button type="button" id="shpcond-edit-btn" data-testid="shipment-conditions-edit-btn" onClick={() => setEditing(true)} style={ctaStyle()}>
+            <IconPencil size={12} />Edit conditions
+          </button>
+        ) : null} />
+
+      <NextFrame id="shpcond-terms" testId="shipment-conditions-terms" label="Terms" glow>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(0, 1fr)", gap: "4px 14px" }}>
+          {mark(["contractType"], "shipment-conditions-check-contractType",
+            <Fact id="shpcond-contract-type" testId="shipment-conditions-contract-type" label="Contract"
+              sub={<span id="shpcond-contract-id" data-testid="shipment-conditions-contract-id">Contract ID{" "}
+                <span style={{ fontFamily: HZ_MONO, color: shipment.contractId ? HZ.text : HZ.textFaint }}>{shipment.contractId || "—"}</span></span>}>
+              {shipment.contractType && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <RoleTag color={central ? HZ.cyan : HZ.amber}>{shipment.contractType}</RoleTag>
+                  {shipment.contractRef && <span style={{ fontFamily: HZ_MONO, fontSize: 12.5 }}>{shipment.contractRef}</span>}
+                </span>
+              )}
+            </Fact>)}
+          {mark(["incoterm"], "shipment-conditions-check-incoterm",
+            <Fact id="shpcond-incoterm" testId="shipment-conditions-incoterm" label="Incoterm"
+              sub={shipment.incoterm && payer ? `Under ${shipment.incoterm} the ${payer.toLowerCase()} pays the main carriage.` : null}>
+              {shipment.incoterm && (
+                <span style={{ display: "inline-flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontFamily: HZ_DISPLAY, fontSize: 18, fontWeight: 700 }}>{shipment.incoterm}</span>
+                  <span style={{ fontFamily: HZ_BODY, fontSize: 12.5, fontWeight: 500, color: HZ.textMuted }}>{incotermName}</span>
+                </span>
+              )}
+            </Fact>)}
+          <Fact id="shpcond-booking-ref" testId="shipment-conditions-booking-ref" label="Booking reference" mono>{shipment.bookingRef}</Fact>
         </div>
-      } />
-      <Row id="shpcond-contract-id" label="Contract ID" node={
-        <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: shipment.contractId ? HZ.text : HZ.textFaint }}>
-          {shipment.contractId || "—"}
-        </span>
-      } />
-      <Row id="shpcond-incoterm" label="Incoterm" node={
-        shipment.incoterm
-          ? <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: HZ.text, fontWeight: 700 }}>
-              {shipment.incoterm}
-              <span style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted, fontWeight: 400, marginLeft: 8 }}>
-                {INCOTERMS_2020.find(t => t.code === shipment.incoterm)?.name || ""}
-              </span>
-            </span>
-          : <span style={{ fontFamily: HZ_BODY, fontSize: 13, color: HZ.textFaint }}>—</span>
-      } />
-      <Row id="shpcond-booking-ref" label="Booking Ref" node={
-        <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: shipment.bookingRef ? HZ.text : HZ.textFaint }}>
-          {shipment.bookingRef || "—"}
-        </span>
-      } />
-      <Row id="shpcond-place-of-receipt" label="Place of Receipt" node={
-        <span style={{ fontFamily: HZ_BODY, fontSize: 13, color: shipment.placeOfReceipt ? HZ.text : HZ.textFaint }}>
-          {shipment.placeOfReceipt || "—"}
-        </span>
-      } />
-      <Row id="shpcond-place-of-delivery" label="Place of Delivery" node={
-        <span style={{ fontFamily: HZ_BODY, fontSize: 13, color: shipment.placeOfDelivery ? HZ.text : HZ.textFaint }}>
-          {shipment.placeOfDelivery || "—"}
-        </span>
-      } />
-      <Row id="shpcond-bl-number" label="B/L Number" node={
-        <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: shipment.blNumber ? HZ.text : HZ.textFaint, display: "inline-flex", alignItems: "center", gap: 8 }}>
-          {shipment.blNumber || "Taken from the office series at issue"}
-          {shipment.blNumber && shipment.blNumberSource && (
-            <span style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".06em", padding: "2px 7px", borderRadius: 999,
-              color: shipment.blNumberSource === "SERIES" ? HZ.cyan : HZ.textMuted, border: `1px solid ${shipment.blNumberSource === "SERIES" ? HZ.cyan + "66" : HZ.borderStrong}` }}>
-              {shipment.blNumberSource}
-            </span>
+      </NextFrame>
+
+      <NextFrame id="shpcond-transport" testId="shipment-conditions-transport" label="Transport document">
+        <div style={factGridStyle(3)}>
+          <Fact id="shpcond-bl-number" testId="shipment-conditions-bl-number" label="House B/L number" mono
+            sub={shipment.blNumber ? (BL_SOURCE_TEXT[shipment.blNumberSource] || null) : null}>
+            {shipment.blNumber || <span style={{ fontFamily: HZ_BODY, fontWeight: 500, color: HZ.textMuted }}>Taken from the office series at issue</span>}
+          </Fact>
+          <Fact id="shpcond-bl-release-type" testId="shipment-conditions-bl-release-type" label="B/L release type">{shipment.blReleaseType}</Fact>
+          <Fact id="shpcond-bl-to-order" testId="shipment-conditions-bl-to-order" label="Consignee on the B/L">
+            {(BL_TO_ORDER_OPTIONS.find(o => o.value === (shipment.blToOrder || "")) || BL_TO_ORDER_OPTIONS[0]).label}
+          </Fact>
+          <Fact id="shpcond-master-bl-number" testId="shipment-conditions-master-bl-number" label="Master B/L number" mono>{shipment.masterBlNumber}</Fact>
+          <Fact id="shpcond-master-bl-release-type" testId="shipment-conditions-master-bl-release-type" label="Master B/L release type">{shipment.masterBlReleaseType}</Fact>
+          {shipment.coloadTariffReference && (
+            <Fact id="shpcond-coload-tariff" testId="shipment-conditions-coload-tariff" label="Co-load tariff reference" mono
+              sub="Cargo moves under the assigned Co-Loading NVOCC's own tariff with the vessel operator">{shipment.coloadTariffReference}</Fact>
           )}
-        </span>
-      } />
-      <Row id="shpcond-bl-to-order" label="Consignee on B/L" node={
-        <span style={{ fontFamily: HZ_BODY, fontSize: 13, color: HZ.text }}>
-          {(BL_TO_ORDER_OPTIONS.find(o => o.value === (shipment.blToOrder || "")) || BL_TO_ORDER_OPTIONS[0]).label}
-        </span>
-      } />
-      <Row id="shpcond-bl-release-type" label="B/L Release Type" node={
-        <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: shipment.blReleaseType ? HZ.text : HZ.textFaint }}>
-          {shipment.blReleaseType || "—"}
-        </span>
-      } />
-      <Row id="shpcond-master-bl-number" label="Master B/L Number" node={
-        <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: shipment.masterBlNumber ? HZ.text : HZ.textFaint }}>
-          {shipment.masterBlNumber || "—"}
-        </span>
-      } />
-      <Row id="shpcond-master-bl-release-type" label="Master B/L Release Type" node={
-        <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: shipment.masterBlReleaseType ? HZ.text : HZ.textFaint }}>
-          {shipment.masterBlReleaseType || "—"}
-        </span>
-      } />
-
-      {shipment.coloadTariffReference && (
-        <div id="shpcond-coload-tariff" data-testid="shipment-conditions-coload-tariff" style={{ padding: "16px 20px", borderTop: `1px solid ${HZ.border}` }}>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted, fontWeight: 600,
-            textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 4 }}>Co-Load Tariff Reference</div>
-          <span style={{ fontFamily: HZ_MONO, fontSize: 13, color: HZ.text }}>{shipment.coloadTariffReference}</span>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted, marginTop: 4 }}>
-            Cargo moves under the assigned Co-Loading NVOCC's own tariff with the vessel operator
-          </div>
         </div>
-      )}
+      </NextFrame>
 
-      {shipment.commodityCode && (
-        <div id="shpcond-commodity" data-testid="shipment-conditions-commodity" style={{ padding: "16px 20px", borderTop: `1px solid ${HZ.border}` }}>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted, fontWeight: 600,
-            textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 8 }}>Commodity</div>
-          <CommodityDisplay code={shipment.commodityCode} />
+      <NextFrame id="shpcond-cargo" testId="shipment-conditions-cargo" label="Cargo and places">
+        <div style={factGridStyle(2)}>
+          {mark(["commodityCode"], "shipment-conditions-check-commodityCode",
+            <Fact id="shpcond-commodity" testId="shipment-conditions-commodity" label="Commodity">
+              {shipment.commodityCode ? <CommodityDisplay code={shipment.commodityCode} /> : null}
+            </Fact>)}
+          <Fact id="shpcond-declared-value" testId="shipment-conditions-declared-value" label="Declared value" mono>
+            {shipment.declaredValue != null ? fmtMoney(shipment.declaredValue, shipment.declaredValueCurrency) : null}
+          </Fact>
+          <Fact id="shpcond-place-of-receipt" testId="shipment-conditions-place-of-receipt" label="Place of receipt">{shipment.placeOfReceipt}</Fact>
+          <Fact id="shpcond-place-of-delivery" testId="shipment-conditions-place-of-delivery" label="Place of delivery">{shipment.placeOfDelivery}</Fact>
         </div>
-      )}
-
-      {shipment.declaredValue != null && (
-        <div id="shpcond-declared-value" data-testid="shipment-conditions-declared-value" style={{ padding: "16px 20px", borderTop: `1px solid ${HZ.border}` }}>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted, fontWeight: 600,
-            textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 4 }}>Declared Value</div>
-          <span style={{ fontFamily: HZ_MONO, fontSize: 15, fontWeight: 700, color: HZ.text }}>
-            {(shipment.declaredValueCurrency || "USD")}{" "}
-            {Number(shipment.declaredValue).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </span>
-        </div>
-      )}
-
-      {shipment.contractNotes && (
-        <div id="shpcond-notes" data-testid="shipment-conditions-notes" style={{ padding: "16px 20px", borderTop: `1px solid ${HZ.border}` }}>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted, fontWeight: 600,
-            textTransform: "uppercase", letterSpacing: ".07em", marginBottom: 6 }}>Notes</div>
-          <p style={{ fontFamily: HZ_BODY, fontSize: 14, color: HZ.text, lineHeight: 1.6, margin: 0 }}>
-            {shipment.contractNotes}
-          </p>
-        </div>
-      )}
+        {shipment.contractNotes && (
+          <Fact id="shpcond-notes" testId="shipment-conditions-notes" label="Notes">
+            <span style={{ fontWeight: 500, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{shipment.contractNotes}</span>
+          </Fact>
+        )}
+      </NextFrame>
     </div>
 
     {editing && (
       <Modal title="Edit Conditions" onClose={() => setEditing(false)} width={560} data-testid="shipment-conditions-edit-modal">
         <ConditionsEditForm
-          shipment={shipment}
+          shipment={shipment} check={check}
           onCancel={() => setEditing(false)}
           onSave={async form => {
             try {
               await onUpdate(shipment.id, form);
               setEditing(false);
-            } catch { /* error already toasted by caller */ }
+              return true;
+            } catch { return false; /* error already toasted by caller */ }
           }} />
       </Modal>
     )}

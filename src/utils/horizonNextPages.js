@@ -9,6 +9,9 @@ export const HORIZON_NEXT_PAGES = Object.freeze([
   // The Pickup and Delivery services' pages (haulage stops, 2026-11-20, mockup 3d91c28a, §8.56).
   "service-export-pickup",
   "service-import-delivery",
+  // Parties & Offices and Conditions (2026-12-04, mockup 2DgaCBJh "Parties and Conditions in Next", approved).
+  "shipment-parties",
+  "shipment-conditions",
 ]);
 
 export const isHorizonNextPage = page => HORIZON_NEXT_PAGES.includes(page);

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { T, todayIso } from "../../tokens";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -38,16 +39,30 @@ const GenericServicePage = ({ shipment, side, serviceType, canEdit, onViewDocume
     return () => { cancelled = true; };
   }, [shipment.id, side, serviceType]);
 
-  const handleSaveNotes = async () => {
-    if (!service) return;
+  // → true when saved; a refusal is toasted here.
+  const saveNotes = async () => {
+    if (!service) return true;
     setSaving(true);
+    let saved = false;
     try {
       const updated = await api.services.update(shipment.id, service.id, { notes });
       setService(updated);
       toast.success("Details saved");
+      saved = true;
     } catch (e) { toast.error(e.message || "Failed to save details"); }
     setSaving(false);
+    return saved;
   };
+  const handleSaveNotes = () => { saveNotes(); };
+
+  // Leaving the page with the Details changed (validation phase 3): saved as Save Details saves them.
+  useUnsavedChanges({
+    id: "service-details", label: `${service?.serviceType || "Service"} details`,
+    enabled: !!service && canEdit,
+    isDirty: () => !!service && notes !== (service.notes || ""),
+    save: async () => ((await saveNotes()) ? { ok: true } : { ok: false, shown: true, error: "the details weren't saved" }),
+    reveal: () => revealElement(document.getElementById("svcgen-details-section")),
+  });
 
   const handleUpload = () => {
     if (!file) return;

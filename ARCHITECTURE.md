@@ -1,10 +1,15 @@
 # CargoDesk — Architecture Reference
-**Version:** 0.91.20 "Tally" · **Date:** 2026-12-04
+**Version:** 0.91.21 "Survey" · **Date:** 2026-12-04
 **Audience:** Software architects, senior engineers, technical reviewers
 **See also:** [`DFS.md`](DFS.md) — the Design & Functional Specification (data flow diagrams,
 per-domain functional scope, roles) covers *what* the system does and *how data moves through it*;
 this document covers *how it's built*.
 
+> **2026-12-04 (v0.91.21 "Survey") — release.** §8.64 grows phases 3 (leaving a page saves first: the editor registry on every way
+> out and every shipment-page editor; idle sign-out keeps nothing on the computer) and 4 (re-check on open: `GET /api/shipments/:id/check`,
+> the summary under the header, the marks), §8.65 (Parties & Offices and Conditions in Trade Horizon Next) is new, and the pre-release
+> audit TKT-T9YOX9 (A1 fixed) is logged in §11.
+>
 > **2026-12-04 (v0.91.20 "Tally") — release.** §8.64 (validation is constant: the shipment's rules, the route, saved sailings, the
 > container import, service types and documents on the server, phases 2a and 2c–2e of epic TKT-H2C02L), the session check that
 > keeps you signed in through a server restart (§8.9), the stale-dated tests (TKT-WZ9QM1) and the pre-release audit TKT-90NLYC
@@ -4429,12 +4434,11 @@ the rail with the next page's name written down it). Frontend only: no route, ta
   is never walked) and shows nothing until the first answer. Fixed to the right edge between the header (46px) and
   the footer (36px), 46px wide, z-index 150 (the Command Center precedent): dialogs (1000) and drawers (1100) cover
   it. Its CSS is injected once; the colours come in as custom properties from `HZ`, so a theme switch restyles it.
-- **Saving is the existing navigation guard.** » calls `navigate(nextPageKey, shipmentId)`, which already runs
-  `runNavigationGuard()` (`src/navigationGuard.js`): the same check a sidebar click runs. Today only the Cargo
-  container form and the Contracts & Schedules draft register a guard; every other page saves through its own
-  button, as before. `navigate()` now resolves `false` when it stayed put (a failed guard, or the edit form's
-  discard prompt answered no) and `true` otherwise; on `false` the bar flashes red (`data-state="error"`) next to the
-  guard's error toast.
+- **Saving is the editor registry** (since validation phase 3, §8.64). » calls `navigate(nextPageKey, shipmentId)`,
+  which runs `runNavigationGuard()` (`src/navigationGuard.js`): the same check every other way out runs.
+  `navigate()` resolves `false` when it stayed put (an editor that can't be saved, or the edit form's discard
+  prompt answered no) and `true` otherwise; on `false` the bar flashes red (`data-state="error"`) next to the
+  reason.
 - **Alt+→** does the same while the bar shows, and is never the browser's history Forward on those pages. It acts
   only when the topmost element at the bar's centre is the bar (`document.elementFromPoint`), so an open dialog or
   drawer blocks it; key repeat is ignored.
@@ -4987,7 +4991,8 @@ next change (the user: "if we do reworks we do them later").
 - **Which pages are Next** (`src/utils/horizonNextPages.js`, `isHorizonNextPage`): Contracts & Schedules,
   `shipment-carrier-booking-details` and `shipment-carrier-booking-review` (both, so the header doesn't change between the
   two tabs). App.jsx passes `horizonNext` to `ShipmentHeaderBar` and `ShipmentAdvanceBar` sets `data-variant="next"` from
-  it. A page joins the list when it is built in Next; pages nobody changes keep their look.
+  it. A page joins the list when it is built in Next; pages nobody changes keep their look. Since joined: Pickup and
+  Delivery (2026-11-20, §8.56), Parties & Offices and Conditions (2026-12-04, §8.65).
 - **The Details page** (`ShipmentCarrierBookingDetailsPage.jsx`), top to bottom: the horizon wash; a pill nav (`PillNav`,
   SchedulesParts.jsx, now taking `items`, `testIdPrefix` and `onJump`): Booking, Carrier offices, Payment terms, Contract,
   Booking request; the **booking card** (glow edge): the carrier's answer in words ("Pending with HLCU"), when and by whom,
@@ -5975,8 +5980,125 @@ server, in one place.
   them against what the shipment holds now and answers 400 `VALIDATION` naming what is missing. A House B/L laid out by
   a document template skips them, as on the page; the lookup is `ctx.resolveDocumentTemplate`, shared with the resolve
   route.
+- **Phase 3, leaving a page (2026-12-04, TKT-A5T5YD; the approved phase 0 mockup, screen 1).** One registry of
+  editors holding unsaved edits replaces the single navigation-guard slot (`src/navigationGuard.js`); an editor
+  joins it with `useUnsavedChanges({ id, label, isDirty, save, reveal, enabled })` (`src/hooks/useUnsavedChanges.js`),
+  several per page.
+  - **Every way out asks it**: `navigate()` (the sidebar, », the top bar, in-page links); `onHash` for Back/Forward,
+    the command palette and any other change of address (refused: the address goes back to the page on screen);
+    Sign Out; idle sign-out (edits that pass are saved first, the sign-out happens either way). Closing or reloading
+    the tab can't wait for a save: the browser's own "Leave site?" warning while anything is unsaved (`beforeunload`).
+  - **Each dirty editor is validated and saved** in the order it registered, as its own Save button would; the first
+    that can't be saved keeps the page: `reveal()` scrolls it into view and focuses its first invalid field, and the
+    message names it ("Container form: incomplete or invalid fields: …"). An editor whose save already showed the
+    server's refusal answers `{ ok: false, shown: true }`, so it isn't said twice. An untouched editor has nothing
+    to lose and never holds the page.
+  - **Fields that save when they're left** (the transport document card, the carrier extensions, a time on the
+    Pickup/Delivery page, the Loading plan's rows, the Master B/L's originals) hold at most one unsaved value: the
+    one in the field that still has focus. `runNavigationGuard()` first takes the focus off it (Back by keyboard,
+    Alt+→ and the command palette never blur it), so it saves the way it always does, then waits for every such
+    save still on its way: the field's save reports itself with `trackSave(promise)`; one that answers `false`
+    keeps the page (it already said why). `hasUnsavedChanges()` counts a save on its way. `onHash` therefore asks
+    the registry on every change of address, not only when an editor is dirty. A card that also holds values no
+    blur saves (the transport document's half-filled pairs) reads them from refs updated when the server answers,
+    so leaving never sends a blur's save twice.
+  - **Editors on it:** Cargo's container form and package form, the Contracts & Schedules route draft, Conditions
+    and Edit Parties (their dialogs), Parties & Offices' additional parties (add, reassign), the Shipping
+    Instructions draft, the VGM and generic service pages' Details, a container's haulage details, Carrier Booking's
+    payment terms and transport document (the arrival window or eBL platform half filled keeps the page), the
+    Milestones panel's step edits, the carrier's Master B/L (the next step's details typed in record the step; the
+    by-eye ticks), the Pickup/Delivery stop being added or changed and the times, the Loading plan's rows, Cost Entry
+    and Invoice Entry's Add/Edit line (one form, CostLineForm), the House B/L draft's settings (statement, originals,
+    copies, charges, terms, clauses: leaving generates the draft, their only save), the service request / edit
+    dialog, the carrier extensions (blur), and the **New/Edit Shipment form**: its own "Leave and discard them?"
+    confirm is gone (App.jsx `formDirtyRef`); a complete form is created or saved on the way out (the page then goes
+    where the user was going, `onSave(…, { leaving: true })`, not to the new shipment); an incomplete one keeps the
+    page with its fields marked; Cancel asks "Discard your changes to this shipment?" and drops them. Only what the
+    user changed counts: the offices the rule fills in and the notify party copying the consignee don't (the old
+    confirm fired on an untouched new form for that reason).
+  - **Never done by leaving (decided 2026-12-04, the user may overrule):** something final. Leaving saves what can
+    still be changed afterwards (an accrued line, a draft, a custody step that can be undone, a service request that
+    can be cancelled); it never posts, actualizes, adjusts, reverses, marks paid, issues, surrenders, releases,
+    voids or undoes. Those dialogs stay off the registry. Also off it: selections for an action, such as the Arrival
+    Notice's ticked charges (ticked by default, so counting them would add accruals just by opening the page); its
+    free time saves on each click.
+  - **The single-slot `setNavigationGuard` / `clearNavigationGuard`** compatibility shim is removed (no caller left).
+  - **Idle sign-out keeps nothing on this computer (the user, 2026-12-04, replacing the plan's default 2, a local
+    draft offered back after signing in; mockup https://claude.ai/artifact/59cZES4Nv577kkaaDJVw5a):** "we discard all
+    the data, this way we don't have any cache security risks … if another operator edits the shipment and saves the
+    updates, then they are stored on the DB, and not locally". `runNavigationGuard({ keepGoing: true })` tries every
+    dirty editor (none revealed), saves what passes and answers `failed` (labels); the sign-out happens either way and
+    the rest goes with the page. The sign-in page's notice names what was discarded ("Logged out due to inactivity. Not
+    saved, so discarded: Container form."): labels only, in memory, never written to storage. Another open tab, whose
+    token is already gone, discards its unsaved edits the same way and names them (`unsavedEditors()`).
+- **Phase 4, re-check on open (2026-12-04; the approved phase 0 mockup, screens 2 and 3).** Opening a shipment page
+  shows what no longer passes today's rules, at the field that holds it.
+  - **Server:** `GET /api/shipments/:id/check` (routes/shipment-ops.js; the rules in `lib/validation/check.js`
+    `shipmentCheck`, pure) runs the same rules the saves use over the SAVED shipment: its own
+    (`lib/validation/shipment.js`, mode update), its route's (`lib/route-rules.js`: field `route`, rule
+    `route-<kind>`, with `legIndex`) and its current sailing's dates (the latest saved; older ones are history:
+    field `sailing`). Each problem names its `field` and its `page` (the sidebar label of the page that fixes it).
+    The shipment's own ETA-before-ETD is left out when a leg already says it. A Completed or Cancelled shipment answers
+    `{ locked: true, problems: [] }` (nothing on it can be fixed). Read-only; the scope check of `/api/shipments/:id` applies.
+  - **The app:** `src/hooks/useShipmentCheck.js` asks it whenever a shipment page opens, a field the rules read changes
+    on the shipment (no `updated_at` on a PUT, so it keys on those fields), or the route or sailing is saved
+    (`legsScheduleBus`). `ShipmentCheckSummary` (`src/components/shared/ShipmentCheck.jsx`, Trade Horizon Next)
+    sits under the shipment header (App.jsx) on any page that fixes a problem: "This shipment no longer passes N
+    checks", each problem a link that scrolls to its field and focuses it (`focusCheckField`, by `data-check-field`),
+    and "Also on other pages: Conditions (1 check)…", each a link that opens that page at the field. Once the page's
+    last problem is fixed: "✓ Saved. … passes every check again" (or "nothing left to fix on this page"). A page with
+    none of the problems shows nothing (the header count and the bell are phase 5).
+  - **The fields:** `CheckMark` (a red ring and the reason under it) on Parties & Offices' shipper, consignee,
+    principal tiles and the EMO / IMO cards; Conditions' contract, Incoterm and commodity facts; Contracts & Schedules' route card (ports, carrier, ETA, the legs), contract card
+    (a Central shipment's contract) and sailing card. `FieldProblem` says it under the field in the Edit Parties and
+    Edit Conditions dialogs, until a value is picked.
+  - **A refused save (screen 3):** when `PUT /api/shipments/:id` answers 400 `VALIDATION` because the shipment has
+    problems to fix first (no problem in the answer is `added`: `refusalFrom`, App.jsx `handleUpdateShipment`; a change
+    refused for a problem it adds only toasts it, audit TKT-T9YOX9 A1), the summary turns to "This change can't be saved yet: fix one of these first: a save that
+    fixes one goes through", listing every problem, the other pages' with "FIX IT THERE ›", until the page changes or
+    a save goes through. The toast stays (it shows above the dialog that was saving).
+  - **Parties & Offices and Conditions** were redrawn in Trade Horizon Next the same day (§8.65); the marks sit on their
+    new tiles and facts.
 - **Still to come in phase 2:** 2b, quote conversion's dialog and the "route changed" banner (mockup
   https://claude.ai/artifact/664CkMaMuv7Tz3FTRaXJqc, awaiting approval); K1.
+
+### 8.65 Parties & Offices and Conditions in Trade Horizon Next (2026-12-04)
+
+The user's rule (2026-11-18: every build in the latest design patterns) and their go ("go ahead with the trade horizon next
+update"). Mockup https://claude.ai/artifact/2DgaCBJhPDQ4HihwdkWRWk ("Parties and Conditions in Next": SHP-AQ1FIM's real
+rows, Today ⇄ Proposed, dark ⇄ light, as saved ⇄ with problems); its four recommendations approved ("I like your
+recommendations, go ahead"): one glowing action per page (Edit parties / Edit conditions, opening today's dialogs);
+Conditions in three frames; Offices as one frame with Export and Import side by side; Additional parties as a frame on the
+same page. Both pages joined `src/utils/horizonNextPages.js` (the Next header and the » pill).
+
+- **The pieces** (`src/components/shared/NextFacts.jsx`, on top of SchedulesParts' `PillNav`, `DotPill`, `ctaStyle`,
+  `pillBtnStyle`): `NextFrame` (a glass frame, its mono section label, its actions on the right, `glow` for the page's
+  hero), `Fact` (a mono label over the value, "—" when empty, a line under it; padded so a `CheckMark` ring doesn't touch
+  the text), `RoleTag` (a category: EMO, IMO, CENTRAL…), `GroundWash` (the light at the top of the page), `factGridStyle`.
+- **Conditions** (`ShipmentConditionsPage.jsx`): the pill nav (Terms, Transport document, Cargo and places; Edit conditions
+  glows). **Terms**, the hero: the contract (its type as a tag, cyan for Central, amber for the others; the reference; the
+  contract ID under it), the Incoterm (the code, its name, and who pays the main carriage, `payerOf`), the booking
+  reference. **Transport document**: the House B/L number (or "Taken from the office series at issue"; "From the office
+  series" or "Typed in" under a number), the B/L release type, the consignee on the B/L, the Master B/L number and release
+  type, the co-load tariff when set. **Cargo and places**: the commodity, the declared value, the places of receipt and
+  delivery (all four always shown now, "—" when empty), the notes when set.
+- **Parties & Offices** (`ShipmentPartiesPage.jsx`; `PartiesOfficesPanel` in ShipmentDetailPage.jsx;
+  `AdditionalPartiesPanel.jsx`): the pill nav (Parties, Offices, Additional parties; Edit parties glows). **Parties**, the
+  hero, with the Incoterm as a dot pill: four tiles, each party's city and country from its customer record
+  (`usePartyPlaces`: one `GET /api/customers/:id` per party; one the user can't read shows no place), the notify party
+  "Same as the consignee" when it is that customer. **Offices**: the controlling office tile (Reassign) and the billing
+  office tile (its picker) on a line; then Export and Import side by side, each with its label (cyan, violet), Your side
+  or Read only, a "＋ Add export office" pill (the department-filtered pick opens under the cards), the home office card
+  (EMO / IMO tag, name, code, Reassign; its manager and the carrier's office on that side; its services as rows with a
+  status dot and the office picker), the offices added to the side ("Added", ×), the offices handling one of the side's
+  services, and "No office assigned" (dashed); the inactive offices folded at the bottom ("Inactive offices · N",
+  Reactivate for an admin). **Additional parties**: rows of role and party with ✎ and ×, "＋ Add party" on the frame.
+- **Nothing added or removed**: every field and action of the earlier layout is there, with its id and test id (no spec
+  changed). The service rows dropped their emoji; the controlling office no longer shows a star.
+- **Tests**: `src/pages/shipments/PartiesConditionsNext.test.jsx` (7: the nav and the action, every field, the marks, a
+  locked shipment, the party places, the Offices frame, the add-office pick, the additional parties); an Edge pass on the CI
+  replica, dark and light, with a complete shipment and its broken QA copy. The User Manual's three Parties & Offices
+  screenshots were retaken on a fresh replica database.
 
 ## 9. Data Flow Diagrams
 
@@ -6260,6 +6382,7 @@ continues; don't rewrite history once an item's checked.
 | 2026-12-03 | **Pre-release audit of 0.91.19 (TKT-7BDUTC)**: everything since v0.91.18 (the user's e47f0c6: space holds TKT-K1RODK, the shipment-not-found guard; 0b418a1: the carrier booking gap review §8.59/§8.61, the CarrierBooking API Hub with CMA CGM §8.60, carrier connection errors and the archive §8.62). Method: the diff read path by path against every other reader and writer of the same data (each carrier call against `ctx.carrierConnections`, each sending route against the imported-shipment guard, each place that reads a booking's status for space, the connection save against where its secrets go, the archive's move against failures still recurring); live checks on the CI replica (`tests/release-audit-0919.test.js`). | **4 findings (2 medium, 2 low); all fixed the same day** | B TKT-N5L146 a connection's changed base URL or token URL kept the stored credential, API key or client secret, so it went to the new address (an operator could point a connection at an address of theirs) → entered again; C TKT-6B9UK4 a booking request whose send failed counted as sent, so its hold never ended, and a failed send took released space back → not sent for holds, `retake` after the send; A TKT-VD7QO9 withdrawing an amendment gave no cause code or reference and left the connection's health alone, and an imported copy got "No active booking integration" → reports like the others, IMPORTED_SHIPMENT; D TKT-JR5KTC the archive aged a failure by its first occurrence, so one still recurring could leave the live table → by its last try. **Sound:** every new per-shipment route behind the scope guard, the status lock and a role; secrets never returned; the archive has no delete path; the screen and the log line share the reference. **Noted, not changed (low):** a carrier change cancels a CMA booking without reporting to the connection's health; `GET /api/carrier-connection-health` is open to every signed-in user; `consecutive_failures` is counted read-then-write; the health check reads a 404 as reached; a status poll's success settles update failures in the booking area (by design); `GET /api/test-tools/cma-sim/bookings` isn't scope-filtered (Test Tools). The full run also found `tests/contract-improvements.test.js` out of date (a contract ending 2027-01-01 before today + 30 days) → relative; TKT-WZ9QM1 for the other files mixing fixed dates with today. Tests: tests/release-audit-0919.test.js, CarrierApiScreens.test.jsx, spaceHolds.parity.test.js. |
 | 2026-12-03 | **Sanity test of the whole app (TKT-NCBN8G)** (the user's request, after v0.91.19): the CI replica on a COPY of the user's databases (mail, carrier connections and AIS switched off in the copy), the full stack as `npm run dev` starts it, every page opened in headless Edge — 86 distinct pages: every top-level and Master Data page, all 18 pages of a booked shipment, Pickup/Loading/VGM/Unloading on shipments that have them — with page errors, console errors, failed API calls, blank screens and screenshots recorded. | **No page crashed or came up blank. Two findings, both fixed (In Testing).** | **(1) Opening or reloading the app could sign the user out while the server was briefly unavailable** (there since v0.19.0, TKT-N1JSCF): `App.jsx` deleted the stored token on ANY failure of `GET /api/auth/me`; reproduced by a 502 from Vite's proxy while the screening lists synced at startup. Fixed: only a refusal signs out; otherwise the app retries and shows the existing "Cannot reach the API server" screen, then opens by itself (§8.9). The server's `auth()` also answered 401 when its own `token_version` lookup failed; now 503. **(2) `/favicon.ico` 404** on every page (TKT-BW4XON): `index.html` had no icon; now the app's anchor mark in the accent colour, inline. Found alongside: `src/App.test.jsx` let Home's weather card call open-meteo.com for real and failed now and then when the answer came after teardown (1 run in 3); the file now stubs `fetch`. Verified: `src/utils/sessionRestore.test.js` + four new `App.test.jsx` cases; in Edge on the replica, the server stopped and the page reloaded ("Reaching the server…" at 0.9 s, the error screen at 16 s, token and address kept, the app back on its own 13 s after the restart; a refused token still signs out). |
 | 2026-12-04 | **Pre-release audit of 0.91.20 (TKT-90NLYC)** (the user: "perform the audit automatically"): everything since v0.91.19 (the session check, the PDF signature read by its DER length, the stale-dated tests TKT-WZ9QM1, validation phases 2a and 2c–2e of TKT-H2C02L, §8.64), read path by path against every other writer of the same data: every INSERT/UPDATE/DELETE of shipment_legs, shipment_services and containers; every screen that calls POST …/documents/generate and the data it passes to the prerequisite check; the order of each new check against the writes after it. | **One finding, fixed (In Testing).** Verified on the CI replica: backend 152/152 files, Vitest 708/708, Cypress 44/44 (325/325) in Edge. | **A1 TKT-OXFS22**: PUT `/api/shipments/:id/schedules/:scheduleId` wrote the sea legs' vessel, voyage, dates and carrier directly, so a sailing moved to leave before the pick-up arrived saved; it now runs the leg routes' save rule (400 `ROUTE_RULES`), and a call that moves no leg isn't judged (Contracts & Schedules saves the legs first). Noted, by design: the carrier's facts write legs without the rules (its version, the escalation rebook, AIS, Track & Trace); quote conversion is exempt until 2b; the template resolve route sits behind the global `/api` sign-in. Found while verifying: `vite build` failed every time from a lower-case `c:` working directory (taken for an intermittent failure, TKT-BW4XON); `vite.config.js` sets `root` with the drive letter in capitals. |
+| 2026-12-04 | **Pre-release audit of 0.91.21 (TKT-T9YOX9)** (the user: "run an audit, fix the findings, create the commit, and push it to main with a version bump"): everything since v0.91.20 (validation phase 3's rest TKT-A5T5YD, phase 4 TKT-80GV6C, Parties & Offices and Conditions in Trade Horizon Next §8.65), read path by path: the check route's scope and lock; every problem the rules report against a marked field on its page; App.jsx's address guard and idle sign-out; each editor's leave-time save against "leaving never does anything final"; the transport document card's single send; the restyle's ids and its new reads. | **One finding, fixed (In Testing).** Verified before the release run: ShipmentCheck.test.jsx 10/10, PartiesConditionsNext.test.jsx 7/7. | **A1**: a save refused for a problem it ADDS (clearing the Incoterm in Edit conditions) also turned the summary under the header into "This change can't be saved yet: fix one of these first", over an empty list when the saved shipment passes, or over its older problems, which wouldn't let that save through. Only the server's "has problems to fix first" refusal (no problem `added`) shows the list now (`refusalFrom`, ShipmentCheck.jsx; App.jsx); the toast names what the change adds. |
 | 2026-11-24 | **Pre-release audit of 0.91.18 (TKT-T3QZ6Z)**: everything since v0.91.17 (§8.58: the booking request's six points TKT-JV1SF2 with the transport document and loading, D1 TKT-ML3GRC, the House B/L panel's screens 1–4, the SMDG leading-zeros warning). Method: the diff read path by path against every reader of the same data (each `termsOf` caller, each Freight Terms reader, the booking send and update, remote customer mode, the House B/L statement, the facilities import); live checks on the CI replica (an untouched FOB booked, a refused DG send, a Completed shipment, an off-list Freight Terms); the user's database read for the Freight Terms in use. | **5 findings (1 medium, 4 low); all fixed the same day** | A TKT-TY4AOH Freight Terms defaulted to Prepaid, so with D1 an untouched FOB booked freight Prepaid → follows the Incoterm until picked (the user: "Follow the Incoterm"); B TKT-FXZUWR a refused send saved the payment terms (pre-existing since v0.91.15) → saved only after every check; C TKT-W29BNX a locked shipment's cards offered a save → read-only; D TKT-UKAFDT any Freight Terms text accepted, readers disagreed → three values, one reader; E TKT-EYDOU0 the transport document said "sent with the booking" after it went → "goes with the next update". **Sound:** party details in remote customer mode; no key collisions in the booking body; clauses cleared when none are sent; the new route scope-, side- and lock-guarded, validated, logged. Tests: tests/release-audit-0918.test.js, paymentTerms.parity.test.js, TransportDocumentCard.test.jsx. |
 | 2026-11-22 | **Pre-release audit of the first-start reference data (TKT-QXISZ8)**, before 0.91.17: everything since v0.91.16 (§8.57: lib/reference-data.js, the SMDG first-start download, GET /api/reference-data, npm run seed / setup, CI without a seed step, the Dockerfile, the MDM Service's seed file). Method: the new code read against everything touching the same tables (Reset Demo Data, mdm_source=remote, the startup chain and port caches, Docker, the documents and page that show facility data); live checks on the CI replica (a real reset, restarts, production mode, a tampered database) and on a copy of the user's database. | **4 findings (1 medium, 2 low, 1 kept and documented) + the Excel-dates bug; all fixed the same day** | R1 TKT-N0KINO Reset Demo Data wiped facilities, hs_codes and reference_data_loads (SMDG gone for good, deleted rows back on the next start) → preserved; R2 TKT-LR6UIL one failing dataset stopped the rest → each on its own; R3 TKT-39M0YA a failed History line read as a failed download → separate; R4 TKT-E4KE62 an upgraded install adds every missing file row once → documented; TKT-5OGR56 a spreadsheet re-save of the SMDG list lost its dates → read by the file's own order. **Sound:** /api/reference-data admin-only; the download URL fixed; facility data escaped in PU01/DL01, websites never links; concurrent starts on one Postgres safe; the uploaded CSV kept out of Docker builds. Pre-existing: a reset also wipes 20 Master Data-like tables; the user, 2026-11-23: "count them as demo, predefined data" (wiped by design). Tests: tests/reference-data.test.js, tests/admin-reset.test.js, tests/haulage-stops.test.js. |
 | 2026-11-18 | **Audit of the Carrier Booking folds (TKT-CJNFID)**, before their commit (§8.54). Method: the diff read path by path (the Next pages list, FoldSection/useFolds, the Details page, PaymentTermsCard, payable-at); the booking send in each state (Created, Pending, sent but not received, Confirmed, cancellation requested, Rejected, Cancelled); the payment terms before and after they are saved; the folds' accessibility; a real-browser pass on a copy of the user's database; and, at the user's question, the whole DCSA booking request against the Booking 2.0 spec. | **6 findings (1 high, 2 medium, 3 low): 5 fixed, D1 waits on a decision; the request review became story TKT-JV1SF2** | B1 TKT-KQYQU3 a booking request the carrier never received couldn't be sent again (409 "already pending", Send disabled; Review said to resend from Details), since 2026-10-09; B2 TKT-3G1MVU a refused request was announced as "Booking request sent"; D1 TKT-ML3GRC before the payment terms are saved, the booking card's Freight Terms and the freight row can disagree and sending applies the Incoterm's (since v0.91.15); B3 TKT-2ADXRB a folded section's aria-controls named a removed element; B4 TKT-39XAWL "In the booking request" looked like the whole request; B5 TKT-L7ESEV a requested cancellation read as plain Confirmed on Details. Checked clean: fold memory per user id, folds after a reload, a pill opens its section, Costs and charges from a folded section, the same payable-at in the booking, the SI and the preview, the header and » pill on both tabs. **Fixed:** B1 the server resends a `send_failed` request, Details offers Send ("Not received by <carrier>"); B2 the carrier's error in a red toast; B3 the body hidden, not removed; B4 "Payment terms in the booking request" and where the whole request is; B5 "Confirmed by <carrier> · cancellation requested". Tests: dcsa-lifecycle (resend, 409 once received), Vitest Details 6, FoldSection 3, PaymentTerms 7; Cypress folds + booking lifecycle/negative 12/12. |

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { T, worstState, CUTOFF_STATE_VARIANT, COMPLIANCE_STATE_LABEL } from "../../tokens";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -296,16 +297,30 @@ const VgmServicePage = ({ shipment, containers = [], side, canEdit, onEditContai
     return () => { cancelled = true; };
   }, [shipment.id, side]);
 
-  const handleSaveNotes = async () => {
-    if (!service) return;
+  // → true when saved; a refusal is toasted here.
+  const saveNotes = async () => {
+    if (!service) return true;
     setSavingNotes(true);
+    let saved = false;
     try {
       const updated = await api.services.update(shipment.id, service.id, { notes });
       setService(updated);
       toast.success("Notes saved");
+      saved = true;
     } catch (e) { toast.error(e.message || "Failed to save notes"); }
     setSavingNotes(false);
+    return saved;
   };
+  const handleSaveNotes = () => { saveNotes(); };
+
+  // Leaving the page with the Details changed (validation phase 3): saved as Save Details saves them.
+  useUnsavedChanges({
+    id: "vgm-details", label: "VGM details",
+    enabled: !!service && canEdit,
+    isDirty: () => !!service && notes !== (service.notes || ""),
+    save: async () => ((await saveNotes()) ? { ok: true } : { ok: false, shown: true, error: "the details weren't saved" }),
+    reveal: () => revealElement(document.getElementById("svcvgm-details-section")),
+  });
 
   const handleSaveField = async (containerId, patch) => {
     const container = shipmentContainers.find(c => c.id === containerId);

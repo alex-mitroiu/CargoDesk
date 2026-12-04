@@ -1369,6 +1369,79 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-04: v0.91.21 "Survey" release run (phases 3 and 4, the Next restyle, audit TKT-T9YOX9)
+
+On the CI replica's emptied databases, after the audit's fix (A1, the refused-save list).
+
+| Check | Result |
+|---|---|
+| Backend, every file on its own | **153/153 files**; `tests/office-side-permissions.test.js` (outside the npm chain) **52/52** |
+| Vitest | **736/736 in 73 files** |
+| Cypress in Edge, every spec in one run | **45/46 specs, 339/340 tests** (15:14). The one failure: `recheck-on-open` "a save the rules refuse…": the save was still answering after the spec's 10 s (the app's "Processing…" over it, other requests waiting), late in the run. Alone, on a reset database: `recheck-on-open` 5/5 (21 s), `shipment-detail-walkthrough` 4/4, `house-bl` 6/6. The spec's three waits on a save's answer are 30 s now; rerun 5/5 |
+| Production build | OK |
+
+The PDF render service's headless Edge processes stopped by their profile after each run.
+
+### 2026-12-04: Parties & Offices and Conditions in Trade Horizon Next (ARCHITECTURE.md §8.65, TC-134)
+
+The two pages redrawn from the approved mockup 2DgaCBJh: a section nav with the page's one glowing action, framed sections,
+facts in a grid; every field and action kept with its id and test id.
+
+| Check | Result |
+|---|---|
+| Vitest | **`src/pages/shipments/PartiesConditionsNext.test.jsx` 7/7** (new: both navs and their actions, every Conditions field with "—" when empty, the re-check's marks on the new facts and tiles, a locked shipment without Edit, the party places, the Offices frame, the add-office pick by department, the additional parties); the full suite in the release run above |
+| Unbound identifiers in the 7 changed files (Babel scope scan) | none |
+| Production build | OK |
+| Edge on the CI replica, dark and light | a complete FCL export (Central MAEU, FOB, two 40HC, a VGM service, a customs broker) and its QA copy with no shipper and no Incoterm: both pages render with no page error, no 404, nothing wider than the window; the copy's shipper tile and Incoterm fact marked, the summary linking across; Edit parties / Edit conditions open and cancel; Reassign opens, fills and cancels (nothing reassigned); the inactive offices fold opens |
+| The user's database (read only) | the pass stopped at the change-password gate: the test account's password has expired there and is never changed |
+
+Found on the way: the controlling office's name sat in the middle of its tile (the tile stretches to the billing tile's height):
+fixed, it sits at the top. The User Manual's three Parties & Offices screenshots retaken on a fresh replica database; its tip
+about line agents (replaced by carrier offices on 2026-11-16) now describes the carrier's offices.
+
+### 2026-12-04: validation phase 4, re-check on open (uncommitted)
+
+`GET /api/shipments/:id/check`, the summary under the header, the marks on the fields, a refused save's list (§8.64, TC-133).
+
+| Check | Result |
+|---|---|
+| Backend on the CI replica | **`validation-check` 13/13** (new), `validation-shipment` 32/32, `validation-routes` 40/40 |
+| Vitest | **727/727 in 72 files** (new: `src/components/shared/ShipmentCheck.test.jsx` 8/8) |
+| Cypress on the CI replica in Edge, every spec | **46/46 specs, 340/340 tests** (12:12; new: `recheck-on-open.cy.js` 5/5) |
+| Production build | OK |
+
+The PDF render service's headless Edge processes (8) stopped by their profile after the run.
+
+### 2026-12-04: validation phase 3, the rest (TKT-A5T5YD, uncommitted)
+
+Every remaining shipment-page editor on the registry (the Master B/L's step form and by-eye ticks, the transport document card, the
+Pickup/Delivery stops and times, the Loading plan, Cost Entry and Invoice Entry's line form, the House B/L draft's settings, the
+service request dialog, the carrier extensions); fields that save when they're left covered by the registry itself (it blurs the
+focused field and waits for `trackSave`); the New/Edit Shipment form on it (its discard confirm gone); idle sign-out saves what
+passes and discards the rest, nothing kept on the computer (the user's decision); the single-slot shim removed.
+
+| Check | Result |
+|---|---|
+| Vitest | **719/719 in 71 files** (`src/navigationGuard.test.jsx` 11/11: new, a field that saves when it's left is blurred and its save waited for, a refused one keeps the page, a save already on its way is waited for, idle sign-out tries every editor and writes nothing to storage) |
+| Cypress on the CI replica in Edge, every spec | **44/45 specs, 332/333 tests** (12:04). The one failure was this change's: `A_login.cy.js` "email field is focused on load": the address check (now run on every change of address) took the focus off the sign-in form when the app moved a signed-out user to #login. Fixed: it runs only while signed in. Rerun: **`A_login` 31/31, `leave-page-registry` 10/10** (new: Back saves a Loading plan note still in focus, Back saves the service request dialog, the New Shipment form untouched / half filled / Cancel, idle sign-out saves what passes, idle sign-out discards the rest and says which, the number found in neither storage) |
+| Unbound identifiers in the changed files (Babel scope scan) | none |
+| Production build | OK |
+
+### 2026-12-04: validation phase 3, leaving a page saves first (TKT-A5T5YD, in progress, uncommitted)
+
+The editor registry and every way out of a page; 13 shipment-page editors on it (ARCHITECTURE.md §8.64 lists them and the ones left).
+
+| Check | Result |
+|---|---|
+| Vitest | **715/715 in 71 files** (new: `src/navigationGuard.test.jsx` 7/7: order, only dirty editors, the first refusal stops and reveals, a throw is a refusal, unregistering, the hook) |
+| Cypress on the CI replica in Edge | **`leave-page-registry.cy.js` 5/5** (new: Back refused, a change of address saves first, Sign Out refused, Sign Out saves first, the tab's close warning); `shipment-advance-bar` 3/3, `containers` 20/20 (1 pending by design), `schedules-route-dialogs` 4/4, `schedules-happy-path` 2/2, `shipment-detail-walkthrough` 4/4 |
+| Unbound identifiers in the 14 changed files (Babel scope scan) | none |
+| Production build | OK |
+
+Changed on the way: the » spec typed nothing into its new container form and expected a refusal; an untouched form now has nothing
+to lose and lets the user go, so the spec types an invalid number first. The first run of the new spec looked for `#svcvgm-notes`:
+the `Textarea` primitive doesn't pass its `id` on, so the spec finds the Details section's textarea instead.
+
 ### 2026-12-04: v0.91.20 "Tally" — validation phases 2c–2e and the pre-release audit (TKT-VP6HMB; audit TKT-90NLYC)
 
 The CI replica's empty databases, everything uncommitted. Phase 2c: the route (the legs meet, a sea leg with a vessel names its

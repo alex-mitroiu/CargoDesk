@@ -261,6 +261,8 @@ export const api = {
     list:   (p = {})  => req("GET",    `/shipments?${new URLSearchParams(p)}`),
     filterOptions: () => req("GET",    "/shipments/filter-options"),
     get:    (id)      => req("GET",    `/shipments/${id}`),
+    // Re-check on open (validation phase 4): today's rules over the saved shipment → { shipmentId, locked, checkedAt, problems }
+    check:  (id)      => req("GET",    `/shipments/${id}/check`),
     create: (data)    => req("POST",   "/shipments", data),
     update: (id, data)=> req("PUT",    `/shipments/${id}`, data),
     remove: (id)      => req("DELETE", `/shipments/${id}`),

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { T, CURRENCIES } from "../../tokens";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -27,14 +28,17 @@ const HaulageDetailsPanel = ({ shipmentId, serviceId, containerId, record, canEd
 
   useEffect(() => { api.fx.rates().then(setFxRates).catch(() => {}); }, []);
 
-  // Only the field changed is sent: the server keeps the rest.
+  // Only the field changed is sent: the server keeps the rest. → true when saved; a refusal is toasted here.
   const savePlain = async patch => {
     setSavingField(Object.keys(patch)[0]);
+    let saved = false;
     try {
       await api.haulage.update(shipmentId, serviceId, containerId, patch);
       onRecordUpdated?.();
+      saved = true;
     } catch (e) { toast.error(e.message || "Failed to save"); }
     setSavingField(null);
+    return saved;
   };
 
   const handleCostCurrency = c => {
@@ -46,6 +50,7 @@ const HaulageDetailsPanel = ({ shipmentId, serviceId, containerId, record, canEd
 
   const saveCost = async () => {
     setSavingField("cost");
+    let saved = false;
     try {
       const updated = await api.haulage.saveCost(shipmentId, serviceId, containerId, {
         amount: costAmount === "" ? null : Number(costAmount),
@@ -54,9 +59,32 @@ const HaulageDetailsPanel = ({ shipmentId, serviceId, containerId, record, canEd
       setCostLineId(updated.costLineId || "");
       onRecordUpdated?.();
       toast.success(updated.costLineId ? "Cost saved: BUY cost line created or updated" : "Cost cleared");
+      saved = true;
     } catch (e) { toast.error(e.message || "Failed to save cost"); }
     setSavingField(null);
+    return saved;
   };
+
+  // Leaving with something typed and not yet saved (Back/Forward, signing out; validation phase 3): the driver fields
+  // and the instructions are saved as their own blur and Save do, then the cost as Save cost does.
+  const plainChanges = () => Object.fromEntries([
+    ["driverName", driverName, record.driverName], ["driverIdNumber", driverIdNumber, record.driverIdNumber],
+    ["truckPlate", truckPlate, record.truckPlate], ["instructions", instructions, record.instructions],
+  ].filter(([, v, was]) => v !== (was || "")).map(([k, v]) => [k, v]));
+  const costChanged = () => (costAmount !== (record.costAmount != null ? String(record.costAmount) : ""))
+    || (costAmount !== "" && (costCurrency !== (record.costCurrency || "USD") || costExchangeRate !== String(record.costExchangeRate ?? 1)));
+  useUnsavedChanges({
+    id: `haulage-details-${containerId}`, label: "Haulage details",
+    enabled: canEdit,
+    isDirty: () => Object.keys(plainChanges()).length > 0 || costChanged(),
+    save: async () => {
+      const plain = plainChanges();
+      if (Object.keys(plain).length && !(await savePlain(plain))) return { ok: false, shown: true, error: "they weren't saved" };
+      if (costChanged() && !(await saveCost())) return { ok: false, shown: true, error: "the cost wasn't saved" };
+      return { ok: true };
+    },
+    reveal: () => revealElement(document.querySelector('[data-testid="haulage-details-panel"]')),
+  });
 
   const lbl = { fontFamily: T.body, fontSize: 10.5, color: T.textMuted, fontWeight: 700,
     textTransform: "uppercase", letterSpacing: ".08em", marginBottom: 8 };

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { IMDG_CLASSES, CURRENCIES } from "../../tokens";
 import Btn from "../primitives/Btn";
 import { Inp, Sel, BtnToggle } from "../primitives/Form";
@@ -92,6 +93,37 @@ const PackageDetailForm = ({ init = {}, packTypes, isNew, canEdit, saving, conta
   const valid = description.trim().length > 0 && Number.isFinite(qty) && qty >= 1 && (!isDg || dgClass) && validValue
     && (!needsLicenseValue || licenseValue.trim().length > 0);
   const typeOptions = [{ value: "", label: "— No type —" }, ...packTypes.map(t => ({ value: t.id, label: `${t.icon} ${t.label}` }))];
+
+  const payload = () => ({ description: description.trim(), quantity: qty, packTypeId: packTypeId || null,
+    isDg, dgClass: isDg ? dgClass : "", unitValue: uv, currency: uv != null ? currency : "", hsCode: hsCode.trim(),
+    scheduleBNumber: scheduleBNumber.trim(), eccn: eccn.trim(), licenseType,
+    licenseValue: needsLicenseValue ? licenseValue.trim() : "" });
+
+  // Leaving the page with the package changed (validation phase 3): a valid one is saved as Save Changes / Add Package
+  // saves it; one that doesn't pass keeps the page, naming what's missing.
+  const values = [packTypeId, description, quantity, isDg, dgClass, unitValue, currency, hsCode, scheduleBNumber, eccn, licenseType, licenseValue];
+  const initialValues = [init.packTypeId || "", init.description || "", init.quantity != null ? String(init.quantity) : "1", init.isDg || false,
+    init.dgClass || "", init.unitValue != null ? String(init.unitValue) : "", init.currency || "USD", init.hsCode || "",
+    init.scheduleBNumber || "", init.eccn || "", init.licenseType || "", init.licenseValue || ""];
+  useUnsavedChanges({
+    id: `package-form-${init.id || "new"}`, label: isNew ? "The new package" : "The package",
+    enabled: canEdit,
+    isDirty: () => JSON.stringify(values) !== JSON.stringify(initialValues),
+    save: async () => {
+      if (!valid) {
+        const missing = [
+          !description.trim() ? "a description" : null,
+          !(Number.isFinite(qty) && qty >= 1) ? "a quantity of 1 or more" : null,
+          isDg && !dgClass ? "the IMDG class" : null,
+          !validValue ? "a unit value of 0 or more" : null,
+          needsLicenseValue && !licenseValue.trim() ? "the license value" : null,
+        ].filter(Boolean);
+        return { ok: false, error: `it needs ${missing.join(", ")}` };
+      }
+      return (await onSave(payload())) ? { ok: true } : { ok: false, shown: true, error: "it wasn't saved" };
+    },
+    reveal: () => revealElement(document.querySelector('[data-testid="shipment-containers-package-form"]')),
+  });
 
   useHorizonFonts();
 
@@ -192,10 +224,7 @@ const PackageDetailForm = ({ init = {}, packTypes, isNew, canEdit, saving, conta
           {!isNew && canEdit && <Btn id="pkgform-addchild-btn" data-testid="shipment-containers-package-form-addchild-btn" variant="secondary" size="sm" onClick={onAddChild}>＋ Add Sub-Package</Btn>}
           {isNew && <Btn id="pkgform-cancel-btn" data-testid="shipment-containers-package-form-cancel-btn" variant="secondary" onClick={onCancel}>Cancel</Btn>}
           <Btn id="pkgform-save-btn" data-testid="shipment-containers-package-form-save-btn" disabled={!valid || saving}
-            onClick={() => valid && onSave({ description: description.trim(), quantity: qty, packTypeId: packTypeId || null,
-              isDg, dgClass: isDg ? dgClass : "", unitValue: uv, currency: uv != null ? currency : "", hsCode: hsCode.trim(),
-              scheduleBNumber: scheduleBNumber.trim(), eccn: eccn.trim(), licenseType,
-              licenseValue: needsLicenseValue ? licenseValue.trim() : "" })}>
+            onClick={() => valid && onSave(payload())}>
             {saving ? "Saving…" : isNew ? "Add Package" : "Save Changes"}
           </Btn>
         </div>

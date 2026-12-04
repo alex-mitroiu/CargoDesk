@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
+import { trackSave } from "../../navigationGuard";
 import { toast } from "../../toast";
 import { HZ, HZ_MONO, HZ_BODY } from "../../pages/shipments/shipmentDetailTheme";
 import { pillBtnStyle, sectionLabelStyle } from "../../pages/shipments/schedules/SchedulesParts";
@@ -58,38 +60,91 @@ const posOf = text => String(text || "").split(/[,;\n]/).map(v => v.trim()).filt
 
 // sentToCarrier: the booking already went (awaiting the answer or confirmed): a change goes with the next update, sent from
 // Booking & Review (audit E, 2026-11-24, TKT-EYDOU0).
+// Every field present, also from a server (or a test) that predates F1–F3.
+const optsOf = options => ({ equipmentSubstitution: null, arrivalFrom: "", arrivalTo: "", eblPlatform: "", eblPlatformId: "", ...options,
+  purchaseOrders: { shipper: options.purchaseOrders?.shipper || [], consignee: options.purchaseOrders?.consignee || [] } });
+const draftOf = options => ({ numberOfDocuments: options.numberOfDocuments == null ? "" : String(options.numberOfDocuments), placeOfIssue: options.placeOfIssue,
+  customsReferences: options.customsReferences.map(r => ({ type: r.type, countryCode: r.countryCode, value: r.values.join(", ") })),
+  arrivalFrom: options.arrivalFrom || "", arrivalTo: options.arrivalTo || "",
+  poShipper: posText(options.purchaseOrders?.shipper), poConsignee: posText(options.purchaseOrders?.consignee),
+  eblPlatform: options.eblPlatform || "", eblPlatformId: options.eblPlatformId || "" });
+const refsBody = rows => ({ customsReferences: rows.map(r => ({ type: r.type, countryCode: r.countryCode, values: String(r.value || "").split(",").map(v => v.trim()).filter(Boolean) })) });
+const refsChanged = (rows, o) => JSON.stringify(refsBody(rows).customsReferences.filter(r => r.type || r.countryCode || r.values.length))
+  !== JSON.stringify(o.customsReferences);
+
+// What leaving the page saves (validation phase 3): every field that differs from the server's, as its own blur or click
+// would send it; `half` lists a pair that can't be saved half filled (the arrival window, the eBL platform and our ID).
+export const pendingOf = (draft, o) => {
+  const body = {};
+  const count = draft.numberOfDocuments === "" ? null : Number(draft.numberOfDocuments);
+  if (count !== o.numberOfDocuments) body.numberOfDocuments = count;
+  if (draft.placeOfIssue.trim() !== o.placeOfIssue) body.placeOfIssue = draft.placeOfIssue.trim();
+  if (refsChanged(draft.customsReferences, o)) Object.assign(body, refsBody(draft.customsReferences));
+  const pos = {};
+  if (JSON.stringify(posOf(draft.poShipper)) !== JSON.stringify(o.purchaseOrders.shipper)) pos.shipper = posOf(draft.poShipper);
+  if (JSON.stringify(posOf(draft.poConsignee)) !== JSON.stringify(o.purchaseOrders.consignee)) pos.consignee = posOf(draft.poConsignee);
+  if (Object.keys(pos).length) body.purchaseOrders = pos;
+  const half = [];
+  if (draft.arrivalFrom !== o.arrivalFrom || draft.arrivalTo !== o.arrivalTo) {
+    if (!!draft.arrivalFrom !== !!draft.arrivalTo) half.push(`"Must arrive between" needs both days, or neither`);
+    else Object.assign(body, { arrivalFrom: draft.arrivalFrom, arrivalTo: draft.arrivalTo });
+  }
+  if (!draft.eblPlatform) { if (o.eblPlatform) body.eblPlatform = ""; }
+  else if (draft.eblPlatform !== o.eblPlatform || draft.eblPlatformId.trim() !== o.eblPlatformId) {
+    if (!draft.eblPlatformId.trim()) half.push(`the eBL platform needs our ID on it, or "None: a paper B/L"`);
+    else Object.assign(body, { eblPlatform: draft.eblPlatform, eblPlatformId: draft.eblPlatformId.trim() });
+  }
+  return { body, half };
+};
+
 export function TransportDocumentCard({ shipment, open, onToggle, sentToCarrier = false }) {
   const [data, setData] = useState(null);       // { options, dcsa, canEdit, portOfLoading } as the server has them
   const [draft, setDraft] = useState(null);     // the typed fields and customs rows while being edited
   const [busy, setBusy] = useState(false);
+  // The server's latest answer and the typed draft as they change, not as last drawn: leaving the page reads these after
+  // a blur's save has landed, so it never sends that save again.
+  const latest = useRef({ o: null, draft: null, canEdit: false });
   const fromServer = d => {
     if (!d?.options) return;
+    const fresh = draftOf(d.options);
+    latest.current = { o: optsOf(d.options), draft: fresh, canEdit: !!d.canEdit };
     setData(d);
-    setDraft({ numberOfDocuments: d.options.numberOfDocuments == null ? "" : String(d.options.numberOfDocuments), placeOfIssue: d.options.placeOfIssue,
-      customsReferences: d.options.customsReferences.map(r => ({ type: r.type, countryCode: r.countryCode, value: r.values.join(", ") })),
-      arrivalFrom: d.options.arrivalFrom || "", arrivalTo: d.options.arrivalTo || "",
-      poShipper: posText(d.options.purchaseOrders?.shipper), poConsignee: posText(d.options.purchaseOrders?.consignee),
-      eblPlatform: d.options.eblPlatform || "", eblPlatformId: d.options.eblPlatformId || "" });
+    setDraft(fresh);
   };
+  useEffect(() => { if (draft) latest.current.draft = draft; }, [draft]);
   const load = useCallback(() => api.bookingRequestOptions.get(shipment.id).then(fromServer).catch(e => toast.error(e.message)), [shipment.id]);
   useEffect(() => { load(); }, [load]);
-  if (!data || !draft) return null;
-  // Every field present, also from a server (or a test) that predates F1–F3.
-  const o = { equipmentSubstitution: null, arrivalFrom: "", arrivalTo: "", eblPlatform: "", eblPlatformId: "", ...data.options,
-    purchaseOrders: { shipper: data.options.purchaseOrders?.shipper || [], consignee: data.options.purchaseOrders?.consignee || [] } };
-  const canEdit = !!data.canEdit && !busy;
-  const save = async body => {
+  // → true when saved; a refusal is toasted here. Tracked (src/navigationGuard.js trackSave): leaving waits for it.
+  const save = body => trackSave((async () => {
     setBusy(true);
     try {
       fromServer(await api.bookingRequestOptions.save(shipment.id, body));
       toast.success(sentToCarrier ? "Saved. The carrier gets it with the next update: Booking & Review → Send update to carrier" : "Saved for the booking request");
+      return true;
     }
-    catch (e) { toast.error(e.message); await load(); }
+    catch (e) { toast.error(e.message); await load(); return false; }
     finally { setBusy(false); }
-  };
-  const refsBody = rows => ({ customsReferences: rows.map(r => ({ type: r.type, countryCode: r.countryCode, values: String(r.value || "").split(",").map(v => v.trim()).filter(Boolean) })) });
-  const refsChanged = rows => JSON.stringify(refsBody(rows).customsReferences.filter(r => r.type || r.countryCode || r.values.length))
-    !== JSON.stringify(o.customsReferences);
+  })());
+  // Leaving the page (validation phase 3): the field still in focus saves itself (the registry takes the focus off it);
+  // anything else unsaved is sent in one go; a half-filled pair keeps the page.
+  const pendingNow = () => (latest.current.o && latest.current.canEdit ? pendingOf(latest.current.draft, latest.current.o) : { body: {}, half: [] });
+  useUnsavedChanges({
+    id: "transport-document", label: "Transport document and loading",
+    isDirty: () => { const p = pendingNow(); return Object.keys(p.body).length > 0 || p.half.length > 0; },
+    save: async () => {
+      const p = pendingNow();
+      if (p.half.length) return { ok: false, error: p.half.join("; ") };
+      if (!Object.keys(p.body).length) return { ok: true };
+      return (await save(p.body)) ? { ok: true } : { ok: false, shown: true, error: "it wasn't saved" };
+    },
+    reveal: () => {
+      if (!open) onToggle?.();
+      setTimeout(() => revealElement(document.querySelector('[data-testid="transport-document-section"]')), 0);
+    },
+  });
+  if (!data || !draft) return null;
+  const o = optsOf(data.options);
+  const canEdit = !!data.canEdit && !busy;
   const n = statedCount(data.dcsa, o);
   // The arrival window saves when both days are there, or both are cleared.
   const saveArrival = d => {
@@ -151,7 +206,7 @@ export function TransportDocumentCard({ shipment, open, onToggle, sentToCarrier 
         <span style={label()}>Customs references</span>
         {draft.customsReferences.map((r, i) => {
           const set = (k, v) => setDraft(d => ({ ...d, customsReferences: d.customsReferences.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
-          const blur = () => { if (refsChanged(draft.customsReferences)) save(refsBody(draft.customsReferences)); };
+          const blur = () => { if (refsChanged(draft.customsReferences, o)) save(refsBody(draft.customsReferences)); };
           return (
             <div key={i} data-testid={`td-ref-${i}`} style={{ display: "grid", gridTemplateColumns: "minmax(0,.9fr) minmax(0,.6fr) minmax(0,1.4fr) auto", gap: 8, alignItems: "center" }}>
               <input aria-label={`Customs reference ${i + 1} type`} placeholder="Type, e.g. ACID" value={r.type} disabled={!canEdit} onChange={e => set("type", e.target.value)} onBlur={blur} style={input(!canEdit)} />
@@ -159,7 +214,7 @@ export function TransportDocumentCard({ shipment, open, onToggle, sentToCarrier 
                 onChange={e => set("countryCode", e.target.value.toUpperCase())} onBlur={blur} style={input(!canEdit)} />
               <input aria-label={`Customs reference ${i + 1} value`} placeholder="Value" value={r.value} disabled={!canEdit} onChange={e => set("value", e.target.value)} onBlur={blur} style={input(!canEdit)} />
               <button type="button" aria-label={`Remove customs reference ${i + 1}`} disabled={!canEdit}
-                onClick={() => { const rows = draft.customsReferences.filter((_, j) => j !== i); setDraft(d => ({ ...d, customsReferences: rows })); if (refsChanged(rows)) save(refsBody(rows)); }}
+                onClick={() => { const rows = draft.customsReferences.filter((_, j) => j !== i); setDraft(d => ({ ...d, customsReferences: rows })); if (refsChanged(rows, o)) save(refsBody(rows)); }}
                 style={{ fontFamily: HZ_MONO, fontSize: 12, fontWeight: 700, color: HZ.textMuted, background: "none", border: `1px solid ${HZ.border}`, borderRadius: 999,
                   width: 28, height: 28, cursor: canEdit ? "pointer" : "default" }}>×</button>
             </div>

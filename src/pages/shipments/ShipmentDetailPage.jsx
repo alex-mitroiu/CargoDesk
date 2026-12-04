@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
 import { withFollowedPrincipal, principalHintText } from "../../utils/incotermPrincipal";
 import useSaving from "../../hooks/useSaving";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
+import { CheckMark, FieldProblem, problemsFor } from "../../components/shared/ShipmentCheck";
 import { presetChoices, takenCodes, summarizeChoices } from "../../utils/reconcileChoices";
 import { T, INCOTERMS_2020, teuOf,
          statusVariant, contractVariant, IMDG_CLASSES,
@@ -11,7 +13,6 @@ import { CommodityCombobox, GradePill } from "../../components/shared/CommodityC
 import CustomerCombobox from "../../components/shared/CustomerCombobox";
 import ServicesPanel from "../../components/shared/ServicesPanel";
 import OfficeCombobox from "../../components/shared/OfficeCombobox";
-import { SERVICE_TYPE_ICON } from "../../shipmentServicePages";
 import { api } from "../../api";
 import { toast } from "../../toast";
 import { formatLegPoint, isGpsLeg } from "../../utils/legLocation";
@@ -40,6 +41,8 @@ import { AnyIcon, IconClose, IconWarning, IconPackage, IconPencil, IconCheck, Ic
   IconLink, IconAnchor, IconFile, IconFileCertificate, IconDoor, IconFlag,
   IconMapPin, IconCrane, IconWarehouseDoor, IconTime } from "../../components/primitives/Icon";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
+import { PillNav, DotPill, ctaStyle, pillBtnStyle, sectionLabelStyle } from "./schedules/SchedulesParts";
+import { NextFrame, RoleTag, factLabelStyle } from "../../components/shared/NextFacts";
 
 
 // ─── Section header with hover tooltip ───────────────────────────────────────
@@ -329,7 +332,7 @@ export const ContainerForm = forwardRef(({ init = {}, onSave, onCancel, onDirtyC
           reeferError ? `Reefer settings (${reeferError})` : null,
           dgConflict,
         ].filter(Boolean);
-        return { ok: false, error: `Container form has incomplete/invalid fields: ${missing.join(", ")}` };
+        return { ok: false, error: `incomplete or invalid fields: ${missing.join(", ")}` };
       }
       await onSave(buildPayload());
       return { ok: true };
@@ -1579,15 +1582,36 @@ const MILESTONE_ICONS = {
 
 // ─── Parties & Offices Panel ───────────────────────────────────────────────────
 
-const PartiesOfficesCard = ({ id, label, value }) => (
+// Trade Horizon Next (2026-12-04, mockup 2DgaCBJh "Parties and Conditions in Next", approved): one party, its name and where
+// it is (the customer's city and country) or, for the notify party, that it is the consignee.
+const PartyTile = ({ id, label, value, sub }) => (
   <div id={id} data-testid={id ? `shipment-parties-card-${id.replace(/^shpparties-/, "")}` : undefined}
-    style={{ background: HZ.bg, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow, borderRadius: 10, padding: "14px 18px" }}>
-    <div style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 600,
-      textTransform: "uppercase", letterSpacing: ".08em", marginBottom: 6 }}>{label}</div>
-    <div style={{ fontFamily: HZ_BODY, fontSize: 16, fontWeight: 700,
-      color: value ? HZ.text : HZ.textFaint, wordBreak: "break-word" }}>{value || "—"}</div>
+    style={{ flex: 1, background: HZ.tint, border: `1px solid ${HZ.border}`, borderRadius: 12, padding: "12px 14px",
+      display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+    <span style={factLabelStyle()}>{label}</span>
+    <span style={{ fontFamily: HZ_DISPLAY, fontSize: 15, fontWeight: 700, lineHeight: 1.3, color: value ? HZ.text : HZ.textFaint, overflowWrap: "anywhere" }}>
+      {value || "—"}
+    </span>
+    {sub && <span style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted }}>{sub}</span>}
   </div>
 );
+
+// Where each party is: the customer record's city and country, by customer id (one read per party; a party this user can't
+// read shows no place).
+const usePartyPlaces = shipment => {
+  const key = [...new Set([shipment.shipperId, shipment.consigneeId, shipment.notifyId, shipment.principalId].filter(Boolean))].sort().join(",");
+  const [places, setPlaces] = useState({});
+  useEffect(() => {
+    let live = true;
+    const ids = key ? key.split(",") : [];
+    Promise.all(ids.map(cid => api.customers.get(cid)
+      .then(c => [cid, [c.city, c.countryIso2].filter(Boolean).join(", ")])
+      .catch(() => [cid, ""])))
+      .then(rows => { if (live) setPlaces(Object.fromEntries(rows)); });
+    return () => { live = false; };
+  }, [key]);
+  return places;
+};
 
 // Edit form — PARTIES ONLY (Shipper/Consignee/Notify/Principal). Reuses the same
 // CustomerCombobox pattern as ShipmentFormPage's Parties section. Offices moved out
@@ -1595,8 +1619,11 @@ const PartiesOfficesCard = ({ id, label, value }) => (
 // CustomerCombobox search+pick flow benefits from a focused modal, but a plain
 // department-filtered <select> doesn't need one, so the modal stays for parties only
 // per explicit direction, not dropped project-wide.
-const PartiesEditForm = ({ shipment, onSave, onCancel }) => {
-  const [f, setF] = useState({
+// check: the shipment's re-check (validation phase 4): a party it finds missing says so under its field until one is picked.
+const PartiesEditForm = ({ shipment, onSave, onCancel, check = null }) => {
+  const missing = (field, idKey, nameKey) => <FieldProblem problem={problemsFor(check, [field])[0]} show={!f[idKey] && !f[nameKey]} testId={`shipment-parties-form-${field}-problem`} />;
+  const initialParties = useRef(null);
+  const [f, setF] = useState(() => (initialParties.current = {
     shipperId:     shipment.shipperId     || "",
     shipperName:   shipment.shipperName   || "",
     consigneeId:   shipment.consigneeId   || "",
@@ -1605,20 +1632,33 @@ const PartiesEditForm = ({ shipment, onSave, onCancel }) => {
     notifyName:    shipment.notifyName    || "",
     principalId:   shipment.principalId   || "",
     principalName: shipment.principalName || "",
-  });
-  const [sameNotify, setSameNotify] = useState(
-    !shipment.notifyId || shipment.notifyId === shipment.consigneeId
-  );
+  }));
+  const initialSameNotify = !shipment.notifyId || shipment.notifyId === shipment.consigneeId;
+  const [sameNotify, setSameNotify] = useState(initialSameNotify);
   const [isSaving, withSaving] = useSaving();
 
   // The shipment PUT endpoint replaces the full record (not a PATCH), so every
   // other field must ride along unchanged — only the party keys differ.
-  const handleSave = () => withSaving(() => onSave({
+  const payload = () => ({
     ...shipment,
     ...f,
     notifyId:   sameNotify ? f.consigneeId   : f.notifyId,
     notifyName: sameNotify ? f.consigneeName : f.notifyName,
-  }));
+  });
+  const handleSave = () => withSaving(() => onSave(payload()));
+
+  // Leaving the page with the form open (Back/Forward, signing out; validation phase 3): changed parties are saved as
+  // Save saves them; the server's refusal (already shown by the save) keeps the page.
+  useUnsavedChanges({
+    id: "parties", label: "Parties",
+    isDirty: () => JSON.stringify(f) !== JSON.stringify(initialParties.current) || sameNotify !== initialSameNotify,
+    save: async () => {
+      let saved = false;
+      await withSaving(async () => { saved = await onSave(payload()); });
+      return saved ? { ok: true } : { ok: false, shown: true, error: "the change wasn't saved" };
+    },
+    reveal: () => revealElement(document.querySelector('[data-testid="shipment-parties-edit-form"]')),
+  });
 
   return (
     <div data-testid="shipment-parties-edit-form" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -1627,16 +1667,19 @@ const PartiesEditForm = ({ shipment, onSave, onCancel }) => {
           <CustomerCombobox label="Shipper" required roleFilter="Shipper"
             value={{ id: f.shipperId, name: f.shipperName }}
             onChange={v => setF(p => withFollowedPrincipal({ ...p, incoterm: shipment.incoterm }, { ...p, incoterm: shipment.incoterm, shipperId: v.id, shipperName: v.name }))} />
+          {missing("shipperId", "shipperId", "shipperName")}
         </div>
         <div data-testid="shipment-parties-form-consignee-field">
           <CustomerCombobox label="Consignee" required roleFilter="Consignee"
             value={{ id: f.consigneeId, name: f.consigneeName }}
             onChange={v => setF(p => withFollowedPrincipal({ ...p, incoterm: shipment.incoterm }, { ...p, incoterm: shipment.incoterm, consigneeId: v.id, consigneeName: v.name }))} />
+          {missing("consigneeId", "consigneeId", "consigneeName")}
         </div>
         <div data-testid="shipment-parties-form-principal-field">
           <CustomerCombobox label="Principal" required roleFilter="Principal"
             value={{ id: f.principalId, name: f.principalName }}
             onChange={v => setF(p => ({ ...p, principalId: v.id, principalName: v.name }))} />
+          {missing("principalId", "principalId", "principalName")}
           {/* The principal follows the incoterm while it is the party it implies (src/utils/incotermPrincipal.js). */}
           {principalHintText({ ...f, incoterm: shipment.incoterm }) && (
             <div data-testid="principal-from-incoterm" style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.textMuted, marginTop: 4 }}>
@@ -1814,34 +1857,36 @@ const ReassignOfficeModal = ({ field, shipment, offices, onClose, onReassigned }
   );
 };
 
-// Display for a home office (EMO/IMO/Controlling) with a "Reassign" button that opens the
-// dedicated modal above — used by the Controlling Office banner and each column's home
-// (EMO/IMO) office-group header. `canEdit` here is already the caller's resolved per-side
-// permission (see PartiesOfficesPanel's canEditExport/canEditImport/canEditControlling).
-const InlineOfficeEdit = ({ id, field, shipment, offices, canEdit, onReassigned, textStyle, pills }) => {
-  const [open, setOpen] = useState(false);
+// ─── Offices, Trade Horizon Next (2026-12-04, mockup 2DgaCBJh, approved) ──────────────────────────────────────────────
+// One Offices frame: the controlling and billing offices on a line at the top, then Export and Import side by side, each
+// with its managing office (manager, the carrier's office), its services, any office added to the side, and the inactive
+// offices folded at the bottom. Every action of the earlier layout is here: reassign, the billing office, a service's office,
+// add / remove an office, reactivate. Styles are functions: HZ is swapped in place on a theme switch.
+const officeTileStyle = ({ dashed = false } = {}) => ({ background: HZ.tint, border: `1px ${dashed ? "dashed" : "solid"} ${dashed ? HZ.borderStrong : HZ.border}`,
+  borderRadius: 12, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10, minWidth: 0 });
+const iconPillStyle = () => ({ flexShrink: 0, width: 26, height: 26, borderRadius: 999, border: `1px solid ${HZ.border}`, background: HZ.tint,
+  color: HZ.textMuted, display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 });
+const smallPillStyle = () => ({ ...pillBtnStyle(), padding: "4px 12px", fontSize: 11.5, flexShrink: 0 });
+const ROLE_COLOR = () => ({ EMO: HZ.cyan, IMO: HZ.violet, Controlling: HZ.cyan });
 
+// A home office (EMO/IMO/Controlling) with a Reassign pill that opens the dedicated modal above — the Controlling office tile
+// and each side's home office card. `canEdit` is already the caller's resolved per-side permission (see PartiesOfficesPanel's
+// canEditExport/canEditImport/canEditControlling).
+const InlineOfficeEdit = ({ id, field, shipment, offices, canEdit, onReassigned }) => {
+  const [open, setOpen] = useState(false);
+  const name = shipment[field.nameKey];
   return (
-    <div id={id} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ ...textStyle, display: "flex", alignItems: "center", gap: 7,
-          color: shipment[field.nameKey] ? textStyle.color : HZ.textFaint }}>
-          {shipment[field.nameKey] || (field.required ? "Not assigned" : "No Controlling Office")}
-          {shipment[field.nameKey] && pills}
+    <div id={id} style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontFamily: HZ_DISPLAY, fontSize: 14, fontWeight: 700, lineHeight: 1.3, color: name ? HZ.text : HZ.textFaint, overflowWrap: "anywhere" }}>
+          {name || (field.required ? "Not assigned" : "No controlling office")}
         </div>
-        {shipment[field.nameKey] && (
-          <div style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: HZ.textMuted, marginTop: 1 }}>
-            {shipment[field.codeKey]}
-          </div>
-        )}
+        {name && <div style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: HZ.textMuted, marginTop: 1 }}>{shipment[field.codeKey]}</div>}
       </div>
       {canEdit && (
-        <button onClick={() => setOpen(true)} title={`Reassign ${field.label}`}
-          data-testid={`shipment-parties-reassign-btn-${field.key}`}
-          style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 6, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow,
-            background: HZ.bg, color: HZ.textMuted, display: "flex", alignItems: "center", justifyContent: "center",
-            cursor: "pointer", marginLeft: "auto" }}>
-          <IconPencil size={11} />
+        <button type="button" onClick={() => setOpen(true)} title={`Reassign ${field.label}`} data-testid={`shipment-parties-reassign-btn-${field.key}`}
+          style={smallPillStyle()}>
+          <IconPencil size={11} />Reassign
         </button>
       )}
       {open && (
@@ -1853,23 +1898,12 @@ const InlineOfficeEdit = ({ id, field, shipment, offices, canEdit, onReassigned,
   );
 };
 
-// Per-service office assignment — direct follow-up: the Controlling Office can order ancillary
-// services (Fumigation, Haulage, ...) that don't have to be handled by the same office as the
-// core EMO/IMO-managed movement, but until now the only place to see or change which office is
-// actually assigned to a given service was the Request Service form on Overview. Same click-to-
-// edit language as InlineOfficeEdit above, but a genuinely different save path — a service's
-// office lives on its own shipment_services row (api.services.update), not a shipment-level field.
-//
-// Candidates are deliberately scoped to the offices already INVOLVED with this shipment (its own
-// EMO/IMO/Controlling, whichever are set) — not a department-wide company directory lookup. This
-// panel is titled "Involved Offices" for a reason: a Fumigation service on this shipment should
-// be handled by an office that already has a real relationship to it, not any active SE/SI office
-// anywhere in the company. Same candidate set for both Export and Import services, per direct
-// request — the Controlling Office in particular should be pickable for either side.
-//
-// Rendered as a nested branch under whichever office it's actually assigned to (Nested Office
-// Groups redesign) — a service ordered under Export but assigned to the Controlling Office nests
-// under that Controlling Office group instead of under EMO, since that's who's really handling it.
+// Per-service office assignment — the Controlling Office can order ancillary services (Fumigation, Haulage, ...) that don't
+// have to be handled by the same office as the core EMO/IMO-managed movement. A service's office lives on its own
+// shipment_services row (api.services.update), not a shipment-level field. Candidates are the offices already INVOLVED with
+// this shipment (its own EMO/IMO/Controlling and added offices), for Export and Import services alike. Shown under whichever
+// office it's assigned to: a service ordered under Export but assigned to the Controlling Office sits under that office.
+const SERVICE_STATUS_COLOR = () => ({ Confirmed: HZ.good, Requested: HZ.info });
 const ServiceBranch = ({ service, offices, shipmentOfficeIds, canEdit, onUpdated }) => {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1886,297 +1920,199 @@ const ServiceBranch = ({ service, offices, shipmentOfficeIds, canEdit, onUpdated
   };
 
   return (
-    <div style={{ position: "relative" }}>
-      <div style={{ position: "absolute", left: -20, top: 13, width: 14, height: 2, background: HZ.border }} />
-      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-        <span style={{ fontSize: 13, flexShrink: 0 }}>{SERVICE_TYPE_ICON[service.serviceType] || "•"}</span>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 12.5, fontWeight: 600, color: HZ.text }}>{service.serviceType}</div>
-          <div style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.textMuted, marginTop: 1 }}>
-            {service.vendorName || "No vendor set"} · {service.status}
-          </div>
-        </div>
-        {canEdit && (editing ? (
-          <select autoFocus value={service.officeId} disabled={saving} onChange={handleChange} onBlur={() => setEditing(false)}
-            data-testid={`shipment-parties-service-${service.id}-office-select`}
-            style={{ flexShrink: 0, fontFamily: HZ_MONO, fontSize: 11, color: HZ.text, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow,
-              background: HZ.surface, borderRadius: 6, padding: "4px 7px", outline: "none",
-              cursor: saving ? "wait" : "pointer", maxWidth: 190 }}>
-            <option value="">No office set</option>
-            {candidates.map(o => <option key={o.id} value={o.id}>{o.code} — {o.name}</option>)}
-          </select>
-        ) : (
-          <button onClick={() => setEditing(true)} title="Change office"
-            data-testid={`shipment-parties-service-${service.id}-edit-office-btn`}
-            style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 6, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow,
-              background: HZ.bg, color: HZ.textMuted, display: "flex", alignItems: "center", justifyContent: "center",
-              cursor: "pointer" }}>
-            <IconPencil size={10} />
-          </button>
-        ))}
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 10px", borderRadius: 9, border: `1px solid ${HZ.border}`, minWidth: 0 }}>
+      <div style={{ minWidth: 0, flex: 1, display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <b style={{ fontFamily: HZ_BODY, fontSize: 12.5, fontWeight: 600, color: HZ.text }}>{service.serviceType}</b>
+        <span style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted }}>{service.vendorName || "No vendor set"}</span>
       </div>
+      <DotPill color={SERVICE_STATUS_COLOR()[service.status] || HZ.textMuted}>{service.status}</DotPill>
+      {canEdit && (editing ? (
+        <select autoFocus value={service.officeId} disabled={saving} onChange={handleChange} onBlur={() => setEditing(false)}
+          data-testid={`shipment-parties-service-${service.id}-office-select`}
+          style={{ flexShrink: 0, fontFamily: HZ_MONO, fontSize: 11, color: HZ.text, border: `1px solid ${HZ.borderStrong}`,
+            background: HZ.surfaceSolid, borderRadius: 8, padding: "4px 7px", outline: "none", cursor: saving ? "wait" : "pointer", maxWidth: 190 }}>
+          <option value="">No office set</option>
+          {candidates.map(o => <option key={o.id} value={o.id}>{o.code} — {o.name}</option>)}
+        </select>
+      ) : (
+        <button type="button" onClick={() => setEditing(true)} title="Change the office handling this service" aria-label="Change office"
+          data-testid={`shipment-parties-service-${service.id}-edit-office-btn`} style={iconPillStyle()}>
+          <IconPencil size={10} />
+        </button>
+      ))}
     </div>
   );
 };
 
-// One office-group card: an office's identity (icon/name/code/role pill), editable inline only
-// when `field` is passed (the column's own home EMO/IMO office), plus its nested service
-// branches — or an italic placeholder when it's the home office with nothing assigned yet.
-// `onRemove` (only ever passed for an additional/side-tagged office, never the home field or a
-// cross-assigned office like Controlling) renders a × next to the header, no confirmation step —
-// same immediate-remove precedent AdditionalPartiesPanel already uses.
-// Manager/carrier office mini-grid label — same small-caps convention as PartiesOfficesCard's
-// own label, reused here for the "New Style" redesign (approved mockup:
-// https://claude.ai/artifact/KmxNCy2HYyu192jg2NBBGE) so an office card surfaces who's actually
-// running it without leaving this tab. `manager`/`carrierOffice` are undefined when not
-// applicable to this card (no grid rendered at all), null when applicable but unset (renders
-// an italic empty state), or a value when set.
-// A function, not a plain object — HZ.textMuted is a live-mutated value (App.jsx's theme
-// toggle calls applyHzTheme in place, no reload), so a plain object here would freeze
-// whichever theme was active at module import instead of tracking the current one.
-const officeMiniLabel = () => ({ fontFamily: HZ_BODY, fontSize: 9.5, color: HZ.textMuted, fontWeight: 700,
-  textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 3 });
-
-const OfficeGroupCard = ({ icon, field, officeName, officeCode, pills, services, offices,
-  shipmentOfficeIds, canEditOffice, canEditService, onReassigned, shipment, onUpdatedService, emptyLabel, onRemove,
-  manager, carrierOffice }) => {
-  const showMiniGrid = manager !== undefined || carrierOffice !== undefined;
+// One office: its role tag (EMO, IMO, Controlling, Added), its name and code — reassignable when `field` is passed (the side's
+// home office) — who manages it and the carrier's office on that side (approved mockup KmxNCy2H: who's running it without
+// leaving the page), then its services, or a line saying it has none. `manager`/`carrierOffice` are undefined when they don't
+// apply to this card, null when they apply but are unset. `onRemove` (an added office only) is the × beside it, with no
+// confirmation (as on Additional parties).
+const OfficeGroupCard = ({ tag, field, officeName, officeCode, services, offices, shipmentOfficeIds, canEditOffice, canEditService,
+  onReassigned, shipment, onUpdatedService, emptyLabel, onRemove, manager, carrierOffice, dashed = false }) => {
+  const showFacts = manager !== undefined || carrierOffice !== undefined;
+  const factText = set => ({ fontFamily: HZ_BODY, fontSize: 12.5, color: set ? HZ.text : HZ.textFaint, fontStyle: set ? "normal" : "italic", overflowWrap: "anywhere" });
   return (
-    <div style={{ marginBottom: 12, background: HZ.bg, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow,
-      borderRadius: 10, padding: "14px 16px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <div style={{ width: 32, height: 32, borderRadius: 9, background: HZ.surface2, border: `1px solid ${HZ.border}`,
-          display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15, flexShrink: 0 }}>
-          {icon}
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {field ? (
-            <InlineOfficeEdit field={field} shipment={shipment} offices={offices} canEdit={canEditOffice}
-              onReassigned={onReassigned} pills={pills}
-              textStyle={{ fontFamily: HZ_BODY, fontSize: 13.5, fontWeight: 700, color: HZ.text }} />
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontFamily: HZ_BODY, fontSize: 13.5, fontWeight: 700, color: HZ.text,
-                  display: "flex", alignItems: "center", gap: 7 }}>
-                  {officeName}{pills}
-                </div>
-                <div style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: HZ.textMuted, marginTop: 1 }}>{officeCode}</div>
-              </div>
-              {onRemove && canEditOffice && (
-                <button onClick={onRemove} title="Remove this office"
-                  data-testid={`shipment-parties-remove-office-btn-${officeCode}`}
-                  style={{ flexShrink: 0, width: 22, height: 22, borderRadius: 6, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow,
-                    background: HZ.surface2, color: HZ.textMuted, display: "flex", alignItems: "center", justifyContent: "center",
-                    cursor: "pointer", fontSize: 14, lineHeight: 1 }}>
-                  ×
-                </button>
-              )}
+    <div style={officeTileStyle({ dashed })}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        {tag && <RoleTag color={tag.color}>{tag.label}</RoleTag>}
+        {field ? (
+          <InlineOfficeEdit field={field} shipment={shipment} offices={offices} canEdit={canEditOffice} onReassigned={onReassigned} />
+        ) : (
+          <>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontFamily: HZ_DISPLAY, fontSize: 14, fontWeight: 700, lineHeight: 1.3, color: HZ.text, overflowWrap: "anywhere" }}>{officeName}</div>
+              {officeCode && <div style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: HZ.textMuted, marginTop: 1 }}>{officeCode}</div>}
             </div>
-          )}
-        </div>
+            {onRemove && canEditOffice && (
+              <button type="button" onClick={onRemove} title="Remove this office" aria-label="Remove this office"
+                data-testid={`shipment-parties-remove-office-btn-${officeCode}`} style={{ ...iconPillStyle(), fontSize: 14, lineHeight: 1 }}>
+                ×
+              </button>
+            )}
+          </>
+        )}
       </div>
-      {showMiniGrid && (
-        <div style={{ display: "grid", gridTemplateColumns: carrierOffice !== undefined ? "1fr 1fr" : "1fr", gap: 12,
-          marginTop: 12, paddingTop: 12, borderTop: `1px solid ${HZ.border}` }}>
+      {showFacts && (
+        <div style={{ display: "grid", gridTemplateColumns: carrierOffice !== undefined && manager !== undefined ? "1fr 1fr" : "1fr", gap: 12 }}>
           {manager !== undefined && (
-            <div data-testid="shipment-parties-office-manager">
-              <div style={officeMiniLabel()}>Manager</div>
-              <div style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: manager ? HZ.text : HZ.textFaint,
-                fontStyle: manager ? "normal" : "italic" }}>{manager || "Not set"}</div>
+            <div data-testid="shipment-parties-office-manager" style={{ minWidth: 0 }}>
+              <span style={factLabelStyle()}>Manager</span>
+              <div style={factText(!!manager)}>{manager || "Not set"}</div>
             </div>
           )}
           {carrierOffice !== undefined && (
-            <div data-testid="shipment-parties-office-carrier-office">
-              <div style={officeMiniLabel()}>Carrier office</div>
-              <div style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: carrierOffice ? HZ.text : HZ.textFaint,
-                fontStyle: carrierOffice ? "normal" : "italic" }}>{carrierOffice ? `${carrierOffice.name}${carrierOffice.unlocode ? ` · ${carrierOffice.unlocode}` : ""}` : "None set"}</div>
+            <div data-testid="shipment-parties-office-carrier-office" style={{ minWidth: 0 }}>
+              <span style={factLabelStyle()}>Carrier's office</span>
+              <div style={factText(!!carrierOffice)}>{carrierOffice ? `${carrierOffice.name}${carrierOffice.unlocode ? ` · ${carrierOffice.unlocode}` : ""}` : "None set"}</div>
             </div>
           )}
         </div>
       )}
       {services.length > 0 ? (
-        <div style={{ marginLeft: 16, paddingLeft: 20, borderLeft: `2px solid ${HZ.border}`, marginTop: 12,
-          display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {services.map(s => (
             <ServiceBranch key={s.id} service={s} offices={offices} shipmentOfficeIds={shipmentOfficeIds}
               canEdit={canEditService} onUpdated={onUpdatedService} />
           ))}
         </div>
       ) : emptyLabel ? (
-        <div style={{ marginLeft: 16, paddingLeft: 20, borderLeft: `2px dashed ${HZ.border}`, marginTop: 12,
-          fontSize: 11.5, color: HZ.textMuted, fontStyle: "italic", paddingBottom: 2 }}>
-          {emptyLabel}
-        </div>
+        <div style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted }}>{emptyLabel}</div>
       ) : null}
     </div>
   );
 };
 
-// The "+ Add Office" affordance for one column — dashed button reveals a department-filtered
-// select (SE offices for Export, SI for Import), mirroring AdditionalPartiesPanel's own
-// add-affordance pattern. Only offered when there's an eligible office left to add.
-const AddSideOfficeControl = ({ side, dept, offices, excludeIds, onAdd }) => {
-  const [adding, setAdding] = useState(false);
+// Adding an office to one side (the disaster-recovery follow-up: a side can hold more than its EMO/IMO): the side's
+// "＋ Add … office" pill opens this, a department-filtered pick (SE offices for Export, SI for Import).
+const AddSideOfficeForm = ({ side, candidates, onAdd, onClose }) => {
   const [officeId, setOfficeId] = useState("");
   const [saving, setSaving] = useState(false);
-  const candidates = offices.filter(o => o.isActive && o.department === dept && !excludeIds.has(o.id));
-
-  if (!adding) {
-    return candidates.length > 0 ? (
-      <button onClick={() => setAdding(true)}
-        data-testid={`shipment-parties-add-${side.toLowerCase()}-office-btn`}
-        style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted, background: "none",
-          border: `1px dashed ${HZ.border}`, borderRadius: 6, padding: "7px 10px", cursor: "pointer", width: "100%" }}>
-        ＋ Add {side} Office
-      </button>
-    ) : null;
-  }
-
+  const s = side.toLowerCase();
   const handleAdd = async () => {
     if (!officeId) return;
     setSaving(true);
-    try { await onAdd(officeId); setAdding(false); setOfficeId(""); }
+    try { await onAdd(officeId); onClose(); }
     finally { setSaving(false); }
   };
-
   return (
-    <div data-testid={`shipment-parties-add-${side.toLowerCase()}-office-form`} style={{ display: "flex", gap: 8, padding: 8, borderRadius: 8, border: `1px dashed ${HZ.border}`, background: HZ.bg }}>
-      <select autoFocus value={officeId} onChange={e => setOfficeId(e.target.value)}
-        data-testid={`shipment-parties-add-${side.toLowerCase()}-office-select`}
-        style={{ flex: 1, fontFamily: HZ_MONO, fontSize: 11.5, color: HZ.text, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow,
-          background: HZ.surface, borderRadius: 6, padding: "6px 8px", outline: "none", cursor: "pointer" }}>
+    <div data-testid={`shipment-parties-add-${s}-office-form`} style={{ display: "flex", gap: 8, padding: 8, borderRadius: 12,
+      border: `1px dashed ${HZ.borderStrong}`, background: HZ.tint, alignItems: "center", flexWrap: "wrap" }}>
+      <select autoFocus value={officeId} onChange={e => setOfficeId(e.target.value)} aria-label={`${side} office to add`}
+        data-testid={`shipment-parties-add-${s}-office-select`}
+        style={{ flex: 1, minWidth: 160, fontFamily: HZ_MONO, fontSize: 11.5, color: HZ.text, border: `1px solid ${HZ.borderStrong}`,
+          background: HZ.surfaceSolid, borderRadius: 8, padding: "6px 8px", outline: "none", cursor: "pointer" }}>
         <option value="">Select office…</option>
         {candidates.map(o => <option key={o.id} value={o.id}>{o.code} — {o.name}</option>)}
       </select>
-      <Btn size="sm" variant="secondary" onClick={() => setAdding(false)} disabled={saving} data-testid={`shipment-parties-add-${side.toLowerCase()}-office-cancel-btn`}>Cancel</Btn>
-      <Btn size="sm" onClick={handleAdd} disabled={saving || !officeId} data-testid={`shipment-parties-add-${side.toLowerCase()}-office-confirm-btn`}>{saving ? "Adding…" : "Add"}</Btn>
+      <button type="button" onClick={onClose} disabled={saving} data-testid={`shipment-parties-add-${s}-office-cancel-btn`}
+        style={pillBtnStyle({ disabled: saving })}>Cancel</button>
+      <button type="button" onClick={handleAdd} disabled={saving || !officeId} data-testid={`shipment-parties-add-${s}-office-confirm-btn`}
+        style={pillBtnStyle({ disabled: saving || !officeId, accent: true })}>{saving ? "Adding…" : "Add"}</button>
     </div>
   );
 };
 
-// One Export or Import column — always shows its own home office (EMO for Export, IMO for
-// Import) so the office-level assignment stays editable even with zero services ordered yet;
-// any additional (backup) office added to this side (sideOfficeEntries) gets the same always-
-// shown home-style treatment, so a newly-added disaster-recovery office is visible immediately.
-// Any service assigned to a DIFFERENT office not otherwise covered above (most commonly the
-// Controlling Office) gets its own nested group underneath, in the order it's discovered. A
-// service with no office set at all falls into a final "No Office Assigned" group rather than
-// silently vanishing.
+// One side, Export or Import: its home office (EMO / IMO) always shows, so the assignment stays editable with no services
+// ordered yet; an office added to the side shows the same way. A service assigned to a DIFFERENT office not covered above
+// (most often the Controlling Office) gets that office's card underneath, in the order found; a service with no office at
+// all falls into a last "No office assigned" card rather than vanishing.
 const OfficeColumn = ({ side, shipment, offices, services, shipmentOfficeIds, sideOfficeEntries,
-  canEditOffice, canEditService, isMySide, carrierOffice, onReassigned, onUpdatedService, onAddOffice, onRemoveOffice }) => {
+  canEditOffice, canEditService, isMySide, carrierOffice, onReassigned, onUpdatedService, onAddOffice, onRemoveOffice, check = null }) => {
+  const [adding, setAdding] = useState(false);
   const homeField = side === "Export" ? OFFICE_FIELDS[0] : OFFICE_FIELDS[1];
   const homeOfficeId = shipment[homeField.key];
   const homeOffice = offices.find(o => o.id === homeOfficeId) || null;
   const accent = side === "Export" ? HZ.cyan : HZ.violet;
-  const dept = SIDE_DEPT[side];
+  const s = side.toLowerCase();
 
   const byOffice = new Map();
   const unassigned = [];
-  services.forEach(s => {
-    if (!s.officeId) { unassigned.push(s); return; }
-    if (!byOffice.has(s.officeId)) byOffice.set(s.officeId, []);
-    byOffice.get(s.officeId).push(s);
+  services.forEach(sv => {
+    if (!sv.officeId) { unassigned.push(sv); return; }
+    if (!byOffice.has(sv.officeId)) byOffice.set(sv.officeId, []);
+    byOffice.get(sv.officeId).push(sv);
   });
   const sideOfficeIds = new Set(sideOfficeEntries.map(so => so.officeId));
   const otherOfficeIds = [...byOffice.keys()].filter(id => id !== homeOfficeId && !sideOfficeIds.has(id));
-
-  const pillFor = role => {
-    const kind = role === homeField.role ? "primary" : role === "Controlling" ? "controlling" : "plain";
-    const bg = kind === "primary" ? accent : kind === "controlling" ? HZ.cyan : HZ.textMuted;
-    return (
-      <span key={role} style={{ fontFamily: HZ_MONO, fontSize: 8.5, fontWeight: 700, padding: "2px 6px",
-        borderRadius: 4, textTransform: "uppercase", letterSpacing: ".03em", background: bg, color: HZ.bg }}>
-        {role}
-      </span>
-    );
-  };
+  const taken = new Set([homeOfficeId, ...sideOfficeIds].filter(Boolean));
+  const addCandidates = offices.filter(o => o.isActive && o.department === SIDE_DEPT[side] && !taken.has(o.id));
+  const card = { offices, shipmentOfficeIds, canEditOffice, canEditService, onReassigned, onUpdatedService, shipment };
 
   return (
-    <div data-testid={`shipment-parties-office-column-${side.toLowerCase()}`} style={{ background: HZ.surface, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow, borderRadius: 12, overflow: "hidden" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 18px",
-        borderBottom: `1px solid ${HZ.border}`, background: accent + "14" }}>
-        <span style={{ width: 8, height: 8, borderRadius: "50%", background: accent, flexShrink: 0 }} />
-        <span style={{ fontFamily: HZ_DISPLAY, fontSize: 13, fontWeight: 800, textTransform: "uppercase",
-          letterSpacing: ".06em", color: HZ.text }}>{side}</span>
+    <div data-testid={`shipment-parties-office-column-${s}`} style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minHeight: 28 }}>
+        <span style={{ ...sectionLabelStyle(), color: accent }}>{side}</span>
         {isMySide && canEditOffice ? (
-          <span data-testid={`shipment-parties-your-side-badge-${side.toLowerCase()}`}
-            style={{ marginLeft: "auto", fontFamily: HZ_MONO, fontSize: 9, fontWeight: 700, letterSpacing: ".05em",
-              textTransform: "uppercase", color: accent, background: accent + "22", border: `1px solid ${accent}55`,
-              borderRadius: 5, padding: "2px 7px" }}>
-            Your Side
-          </span>
+          <DotPill color={HZ.good} testId={`shipment-parties-your-side-badge-${s}`}>Your side</DotPill>
         ) : !canEditOffice ? (
-          <span style={{ marginLeft: "auto", fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted,
-            display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.textMuted, display: "inline-flex", alignItems: "center", gap: 4 }}>
             <IconLock size={10} /> Read only
           </span>
         ) : null}
+        {canEditOffice && !adding && addCandidates.length > 0 && (
+          <button type="button" onClick={() => setAdding(true)} data-testid={`shipment-parties-add-${s}-office-btn`}
+            style={{ ...smallPillStyle(), marginLeft: "auto" }}>＋ Add {s} office</button>
+        )}
       </div>
-      <div style={{ padding: "14px 18px 18px" }}>
-        <OfficeGroupCard
-          icon={side === "Export" ? "🚢" : "🏗"} field={homeField}
-          pills={[pillFor(homeField.role)]}
+      {/* The EMO / IMO, marked when the shipment's check finds it missing, inactive or of the wrong department (phase 4). */}
+      <CheckMark fields={[homeField.key]} check={check} radius={12} testId={`shipment-parties-check-${homeField.key}`}>
+        <OfficeGroupCard {...card} tag={{ label: homeField.role, color: accent }} field={homeField}
           services={byOffice.get(homeOfficeId) || []}
-          offices={offices} shipmentOfficeIds={shipmentOfficeIds}
-          canEditOffice={canEditOffice} canEditService={canEditService}
-          onReassigned={onReassigned} onUpdatedService={onUpdatedService} shipment={shipment}
           emptyLabel={homeOfficeId ? "No services assigned to this office yet" : null}
           manager={homeOfficeId ? (homeOffice?.managerName || null) : undefined}
           carrierOffice={homeOfficeId ? carrierOffice : undefined} />
-        {sideOfficeEntries.map(so => (
-          <OfficeGroupCard key={so.id}
-            icon="🏢" field={null}
-            officeName={so.officeName} officeCode={so.officeCode}
-            pills={[]}
-            services={byOffice.get(so.officeId) || []}
-            offices={offices} shipmentOfficeIds={shipmentOfficeIds}
-            canEditOffice={canEditOffice} canEditService={canEditService}
-            onReassigned={onReassigned} onUpdatedService={onUpdatedService} shipment={shipment}
-            emptyLabel="No services assigned to this office yet"
-            onRemove={() => onRemoveOffice(so.id)} />
-        ))}
-        {otherOfficeIds.map(officeId => {
-          const office = offices.find(o => o.id === officeId);
-          if (!office) return null;
-          const role = officeRoleLabel(shipment, officeId);
-          return (
-            <OfficeGroupCard key={officeId}
-              icon={role === "Controlling" ? "⭐" : "🏢"} field={null}
-              officeName={office.name} officeCode={office.code}
-              pills={role ? [pillFor(role)] : []}
-              services={byOffice.get(officeId)}
-              offices={offices} shipmentOfficeIds={shipmentOfficeIds}
-              canEditOffice={canEditOffice} canEditService={canEditService}
-              onReassigned={onReassigned} onUpdatedService={onUpdatedService} shipment={shipment}
-              emptyLabel={null} />
-          );
-        })}
-        {unassigned.length > 0 && (
-          <OfficeGroupCard
-            icon="❔" field={null} officeName="No Office Assigned" officeCode="" pills={[]}
-            services={unassigned}
-            offices={offices} shipmentOfficeIds={shipmentOfficeIds}
-            canEditOffice={canEditOffice} canEditService={canEditService}
-            onReassigned={onReassigned} onUpdatedService={onUpdatedService} shipment={shipment}
-            emptyLabel={null} />
-        )}
-        {canEditOffice && (
-          <AddSideOfficeControl side={side} dept={dept} offices={offices}
-            excludeIds={new Set([homeOfficeId, ...sideOfficeIds].filter(Boolean))}
-            onAdd={onAddOffice} />
-        )}
-      </div>
+      </CheckMark>
+      {sideOfficeEntries.map(so => (
+        <OfficeGroupCard key={so.id} {...card} tag={{ label: "Added", color: HZ.textMuted }} field={null}
+          officeName={so.officeName} officeCode={so.officeCode}
+          services={byOffice.get(so.officeId) || []}
+          emptyLabel="No services assigned to this office yet"
+          onRemove={() => onRemoveOffice(so.id)} />
+      ))}
+      {otherOfficeIds.map(officeId => {
+        const office = offices.find(o => o.id === officeId);
+        if (!office) return null;
+        const role = officeRoleLabel(shipment, officeId);
+        return (
+          <OfficeGroupCard key={officeId} {...card} tag={role ? { label: role, color: ROLE_COLOR()[role] } : null} field={null}
+            officeName={office.name} officeCode={office.code} services={byOffice.get(officeId)} emptyLabel={null} />
+        );
+      })}
+      {unassigned.length > 0 && (
+        <OfficeGroupCard {...card} tag={null} field={null} officeName="No office assigned" officeCode="" dashed
+          services={unassigned} emptyLabel={null} />
+      )}
+      {canEditOffice && adding && (
+        <AddSideOfficeForm side={side} candidates={addCandidates} onAdd={onAddOffice} onClose={() => setAdding(false)} />
+      )}
     </div>
   );
 };
 
-// Direct follow-up to the disaster-recovery reassignment feature: once an office can be marked
-// inactive from this panel, there needs to be a way to actually SEE what's been deactivated
-// (and undo it) without leaving the shipment to go hunting through Master Data → Offices.
-// Minimized by default (per direct request) since most shipments will have nothing to show here
-// — it renders nothing at all once expanded-and-empty state would just be noise, but the header
-// itself always shows so the count is visible without opening it.
+// The offices marked inactive (the disaster-recovery reassignment can deactivate one): folded at the bottom of the Offices
+// frame, its count always visible; an admin reactivates one here. Nothing shows when there are none.
 const InactiveOfficesSection = ({ offices, isAdmin, onReactivate }) => {
   const [open, setOpen] = useState(false);
   const inactiveExport = offices.filter(o => !o.isActive && o.department === "SE");
@@ -2184,19 +2120,21 @@ const InactiveOfficesSection = ({ offices, isAdmin, onReactivate }) => {
   const total = inactiveExport.length + inactiveImport.length;
   if (total === 0) return null;
 
-  const renderList = list => list.length === 0 ? (
-    <div style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted, fontStyle: "italic" }}>None</div>
-  ) : (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      {list.map(o => (
-        <div key={o.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
-          gap: 8, background: HZ.bg, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow, borderRadius: 7, padding: "7px 10px" }}>
+  const renderList = (label, list) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+      <span style={factLabelStyle()}>{label}</span>
+      {list.length === 0 ? (
+        <div style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted }}>None</div>
+      ) : list.map(o => (
+        <div key={o.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
+          background: HZ.tint, border: `1px solid ${HZ.border}`, borderRadius: 9, padding: "6px 10px" }}>
           <div style={{ minWidth: 0 }}>
             <span style={{ fontFamily: HZ_MONO, fontSize: 11.5, color: HZ.textMuted, fontWeight: 700, marginRight: 7 }}>{o.code}</span>
             <span style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text }}>{o.name}</span>
           </div>
           {isAdmin && (
-            <Btn size="sm" variant="secondary" onClick={() => onReactivate(o.id)} data-testid={`shipment-parties-reactivate-office-btn-${o.id}`}>Reactivate</Btn>
+            <button type="button" onClick={() => onReactivate(o.id)} data-testid={`shipment-parties-reactivate-office-btn-${o.id}`}
+              style={smallPillStyle()}>Reactivate</button>
           )}
         </div>
       ))}
@@ -2204,31 +2142,16 @@ const InactiveOfficesSection = ({ offices, isAdmin, onReactivate }) => {
   );
 
   return (
-    <div data-testid="shipment-parties-inactive-offices-section" style={{ marginTop: 18, border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow, borderRadius: 10, overflow: "hidden" }}>
-      <button type="button" onClick={() => setOpen(o => !o)}
-        data-testid="shipment-parties-inactive-offices-toggle"
-        style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, padding: "10px 16px",
-          background: HZ.bg, border: "none", cursor: "pointer", textAlign: "left" }}>
-        <span style={{ fontFamily: HZ_MONO, fontSize: 11, color: HZ.textMuted, transform: open ? "rotate(90deg)" : "none",
-          transition: "transform .1s", display: "inline-block" }}>▸</span>
-        <span style={{ fontFamily: HZ_BODY, fontSize: 11.5, fontWeight: 700, color: HZ.textMuted,
-          textTransform: "uppercase", letterSpacing: ".07em" }}>
-          Inactive Offices ({total})
-        </span>
+    <div data-testid="shipment-parties-inactive-offices-section" style={{ borderTop: `1px solid ${HZ.border}`, paddingTop: 8 }}>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} data-testid="shipment-parties-inactive-offices-toggle"
+        style={{ ...sectionLabelStyle(), display: "inline-flex", alignItems: "center", gap: 8, background: "none", border: 0, padding: "4px 0", cursor: "pointer" }}>
+        <span aria-hidden style={{ display: "inline-block", transform: open ? "rotate(90deg)" : "none", transition: "transform .1s" }}>▸</span>
+        Inactive offices · {total}
       </button>
       {open && (
-        <div style={{ padding: "14px 16px", borderTop: `1px solid ${HZ.border}`,
-          display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
-          <div>
-            <div style={{ fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted, fontWeight: 600,
-              textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 6 }}>Export</div>
-            {renderList(inactiveExport)}
-          </div>
-          <div>
-            <div style={{ fontFamily: HZ_BODY, fontSize: 10, color: HZ.textMuted, fontWeight: 600,
-              textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 6 }}>Import</div>
-            {renderList(inactiveImport)}
-          </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 8 }}>
+          {renderList("Export", inactiveExport)}
+          {renderList("Import", inactiveImport)}
         </div>
       )}
     </div>
@@ -2248,22 +2171,22 @@ const BillingOfficeStrip = ({ shipment, offices, canEdit, onUpdate }) => {
     finally { setBusy(false); }
   };
   return (
-    <div id="shpparties-billing-office" data-testid="parties-billing-office" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap",
-      background: `${HZ.amber}1a`, border: `1px solid ${HZ.amber}55`, borderRadius: 12, padding: "12px 18px", marginBottom: 16 }}>
-      <div style={{ flex: 1, minWidth: 220 }}>
-        <div style={{ fontFamily: HZ_MONO, fontSize: 9.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".08em", color: HZ.amber, marginBottom: 2 }}>Billing Office</div>
-        <div style={{ fontFamily: HZ_BODY, fontSize: 13.5, fontWeight: 700, color: HZ.text }}>
-          {current ? `${current.code} — ${current.name}` : "None"}
+    <div id="shpparties-billing-office" data-testid="parties-billing-office" style={officeTileStyle()}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}><RoleTag color={HZ.amber}>Billing office</RoleTag></div>
+      <div>
+        <div style={{ fontFamily: HZ_DISPLAY, fontSize: 14, fontWeight: 700, lineHeight: 1.3, color: current ? HZ.text : HZ.textFaint, overflowWrap: "anywhere" }}>
+          {current ? current.name : "None"}
         </div>
-        <div style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted, marginTop: 2 }}>
-          {current ? "Issues every invoice on this shipment; each charge still counts for its responsible office (Carrier Booking → Payment terms)."
-            : "Each responsible office invoices its own charges (Carrier Booking → Payment terms)."}
-        </div>
+        {current && <div style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: HZ.textMuted, marginTop: 1 }}>{current.code}</div>}
+      </div>
+      <div style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted, lineHeight: 1.45 }}>
+        {current ? "Issues every invoice on this shipment; each charge still counts for its responsible office (Carrier Booking → Payment terms)."
+          : "Each responsible office invoices its own charges (Carrier Booking → Payment terms)."}
       </div>
       {canEdit && (
-        <select id="shpparties-billing-office-select" data-testid="parties-billing-office-select" value={shipment.billingOfficeId || ""} disabled={busy}
+        <select id="shpparties-billing-office-select" data-testid="parties-billing-office-select" aria-label="Billing office" value={shipment.billingOfficeId || ""} disabled={busy}
           onChange={e => change(e.target.value)}
-          style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, background: HZ.surfaceSolid, border: `1px solid ${HZ.borderStrong}`, borderRadius: 8, padding: "5px 8px", maxWidth: 320 }}>
+          style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, background: HZ.surfaceSolid, border: `1px solid ${HZ.borderStrong}`, borderRadius: 8, padding: "5px 8px", maxWidth: "100%" }}>
           <option value="">None: each office invoices its own</option>
           {choices.map(o => <option key={o.id} value={o.id}>{o.code} — {o.name}</option>)}
         </select>
@@ -2272,7 +2195,7 @@ const BillingOfficeStrip = ({ shipment, offices, canEdit, onUpdate }) => {
   );
 };
 
-export const PartiesOfficesPanel = ({ shipment, onUpdate, onShipmentPatched, parties }) => {
+export const PartiesOfficesPanel = ({ shipment, onUpdate, onShipmentPatched, parties, check = null }) => {
   const { canEditShipments: roleCanEdit, activeOffice, allOffices, isAdmin, activeRoles } = useAuth();
   const canEdit = roleCanEdit && !isShipmentLocked(shipment); // Completed / Cancelled: parties and offices locked (TKT-SPXTGR)
   const [editing, setEditing] = useState(false);
@@ -2362,6 +2285,7 @@ export const PartiesOfficesPanel = ({ shipment, onUpdate, onShipmentPatched, par
   };
 
   useHorizonFonts();
+  const places = usePartyPlaces(shipment);
 
   if (offices === null || sideOfficesList === null || parties === null) {
     return (
@@ -2372,77 +2296,87 @@ export const PartiesOfficesPanel = ({ shipment, onUpdate, onShipmentPatched, par
     );
   }
 
-  return (
-    <div id="shpparties-panel" data-testid="shipment-parties-panel">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-        <div style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 700,
-          textTransform: "uppercase", letterSpacing: ".08em" }}>
-          Parties
-        </div>
-        {canEdit && onUpdate && (
-          <Btn id="shpparties-edit-btn" data-testid="shipment-parties-edit-btn" size="sm" variant="secondary" onClick={() => setEditing(true)}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><IconPencil size={12} />Edit</span>
-          </Btn>
-        )}
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14, marginBottom: 22 }}>
-        <PartiesOfficesCard id="shpparties-shipper"   label="Shipper"      value={shipment.shipperName} />
-        <PartiesOfficesCard id="shpparties-consignee" label="Consignee"    value={shipment.consigneeName} />
-        <PartiesOfficesCard id="shpparties-notify"    label="Notify Party" value={shipment.notifyName} />
-        <PartiesOfficesCard id="shpparties-principal" label="Principal"    value={shipment.principalName} />
-      </div>
+  // The notify party is the consignee when it names the same customer (or, with no ids, the same name).
+  const notifyIsConsignee = !!shipment.notifyName && (shipment.notifyId ? shipment.notifyId === shipment.consigneeId : shipment.notifyName === shipment.consigneeName);
+  // Each party's tile fills its grid cell, its check's reason (phase 4) included.
+  const markStyle = { display: "flex", flexDirection: "column" };
+  const showControlling = !!shipment.controllingOfficeId || canEditControlling;
+  const showBilling = !!shipment.billingOfficeId || (canEditExport && !!onUpdate);
 
-      <div style={{ fontFamily: HZ_BODY, fontSize: 10.5, color: HZ.textMuted, fontWeight: 700,
-        textTransform: "uppercase", letterSpacing: ".08em", marginBottom: 8 }}>
-        Involved Offices
-      </div>
-      <div id="shpparties-office-groups">
-        {(shipment.controllingOfficeId || canEditControlling) && (
-          <div id="shpparties-controllingOfficeId-banner" style={{ display: "flex", alignItems: "flex-start", gap: 12,
-            background: HZ.cyanBg, border: `1px solid ${HZ.cyan}55`, borderRadius: 12,
-            padding: "12px 18px", marginBottom: 16 }}>
-            <span style={{ fontSize: 18, lineHeight: "22px" }}>⭐</span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontFamily: HZ_MONO, fontSize: 9.5, fontWeight: 700, textTransform: "uppercase",
-                letterSpacing: ".08em", color: HZ.cyan, marginBottom: 2 }}>Controlling Office</div>
-              <InlineOfficeEdit field={OFFICE_FIELDS[2]} shipment={shipment} offices={offices}
-                canEdit={canEditControlling} onReassigned={handleReassigned}
-                textStyle={{ fontFamily: HZ_BODY, fontSize: 13.5, fontWeight: 700, color: HZ.text }} />
-            </div>
+  return (
+    <div id="shpparties-panel" data-testid="shipment-parties-panel" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <PillNav testIdPrefix="shipment-parties"
+        items={[["parties", "Parties", "shpparties-parties"], ["offices", "Offices", "shpparties-office-groups"], ["additional", "Additional parties", "shpparties-additional-panel"]]}
+        actions={canEdit && onUpdate ? (
+          <button type="button" id="shpparties-edit-btn" data-testid="shipment-parties-edit-btn" onClick={() => setEditing(true)} style={ctaStyle()}>
+            <IconPencil size={12} />Edit parties
+          </button>
+        ) : null} />
+
+      <NextFrame id="shpparties-parties" testId="shipment-parties-parties-section" label="Parties" glow
+        right={<DotPill color={HZ.violet} testId="shipment-parties-incoterm">{shipment.incoterm ? `Incoterm ${shipment.incoterm}` : "No Incoterm"}</DotPill>}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
+          {/* A party the shipment's check finds missing is marked on its tile (validation phase 4). */}
+          <CheckMark fields={["shipperId"]} check={check} radius={12} style={markStyle} testId="shipment-parties-check-shipperId">
+            <PartyTile id="shpparties-shipper" label="Shipper" value={shipment.shipperName} sub={places[shipment.shipperId]} />
+          </CheckMark>
+          <CheckMark fields={["consigneeId"]} check={check} radius={12} style={markStyle} testId="shipment-parties-check-consigneeId">
+            <PartyTile id="shpparties-consignee" label="Consignee" value={shipment.consigneeName} sub={places[shipment.consigneeId]} />
+          </CheckMark>
+          <PartyTile id="shpparties-notify" label="Notify party" value={shipment.notifyName}
+            sub={notifyIsConsignee ? "Same as the consignee" : places[shipment.notifyId]} />
+          <CheckMark fields={["principalId"]} check={check} radius={12} style={markStyle} testId="shipment-parties-check-principalId">
+            <PartyTile id="shpparties-principal" label="Principal" value={shipment.principalName} sub={places[shipment.principalId]} />
+          </CheckMark>
+        </div>
+      </NextFrame>
+
+      <NextFrame id="shpparties-office-groups" testId="shipment-parties-offices-section" label="Offices">
+        {(showControlling || showBilling) && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14 }}>
+            {showControlling && (
+              <div id="shpparties-controllingOfficeId-banner" data-testid="shipment-parties-controlling-office" style={officeTileStyle()}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}><RoleTag color={HZ.cyan}>Controlling office</RoleTag></div>
+                {/* In a row of its own, so the name sits at the top of the tile however tall the billing tile beside it is. */}
+                <div style={{ display: "flex", minWidth: 0 }}>
+                  <InlineOfficeEdit field={OFFICE_FIELDS[2]} shipment={shipment} offices={offices}
+                    canEdit={canEditControlling} onReassigned={handleReassigned} />
+                </div>
+              </div>
+            )}
+            {showBilling && <BillingOfficeStrip shipment={shipment} offices={offices} canEdit={canEditExport && !!onUpdate} onUpdate={onUpdate} />}
           </div>
         )}
-        {(shipment.billingOfficeId || (canEditExport && onUpdate)) && (
-          <BillingOfficeStrip shipment={shipment} offices={offices} canEdit={canEditExport && !!onUpdate} onUpdate={onUpdate} />
-        )}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14, alignItems: "start" }}>
           <OfficeColumn side="Export" shipment={shipment} offices={offices} services={exportServices}
             shipmentOfficeIds={shipmentOfficeIds} sideOfficeEntries={exportSideOffices}
             canEditOffice={canEditExport} canEditService={canEditExport}
-            isMySide={isMySideExport} carrierOffice={exportCarrierOffice}
+            isMySide={isMySideExport} carrierOffice={exportCarrierOffice} check={check}
             onReassigned={handleReassigned} onUpdatedService={updateServiceInList}
             onAddOffice={officeId => handleAddSideOffice("Export", officeId)}
             onRemoveOffice={handleRemoveSideOffice} />
           <OfficeColumn side="Import" shipment={shipment} offices={offices} services={importServices}
             shipmentOfficeIds={shipmentOfficeIds} sideOfficeEntries={importSideOffices}
             canEditOffice={canEditImport} canEditService={canEditImport}
-            isMySide={isMySideImport} carrierOffice={importCarrierOffice}
+            isMySide={isMySideImport} carrierOffice={importCarrierOffice} check={check}
             onReassigned={handleReassigned} onUpdatedService={updateServiceInList}
             onAddOffice={officeId => handleAddSideOffice("Import", officeId)}
             onRemoveOffice={handleRemoveSideOffice} />
         </div>
         <InactiveOfficesSection offices={offices} isAdmin={isAdmin} onReactivate={handleReactivateOffice} />
-      </div>
+      </NextFrame>
 
       {editing && (
         <Modal title="Edit Parties" onClose={() => setEditing(false)} width={560} data-testid="shipment-parties-edit-modal">
           <PartiesEditForm
-            shipment={shipment}
+            shipment={shipment} check={check}
             onCancel={() => setEditing(false)}
             onSave={async form => {
               try {
                 await onUpdate(shipment.id, form);
                 setEditing(false);
-              } catch { /* error already toasted by caller */ }
+                return true;
+              } catch { return false; /* error already toasted by caller */ }
             }} />
         </Modal>
       )}
@@ -2510,8 +2444,10 @@ export const MilestonePanel = ({ shipmentId, shipment, onProgress }) => {
     setSaving(null);
   };
 
+  // → true when saved; a refusal is toasted here.
   const handleSaveFields = async m => {
     setSaving(m.id);
+    let saved = false;
     try {
       const f = fields[m.id] || {};
       await api.milestones.update(shipmentId, m.id, {
@@ -2520,11 +2456,31 @@ export const MilestonePanel = ({ shipmentId, shipment, onProgress }) => {
         completedAt:   m.completedAt,
         completedBy:   m.completedBy,
       });
+      saved = true;
       await load();
       setExpanded(null);
     } catch (e) { toast.error(e.message); }
     setSaving(null);
+    return saved;
   };
+
+  // Leaving the page with a step's estimated date or note changed (validation phase 3): saved as its Save saves it.
+  const changedSteps = () => milestones.filter(m => {
+    const f = fields[m.id];
+    return f && ((f.estimatedDate !== undefined && (f.estimatedDate || "") !== (m.estimatedDate || ""))
+      || (f.note !== undefined && (f.note || "") !== (m.note || "")));
+  });
+  useUnsavedChanges({
+    id: "milestones", label: "Milestones",
+    isDirty: () => changedSteps().length > 0,
+    save: async () => {
+      for (const m of changedSteps()) {
+        if (!(await handleSaveFields(m))) { setExpanded(m.id); return { ok: false, shown: true, error: `${m.label || m.milestoneKey} wasn't saved` }; }
+      }
+      return { ok: true };
+    },
+    reveal: () => revealElement(document.querySelector(`[data-testid="shipment-milestones-step-${changedSteps()[0]?.milestoneKey}"]`)),
+  });
 
   const milestoneState = (m, idx) => {
     if (m.completedAt) return 'completed';
@@ -2895,6 +2851,22 @@ export const CostLineForm = ({ init = {}, fxRates = {}, containers = [], lockTyp
   const vatUsd  = Math.round(amtUsd * vatNum / 100 * 100) / 100;
   const valid   = amtNum > 0 && chargeCode;
 
+  // Leaving the page with the line changed (validation phase 3): saved as Add Line / Save Changes saves it (no mirror);
+  // without an amount the page stays. onSave answers true once saved (both accounting pages).
+  const fields = { type, chargeCode, currency, amount, exchangeRate, vatRate, vatTreatment, notes, containerId, paymentIndicator };
+  const startFields = useRef(JSON.stringify(fields));
+  const lineWord = (lockType || type) === "SELL" ? "Invoice line" : "Cost line";
+  useUnsavedChanges({
+    id: "cost-line-form", label: isEdit ? lineWord : `New ${lineWord.toLowerCase()}`,
+    isDirty: () => JSON.stringify(fields) !== startFields.current,
+    save: async () => {
+      if (!valid) return { ok: false, error: "an amount above 0 is needed to save it, or Cancel" };
+      const ok = await onSave({ type, chargeCode, currency, amount: amtNum, exchangeRate: rateNum, vatRate: vatNum, vatTreatment, notes, containerId, paymentIndicator: cpi });
+      return ok === false ? { ok: false, shown: true, error: "it wasn't saved" } : { ok: true };
+    },
+    reveal: () => revealElement(document.querySelector('[data-testid="costline-form"]')),
+  });
+
   const lbl = { fontFamily: HZ_BODY, fontSize: 11, fontWeight: 600, color: HZ.textMuted,
     textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 4 };
   const inp = { fontFamily: HZ_BODY, fontSize: 14, color: HZ.text, background: HZ.bg,
@@ -2902,7 +2874,7 @@ export const CostLineForm = ({ init = {}, fxRates = {}, containers = [], lockTyp
     outline: "none", width: "100%", boxSizing: "border-box" };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14, padding: "4px 0" }}>
+    <div data-testid="costline-form" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "4px 0" }}>
       <div style={{ display: "grid", gridTemplateColumns: lockType ? "1fr" : "1fr 1fr", gap: 12 }}>
         {!lockType && (
           <div>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { api } from "../../api";
 import { toast } from "../../toast";
 import { useAuth } from "../../AuthContext";
@@ -91,15 +92,30 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
   // ShipmentCustomsFilingDetailsPage.jsx's own Pickup-not-ready notice.
   const incompleteContainers = shipmentContainers.filter(c => !c.sealNumber || !c.marksAndNumbers || !c.cargoDescription);
 
-  const handleSaveDraft = async () => {
+  // → true when saved; a refusal is toasted here.
+  const saveDraft = async () => {
     setBusy(true);
+    let saved = false;
     try {
       await api.shippingInstructions.save(shipment.id, { siCutoff: cutoff, specialInstructions: notes });
       toast.success("Draft saved");
+      saved = true;
       await load();
     } catch (e) { toast.error(e.message); }
     setBusy(false);
+    return saved;
   };
+  const handleSaveDraft = () => { saveDraft(); };
+
+  // Leaving the page with the draft's cut-off or special instructions changed (validation phase 3): they're saved as
+  // Save Draft saves them; a refusal keeps the page.
+  useUnsavedChanges({
+    id: "si-draft", label: "Shipping Instructions",
+    enabled: si !== undefined && isDraft && canEdit,
+    isDirty: () => cutoff !== (si?.siCutoff || "") || notes !== (si?.specialInstructions || ""),
+    save: async () => ((await saveDraft()) ? { ok: true } : { ok: false, shown: true, error: "the draft wasn't saved" }),
+    reveal: () => revealElement(document.querySelector('[data-testid="si-draft-card"]')),
+  });
 
   const handleSubmit = async () => {
     setBusy(true);
@@ -181,7 +197,7 @@ const ShipmentShippingInstructionsPage = ({ shipment, containers = [] }) => {
       {connError && <ConnectionLine error={connError} carrier={shipment.carrierCode || "the carrier"} testId="si-connection" />}
 
       {isDraft && (
-        <div style={{ background: HZ.surface, backdropFilter: "blur(20px)", border: `1px solid ${HZ.border}`,
+        <div data-testid="si-draft-card" style={{ background: HZ.surface, backdropFilter: "blur(20px)", border: `1px solid ${HZ.border}`,
           boxShadow: HZ.cardShadow, borderRadius: 10, padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", gap: 14, alignItems: "start" }}>
             <div>

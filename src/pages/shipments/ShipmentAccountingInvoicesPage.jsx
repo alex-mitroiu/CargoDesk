@@ -395,7 +395,8 @@ const ShipmentAccountingInvoicesPage = ({ shipment, containers, onBack }) => {
       }
       setLineModal(null);
       load();
-    } catch (e) { toast.error(e.message); }
+      return true;
+    } catch (e) { toast.error(e.message); return false; }
   };
 
   const handleDelete = async id => {

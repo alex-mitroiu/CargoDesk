@@ -308,6 +308,23 @@ const UserManualPage = () => {
           <P>If something can't be saved, for example a container form with fields still missing, you stay
             where you are: the bar flashes red and a message says what to fix. While a dialog is open,
             close it first. On the last item in the sidebar there's no bar.</P>
+          <P>Every other way off the page works the same: the sidebar, the browser's Back and Forward, the
+            command palette and <Tag>Sign Out</Tag> save what you changed first, or keep you on the page and
+            say what to fix. A form you opened and didn't touch never holds you up. Closing or reloading the
+            tab can't wait for a save, so the browser asks before it drops unsaved changes.</P>
+          <P>That includes the <Tag>New Shipment</Tag> and <Tag>Edit Shipment</Tag> form: a complete form is saved
+            on the way out; one with fields missing keeps you there and names them. To drop your changes, press
+            <Tag>Cancel</Tag>. Leaving never does anything final for you: posting, reversing, issuing, releasing
+            or voiding always waits for your own click.</P>
+          <P>A shipment saved before today's rules may not pass them all. When you open one of its pages, a red box
+            under the header says what no longer passes there, such as a missing shipper or an export office that has
+            been closed. The field itself is outlined in red with the reason under it. Click a line to jump to the field;
+            "Also on other pages" opens the page that fixes the rest. Once you fix the last one, the box says so. If a save
+            is refused because the shipment has problems elsewhere, the box lists them all, each with a link to fix it
+            there: a save that fixes one of them always goes through.</P>
+          <P>When CargoDesk signs you out after a while without activity, it saves what can be saved first.
+            Anything that can't be saved (a form with a field still wrong) is discarded: nothing is kept on the
+            computer. The sign-in page says what was discarded, so you know what to enter again.</P>
         </StepBody>
         <Step n={5}>Leave a message on the shipment</Step>
         <StepBody>
@@ -681,7 +698,7 @@ const UserManualPage = () => {
           shipment moving even if something goes wrong.</Dek>
         <Step n={1}>The core four parties</Step>
         <StepBody>
-          <P>Open <Tag>Parties & Offices</Tag> and click <Tag>Edit</Tag>. Every shipment has four
+          <P>Open <Tag>Parties & Offices</Tag> and click <Tag>Edit parties</Tag> at the top right. Every shipment has four
             fixed roles worth setting as early as possible: Shipper, Consignee, Notify Party, and
             Principal — each one feeds compliance screening automatically the moment it's saved.</P>
           <P>You rarely need to pick the <Tag>Principal</Tag> yourself: the Incoterm decides it. Under a C or D term
@@ -701,12 +718,12 @@ const UserManualPage = () => {
             and import are separate roles, since they're often different companies), truckers, banks,
             insurance providers, and agents — add only the ones this specific shipment actually
             needs.</P>
-          <Screenshot src={imgPartiesOffices} alt="The Parties & Offices page showing Export and Import office groups" caption="Parties & Offices. Below the four core parties, Export and Import each get their own card listing the offices handling that side of the shipment — the small pencil icon on each one is how you reassign it." />
+          <Screenshot src={imgPartiesOffices} alt="The Parties & Offices page: the four parties, then the Offices section with the controlling and billing offices" caption="Parties & Offices. The four core parties, each with where it is, then Offices: the controlling and billing offices, with Export and Import side by side below. Edit parties (top right) changes the parties; Reassign changes an office." />
         </StepBody>
         <Step n={3}>Involved Offices — who's actually running this shipment</Step>
         <StepBody>
-          <P>Underneath Parties, <Tag>Involved Offices</Tag> shows which CargoDesk office is
-            responsible for each side: the <strong>Export Managing Office (EMO)</strong>, the{" "}
+          <P>Underneath Parties, <Tag>Offices</Tag> shows which CargoDesk office is
+            responsible for each side, Export and Import side by side: the <strong>Export Managing Office (EMO)</strong>, the{" "}
             <strong>Import Managing Office (IMO)</strong>, and — if your organization uses one — a{" "}
             <strong>Controlling Office</strong> that oversees the whole shipment regardless of side.
             An export-side user can only ever change the Export office and its services; the same
@@ -718,7 +735,7 @@ const UserManualPage = () => {
         </StepBody>
         <Step n={4}>Reassign an office — for example, if one location goes down</Step>
         <StepBody>
-          <P>Click the small pencil icon next to any office. Search for the replacement by name,
+          <P>Click <Tag>Reassign</Tag> next to any office. Search for the replacement by name,
             code, or country, pick it, and — this part is required, not optional — type a short
             reason. "Regional outage, moving bookings to a standby office" is exactly the kind of
             thing that belongs here; it gets logged permanently on the shipment's History as its own
@@ -738,8 +755,8 @@ const UserManualPage = () => {
         </StepBody>
         <Step n={6}>Finding an office you marked inactive earlier</Step>
         <StepBody>
-          <P>Inactive offices don't just disappear. Scroll to the bottom of Involved Offices and open{" "}
-            <Tag>Inactive Offices</Tag> — it's collapsed by default so it stays out of the way, but
+          <P>Inactive offices don't just disappear. Scroll to the bottom of Offices and open{" "}
+            <Tag>Inactive offices</Tag> — it's collapsed by default so it stays out of the way, but
             every office you've deactivated, on either side, is listed there with a one-click{" "}
             <Tag>Reactivate</Tag> button.</P>
           <Screenshot src={imgInactiveOffices} alt="The Inactive Offices panel expanded, showing one deactivated office with a Reactivate button" caption="Inactive Offices, expanded. This one office was deliberately marked inactive earlier — Reactivate brings it straight back into use." />
@@ -747,12 +764,12 @@ const UserManualPage = () => {
         <Step n={7}>Adding an extra office on the same side</Step>
         <StepBody>
           <P>Sometimes one office isn't enough — a second office needs visibility on the same side
-            without taking over the main EMO/IMO role. Use <Tag>+ Add Export Office</Tag> (or Import)
-            underneath the main office card for that.</P>
+            without taking over the main EMO/IMO role. Use <Tag>＋ Add export office</Tag> (or import)
+            beside the side's name for that.</P>
         </StepBody>
-        <Callout type="tip"><strong>Line agents fill themselves in.</strong> If the carrier has a
-          registered local agent at your port, CargoDesk assigns it automatically — you'll only ever
-          need to set one by hand if there isn't a match on file yet.</Callout>
+        <Callout type="tip"><strong>The carrier's offices fill themselves in.</strong> Each side's office card shows the
+          carrier's office there (its booking office on Export, its import office on Import), picked from the carrier's
+          offices for that port. Change one on <Tag>Contracts &amp; Schedules</Tag>.</Callout>
       </div>
     ),
     customs: (

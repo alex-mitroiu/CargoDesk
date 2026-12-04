@@ -1,4 +1,5 @@
 import { lineChain } from "../../utils/routingLines";
+import { CheckMark } from "../../components/shared/ShipmentCheck";
 import useCommodityLabel from "../../hooks/useCommodityLabel";
 import { useState, useEffect } from "react";
 import { useAuth } from "../../AuthContext";
@@ -21,7 +22,7 @@ import { canEditShipmentSide } from "../../utils/officeSide";
 import { isShipmentLocked } from "../../utils/shipmentLock";
 import { emitLegsScheduleChanged } from "../../legsScheduleBus";
 import useSaving from "../../hooks/useSaving";
-import { setNavigationGuard, clearNavigationGuard } from "../../navigationGuard";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { HZ, HZ_MONO, HZ_BODY, HZ_LEGACY_THEME, useHorizonFonts } from "./shipmentDetailTheme";
 import { SpotOfferCard, AddSpotOfferModal, useShipmentSpotOffer, equipmentOfContainers, removeSpotOffer } from "../../components/shared/SpotOffers";
 import usePorts from "./schedules/usePorts";
@@ -79,7 +80,8 @@ const ProblemsDialog = ({ title, lead, items, onClose, testId, children }) => (
   </Modal>
 );
 
-const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onBack, onUpdate, onRefresh, onGoToBooking }) => {
+// check: the shipment's re-check on open (validation phase 4, src/hooks/useShipmentCheck.js): its problems marked here.
+const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onBack, onUpdate, onRefresh, onGoToBooking, check = null }) => {
   const auth = useAuth();
   const { canEditShipments: canEdit, activeOffice, allOffices, isAdmin, activeRoles } = auth;
   // Change Contract's own carrier-changed cascade (below) is the one remaining multi-step async
@@ -656,39 +658,34 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
     setValidationErrors(null);
   };
 
-  // Blocks in-app navigation (sidebar, back arrow, breadcrumbs, tab switches — every path that
-  // goes through App.jsx's navigate(), which already calls runNavigationGuard() first) while a
-  // draft is dirty: a valid draft auto-saves silently and lets navigation proceed; an invalid
-  // one opens the same bulleted modal and aborts the navigation attempt. Real browser back/
-  // forward (App.jsx's separate onHash listener) is not covered — a pre-existing, documented
-  // limitation of navigationGuard.js itself (TKT-OJYO71), not extended here.
-  useEffect(() => {
-    if (!isDirty) { clearNavigationGuard(); return; }
-    setNavigationGuard({
-      trySave: async () => {
-        const { errors, dropContract } = await validateDraft();
-        if (errors.length) { setValidationErrors(errors); return { ok: false, error: "Fix the issues before leaving this page" }; }
-        // Leaving never takes a contract off unasked: the same dialog, and the user saves from it.
-        if (dropContract) { setDropContractWarning(dropContract); return { ok: false, error: "Saving takes the contract off: confirm it before leaving this page" }; }
-        try {
-          await commitDraft();
-          return { ok: true };
-        } catch (e) {
-          if (e.body?.code === "ROUTE_RULES") {
-            setValidationErrors([...(e.body.problems || [e.message]), ...(e.body.help ? [e.body.help] : [])]);
-            return { ok: false, error: "The route breaks the route rules: correct it before leaving this page" };
-          }
-          // Same partial-failure concern as handleSave above — re-sync from the server so the
-          // draft never keeps disagreeing with whatever actually landed, even on failure.
-          setLegsVersion(v => v + 1);
-          setHistoryVersion(v => v + 1);
-          return { ok: false, error: e.message || "Failed to save before leaving this page" };
+  // Leaving the page (every way out: the sidebar, », Back/Forward, the command palette, signing out; validation phase 3,
+  // src/hooks/useUnsavedChanges.js) while the draft is dirty: a valid draft saves and the user moves on; an invalid one
+  // opens the same bulleted dialog Save route opens and the page stays.
+  useUnsavedChanges({
+    id: "route-draft", label: "The route",
+    isDirty: () => isDirty,
+    save: async () => {
+      const { errors, dropContract } = await validateDraft();
+      if (errors.length) { setValidationErrors(errors); return { ok: false, error: "fix the issues listed on the page before leaving it" }; }
+      // Leaving never takes a contract off unasked: the same dialog, and the user saves from it.
+      if (dropContract) { setDropContractWarning(dropContract); return { ok: false, error: "saving it takes the contract off: confirm that before leaving the page" }; }
+      try {
+        await commitDraft();
+        return { ok: true };
+      } catch (e) {
+        if (e.body?.code === "ROUTE_RULES") {
+          setValidationErrors([...(e.body.problems || [e.message]), ...(e.body.help ? [e.body.help] : [])]);
+          return { ok: false, error: "it breaks the route rules: correct it before leaving the page" };
         }
-      },
-    });
-    return () => clearNavigationGuard();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDirty, draftLegs, draftSailing]);
+        // Same partial-failure concern as handleSave above — re-sync from the server so the
+        // draft never keeps disagreeing with whatever actually landed, even on failure.
+        setLegsVersion(v => v + 1);
+        setHistoryVersion(v => v + 1);
+        return { ok: false, error: e.message || "it couldn't be saved" };
+      }
+    },
+    reveal: () => revealElement(document.querySelector('[data-testid="shipment-schedules-legs-section"]')),
+  });
 
   useHorizonFonts();
 
@@ -759,6 +756,8 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
 
         {routeLegs.length ? <RouteHero legs={legsNow} ports={ports} schedule={schedForCard} /> : <EmptyRouteHero shipment={shipment} ports={ports} />}
 
+        {/* The route's problems under today's rules (ports, carrier, ETA, the legs meeting…), on the route card (phase 4). */}
+        <CheckMark fields={["pol", "pod", "carrierCode", "eta", "route"]} check={check} radius={16} testId="shipment-schedules-check-route">
         <RouteCard canView={routeLegs.length > 0 && !isDirty} editing={editingRoute} canEdit={canEditExportSide} onEditChange={setRouteEdit}
           note={routeLegs.length === 0 ? "No legs yet: the routing is configured here" : isDirty ? "Unsaved changes: Save route or Discard below" : ""}
           footer={dirtyFooter}>
@@ -771,6 +770,7 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
             <RouteRail legs={legsNow} ports={ports} />
           )}
         </RouteCard>
+        </CheckMark>
         {/* Under the route legs (the user, mockup v5): Add/Change Sailing and History. */}
         <div data-testid="shipment-schedules-route-actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: -8 }}>
           {addSailingBtn}
@@ -779,11 +779,13 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
 
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
           <div id="shpsched-contract-section" data-testid="shipment-schedules-contract-section" style={{ display: "flex", flexDirection: "column", gap: 14, scrollMarginTop: 90 }}>
+            <CheckMark fields={["contractId"]} check={check} radius={16} testId="shipment-schedules-check-contract">
             <ContractCard shipment={shipment} contractDetail={contractDetail} commodityLabel={contractCommodityLabel} rateSnapshotId={latestRateSnapshotId}
               mismatch={!!contractMismatch} pol={pol} pod={pod} canEdit={canEditExportSide} isDirty={isDirty}
               onChange={() => setContractModalOpen(true)} steeringChip={steeringRow}
               space={hasSpaceConfig ? linkedAlloc : null} spaceMissing={!!hasSpaceConfig && !linkedAlloc} steering={steering} shipmentTeu={shipmentTEU}
               hold={spaceHold} onGoToBooking={onGoToBooking} />
+            </CheckMark>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
@@ -798,8 +800,10 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
                 </div>
               ) : <div style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.textMuted }}>Loading…</div>}
             </div>
+            <CheckMark fields={["sailing"]} check={check} radius={16} testId="shipment-schedules-check-sailing">
             <SailingCard schedule={schedForCard} staged={!!draftSailing} hasPorts={!!(pol && pod)}
               legVessel={legsNow.find(l => l.legType === "SEA" && (l.vessel || l.voyage)) || null} />
+            </CheckMark>
           </div>
         </div>
 

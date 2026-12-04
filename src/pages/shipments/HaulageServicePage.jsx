@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
+import { trackSave } from "../../navigationGuard";
 import { useAuth } from "../../AuthContext";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -209,16 +211,19 @@ const StopEditor = ({ plan, shipment, draft, setDraft, onSave, onCancel, busy, e
 };
 
 // ── One time field: planned in or out, saved when it changes ────────────────────────────────────────────────────────
-const TimeInput = ({ value, onSave, disabled, label, testId }) => {
+// onDraft(v | null): a time typed and not yet saved (the page saves it when it's left without the field losing focus:
+// Back, the command palette; validation phase 3), null once it's saved or back to what's saved.
+const TimeInput = ({ value, onSave, onDraft, disabled, label, testId }) => {
   const [v, setV] = useState(value || "");
-  useEffect(() => setV(value || ""), [value]);
+  useEffect(() => { setV(value || ""); onDraft?.(null); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <input type="datetime-local" aria-label={label} data-testid={testId} value={v} disabled={disabled} style={inputStyle(208)}
-      onChange={e => setV(e.target.value)} onBlur={() => { if ((v || "") !== (value || "")) onSave(v); }} />
+      onChange={e => { setV(e.target.value); onDraft?.((e.target.value || "") !== (value || "") ? e.target.value : null); }}
+      onBlur={() => { if ((v || "") !== (value || "")) { onDraft?.(null); onSave(v); } }} />
   );
 };
 
-const TimesTable = ({ plan, stops, containers, canEdit, onTime, onDetails, onOwn, ownMode }) => (
+const TimesTable = ({ plan, stops, containers, canEdit, onTime, onDraft, onDetails, onOwn, ownMode }) => (
   <div style={{ overflowX: "auto" }}>
     <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 400 + stops.length * 226 }}>
       <thead><tr>
@@ -250,10 +255,12 @@ const TimesTable = ({ plan, stops, containers, canEdit, onTime, onDetails, onOwn
               return (
                 <td key={s.id} style={{ padding: "10px 8px", borderBottom: `1px solid ${HZ.border}`, verticalAlign: "top" }}>
                   <div style={{ display: "grid", gap: 4 }}>
-                    <TimeInput value={t.plannedIn} disabled={!canEdit} label={`${c.containerNumber} ${s.purposeLabel} planned ${s.inOut[0]}`}
-                      testId={`haulage-time-${c.containerNumber || c.id}-${i + 1}-in`} onSave={v => onTime(c, s, { plannedIn: v })} />
-                    <TimeInput value={t.plannedOut} disabled={!canEdit} label={`${c.containerNumber} ${s.purposeLabel} planned ${s.inOut[1]}`}
-                      testId={`haulage-time-${c.containerNumber || c.id}-${i + 1}-out`} onSave={v => onTime(c, s, { plannedOut: v })} />
+                    {[["in", "plannedIn", 0], ["out", "plannedOut", 1]].map(([io, key, n]) => {
+                      const testId = `haulage-time-${c.containerNumber || c.id}-${i + 1}-${io}`;
+                      return <TimeInput key={io} value={t[key]} disabled={!canEdit} label={`${c.containerNumber} ${s.purposeLabel} planned ${s.inOut[n]}`}
+                        testId={testId} onSave={v => onTime(c, s, { [key]: v })}
+                        onDraft={v => onDraft?.(`${c.id}|${s.id}|${io}`, v === null ? null : { c, s, patch: { [key]: v }, testId })} />;
+                    })}
                   </div>
                   <div style={{ fontFamily: HZ_MONO, fontSize: 10.5, color: acts.length ? HZ.good : HZ.textFaint, marginTop: 4 }}>
                     {acts.length ? acts.map(a => <div key={a}>actual {a}</div>) : `actual: —${s.event ? ` · ${s.event.at === "in" ? "gated in" : "gated out"} from events` : ""}`}
@@ -328,6 +335,20 @@ const HaulageServicePage = ({ shipment, side, serviceType, canEdit: canEditProp,
     finally { setBusy(""); }
   };
 
+  // Leaving the page (validation phase 3): a stop being added or changed is saved as "Add stop" / "Save stop" saves it; a
+  // time typed but not yet left is saved (one still on its way is waited for by the registry: trackSave). Filled in
+  // below, once the plan is there.
+  const editorStart = useRef("");                 // the stop editor's draft as it opened
+  const pendingTimes = useRef(new Map());         // `${container}|${stop}|in|out` -> { c, s, patch, testId }
+  const leave = useRef({ editorDirty: false, save: async () => ({ ok: true }) });
+  useUnsavedChanges({
+    id: `haulage-plan-${side}`, label: `The ${serviceType} plan`,
+    isDirty: () => leave.current.editorDirty || pendingTimes.current.size > 0,
+    save: () => leave.current.save(),
+    reveal: () => revealElement(document.querySelector(leave.current.editorDirty ? '[data-testid="haulage-stop-editor"]'
+      : `[data-testid="${[...pendingTimes.current.values()][0]?.testId || ""}"]`)),
+  });
+
   if (service === undefined) return <div style={{ padding: "40px 0", textAlign: "center", fontFamily: HZ_BODY, fontSize: 13, color: HZ.textMuted }}>Loading…</div>;
   if (service === null) return (
     <div data-testid="haulage-no-service" style={{ ...frameStyle(), maxWidth: 700, margin: "60px auto", padding: 28, textAlign: "center", fontFamily: HZ_BODY }}>
@@ -342,8 +363,9 @@ const HaulageServicePage = ({ shipment, side, serviceType, canEdit: canEditProp,
   const sharedCtrs = plan.containers.filter(c => !c.ownStops);
   const ownCtrs = plan.containers.filter(c => c.ownStops);
 
-  const openAdd = (containerId = null) => setEditor({ containerId, draft: blankDraft(S) });
-  const openEdit = (stop) => setEditor({ containerId: stop.containerId, stopId: stop.id, draft: draftOf(stop) });
+  const openWith = e => { editorStart.current = JSON.stringify(e.draft); setEditor(e); };
+  const openAdd = (containerId = null) => openWith({ containerId, draft: blankDraft(S) });
+  const openEdit = (stop) => openWith({ containerId: stop.containerId, stopId: stop.id, draft: draftOf(stop) });
   const placeOf = d => (d.kind === "facility" ? (d.facility ? { kind: "facility", facilityId: d.facility.id } : { kind: "none", unlocode: d.unlocode || plan.port?.unlocode || "" })
     : d.kind === "customer" ? (d.customer.id ? { kind: "customer", customerId: d.customer.id } : null)
     : d.kind === "gps" ? { kind: "gps", name: d.name, latitude: d.lat, longitude: d.lng }
@@ -351,11 +373,12 @@ const HaulageServicePage = ({ shipment, side, serviceType, canEdit: canEditProp,
   const saveEditor = async () => {
     const d = editor.draft;
     const place = placeOf(d);
-    if (!place) { toast.error("Choose a customer from Master Data → Customers"); return; }
+    if (!place) { toast.error("Choose a customer from Master Data → Customers"); return false; }
     const body = { purpose: d.purpose, place, reference: d.reference, notes: d.notes, ...(editor.containerId ? { containerId: editor.containerId } : {}) };
     const ok = await run("stop", () => editor.stopId ? api.haulagePlan.updateStop(shipment.id, service.id, editor.stopId, body) : api.haulagePlan.addStop(shipment.id, service.id, body),
       editor.stopId ? "Stop saved" : "Stop added");
     if (ok) setEditor(null);
+    return ok;
   };
   const move = (list, containerId) => (index, delta) => {
     const ids = list.map(s => s.id);
@@ -364,7 +387,23 @@ const HaulageServicePage = ({ shipment, side, serviceType, canEdit: canEditProp,
     run("order", () => api.haulagePlan.order(shipment.id, service.id, { containerId, ids }));
   };
   const remove = stop => run("remove", () => api.haulagePlan.removeStop(shipment.id, service.id, stop.id), "Stop removed");
-  const onTime = (c, s, patch) => run("time", () => api.haulagePlan.setTimes(shipment.id, service.id, c.id, s.id, patch));
+  const onTime = (c, s, patch) => trackSave(run("time", () => api.haulagePlan.setTimes(shipment.id, service.id, c.id, s.id, patch)));
+  const onTimeDraft = (key, entry) => { if (entry) pendingTimes.current.set(key, entry); else pendingTimes.current.delete(key); };
+  const editorDirty = !!editor && JSON.stringify(editor.draft) !== editorStart.current;
+  leave.current = {
+    editorDirty,
+    save: async () => {
+      if (editorDirty) {
+        if (!placeOf(editor.draft)) return { ok: false, error: "the stop has no customer: choose one from Master Data → Customers, or Cancel" };
+        if (!(await saveEditor())) return { ok: false, shown: true, error: "the stop wasn't saved" };
+      }
+      for (const [key, e] of [...pendingTimes.current]) {
+        pendingTimes.current.delete(key);
+        if (!(await onTime(e.c, e.s, e.patch))) return { ok: false, shown: true, error: "a time wasn't saved" };
+      }
+      return { ok: true };
+    },
+  };
   const onOwn = (c, own) => run("own", () => api.haulagePlan.ownStops(shipment.id, service.id, c.id, own),
     own ? `${c.containerNumber || "The container"} has its own stops now` : `${c.containerNumber || "The container"} follows the shared stops again`);
   const changeTrucker = async v => {
@@ -504,7 +543,7 @@ const HaulageServicePage = ({ shipment, side, serviceType, canEdit: canEditProp,
       <Card id="haulage-times" testId="haulage-times" label="Times per container"
         right={<span style={{ fontSize: 12, color: HZ.textMuted }}>Each stop's own local time</span>}>
         {sharedCtrs.length > 0 && shared.length > 0 && (
-          <TimesTable plan={plan} stops={shared} containers={sharedCtrs} canEdit={canEdit} onTime={onTime} onDetails={setDetails} onOwn={onOwn} ownMode={false} />
+          <TimesTable plan={plan} stops={shared} containers={sharedCtrs} canEdit={canEdit} onTime={onTime} onDraft={onTimeDraft} onDetails={setDetails} onOwn={onOwn} ownMode={false} />
         )}
         {sharedCtrs.length > 0 && shared.length === 0 && <span style={{ fontSize: 12.5, color: HZ.textMuted }}>Add the stops first: each gets a planned time per container.</span>}
         {plan.containers.length === 0 && <span style={{ fontSize: 12.5, color: HZ.textMuted }}>No containers on this shipment yet: add them on the Cargo page.</span>}
@@ -517,7 +556,7 @@ const HaulageServicePage = ({ shipment, side, serviceType, canEdit: canEditProp,
                 onClick={() => onOwn(c, false)}>Use the shared stops</button>}
             </div>
             {stopsList(c.stops || [], c.id, `haulage-own-stop-${c.containerNumber || c.id}`)}
-            {(c.stops || []).length > 0 && <TimesTable plan={plan} stops={c.stops} containers={[c]} canEdit={canEdit} onTime={onTime} onDetails={setDetails} onOwn={onOwn} ownMode />}
+            {(c.stops || []).length > 0 && <TimesTable plan={plan} stops={c.stops} containers={[c]} canEdit={canEdit} onTime={onTime} onDraft={onTimeDraft} onDetails={setDetails} onOwn={onOwn} ownMode />}
           </div>
         ))}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", fontSize: 11.5, color: HZ.textMuted }}>

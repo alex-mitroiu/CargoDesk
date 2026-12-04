@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "../../api";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
+import { trackSave } from "../../navigationGuard";
 import { toast } from "../../toast";
 import Btn from "../primitives/Btn";
 import { HZ, HZ_MONO, HZ_BODY, useHorizonFonts } from "../../pages/shipments/shipmentDetailTheme";
@@ -62,6 +64,7 @@ export default function CarrierMasterBlPanel({ shipment, canEdit, onChanged }) {
   const [ticks, setTicks] = useState({});
   const [undoOpen, setUndoOpen] = useState(false);
   const [undoReason, setUndoReason] = useState("");
+  const startRef = useRef(null); // the next step's form as it opened, to tell typed details from the defaults
 
   const load = useCallback(async () => {
     const r = await api.masterBl.custody(shipment.id).catch(() => null);
@@ -76,16 +79,30 @@ export default function CarrierMasterBlPanel({ shipment, canEdit, onChanged }) {
     const step = v.next.find(stepOk)?.step || null;
     setNextStep(step);
     const received = v.events.filter(e => !e.undone && e.step === "RECEIVED").slice(-1)[0]?.detail?.count;
-    setF({ on: today(), count: String(received || v.originalsTotal), from: shipment.carrierCode || "", to: "", courier: "", ref: "",
-      platform: v.ebl.platform || "", reference: v.ebl.reference || "", issuedTo: v.ebl.issuedTo || "" });
+    const start = { on: today(), count: String(received || v.originalsTotal), from: shipment.carrierCode || "", to: "", courier: "", ref: "",
+      platform: v.ebl.platform || "", reference: v.ebl.reference || "", issuedTo: v.ebl.issuedTo || "" };
+    startRef.current = start;
+    setF(start);
     setTicks({});
   }, [v?.stage, v?.form, v?.pdf?.documentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Leaving the page (validation phase 3) with the next step's details typed in records the step, as its Record button
+  // does; with by-eye ticks changed, saves them as "Save what I checked" does. Filled in below, once the panel has loaded.
+  // The undo box isn't on it: undoing a step is a decision, never something leaving the page does.
+  const leave = useRef({ dirty: false, save: async () => ({ ok: true }) });
+  useUnsavedChanges({
+    id: "carrier-master-bl", label: "The carrier's Master B/L",
+    isDirty: () => leave.current.dirty,
+    save: () => leave.current.save(),
+    reveal: () => revealElement(document.querySelector(leave.current.stepDirty ? '[data-testid="carrier-mbl-next"]' : '[data-testid="carrier-mbl-scan"]')),
+  });
+
   if (!v) return null;
+  // → true when it went through; a refusal is toasted here.
   const act = async (key, fn, done) => {
     setBusy(key);
-    try { const r = await fn(); if (r) setV(r); if (done) toast.success(done); onChanged?.(); }
-    catch (ex) { toast.error(ex.message); await load(); }
+    try { const r = await fn(); if (r) setV(r); if (done) toast.success(done); onChanged?.(); return true; }
+    catch (ex) { toast.error(ex.message); await load(); return false; }
     finally { setBusy(null); }
   };
   const m = v.master;
@@ -128,6 +145,20 @@ export default function CarrierMasterBlPanel({ shipment, canEdit, onChanged }) {
   const checkItems = check && !check.readable
     ? [`blNumber:${check.blNumber.value}`, ...check.containers.map(c => `container:${c.number}`), ...(check.vessel.value ? [`vessel:${check.vessel.value}`] : [])] : [];
   const byEyeTicked = k => ticks[k] ?? (check?.byEye?.ticked || []).includes(k);
+  const saveTicks = () => act("ticks", () => api.masterBl.checkPdf(shipment.id, { byEye: Object.fromEntries(checkItems.map(k => [k, byEyeTicked(k)])) }), "Saved");
+  const stepDirty = nextOk.length > 0 && !!startRef.current && Object.keys(startRef.current).some(k => (f[k] ?? "") !== startRef.current[k]);
+  const ticksDirty = exportOk && checkItems.some(k => k in ticks && ticks[k] !== (check?.byEye?.ticked || []).includes(k));
+  leave.current = {
+    dirty: stepDirty || ticksDirty, stepDirty,
+    save: async () => {
+      if (stepDirty) {
+        if (!f.on) return { ok: false, error: "fill in the day it happened (On), then it can be recorded" };
+        if (!(await record())) return { ok: false, shown: true, error: "the step wasn't recorded" };
+      }
+      if (ticksDirty && !(await saveTicks())) return { ok: false, shown: true, error: "what you checked wasn't saved" };
+      return { ok: true };
+    },
+  };
 
   return (
     <section id="carrier-mbl-panel" data-testid="carrier-mbl-panel" style={{ ...card(), fontFamily: HZ_BODY, color: HZ.text }}>
@@ -212,7 +243,7 @@ export default function CarrierMasterBlPanel({ shipment, canEdit, onChanged }) {
                     {k.startsWith("blNumber:") ? `B/L number ${k.slice(9) || "(none on the shipment)"}` : k.startsWith("container:") ? `Container ${k.slice(10)}` : `Vessel ${k.slice(7)}`}
                   </label>
                 ))}
-                {exportOk && <div><Btn variant="secondary" disabled={!!busy} onClick={() => act("ticks", () => api.masterBl.checkPdf(shipment.id, { byEye: Object.fromEntries(checkItems.map(k => [k, byEyeTicked(k)])) }), "Saved")}>Save what I checked</Btn></div>}
+                {exportOk && <div><Btn variant="secondary" disabled={!!busy} onClick={saveTicks}>Save what I checked</Btn></div>}
               </div>
             )}
           </div>
@@ -238,7 +269,7 @@ export default function CarrierMasterBlPanel({ shipment, canEdit, onChanged }) {
           {v.form === "PAPER" && (
             <label style={{ ...fieldLabel(), maxWidth: 160 }}>Originals in the set
               <input type="number" min={1} max={9} data-testid="carrier-mbl-originals" defaultValue={v.originalsTotal} key={v.originalsTotal}
-                onBlur={e => Number(e.target.value) !== v.originalsTotal && act("form", () => api.masterBl.setup(shipment.id, { originalsTotal: Number(e.target.value) }))}
+                onBlur={e => Number(e.target.value) !== v.originalsTotal && trackSave(act("form", () => api.masterBl.setup(shipment.id, { originalsTotal: Number(e.target.value) })))}
                 style={{ ...inputStyle(), width: 80, fontFamily: HZ_MONO }} /></label>
           )}
         </div>

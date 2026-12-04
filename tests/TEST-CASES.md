@@ -1619,6 +1619,79 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-134: Parties & Offices and Conditions in Trade Horizon Next (2026-12-04, ARCHITECTURE.md §8.65)
+**Feature:** ShipmentConditionsPage, ShipmentPartiesPage / PartiesOfficesPanel / AdditionalPartiesPanel, NextFacts.jsx; mockup 2DgaCBJh
+**Precondition:** an admin; a complete FCL export Rotterdam → New York (Central MAEU contract, FOB, a VGM service, a customs broker), and its QA copy with no shipper and no Incoterm
+**Steps:**
+1. Open Conditions; click each pill of the nav; click Edit conditions, then Cancel
+2. Open Parties & Offices; read the four parties; click Edit parties, then Cancel
+3. In Offices: read Export and Import; open Inactive offices; click Reassign on the EMO, then Cancel
+4. Open the broken copy's Parties & Offices, then its Conditions
+5. Switch the theme to light and repeat 1 and 2
+
+**Expected Result:**
+- 1: three frames (Terms glowing, Transport document, Cargo and places); the contract tag CENTRAL with its reference and ID, FOB with "Free On Board" and "Under FOB the consignee pays the main carriage."; every empty fact "—"; the dialog is the old one
+- 2: each party with its city and country, the notify party "Same as the consignee", "Incoterm FOB" beside the label
+- 3: the controlling and billing offices on a line; EMO and IMO cards with Manager and Carrier's office, the VGM row with its status; the inactive list with Reactivate; nothing reassigned
+- 4: the shipper tile and the Incoterm fact outlined in red with the reason; the summary links to the other page
+- 5: the same in light, readable, nothing wider than the window
+
+**Status:** PASS (2026-12-04, src/pages/shipments/PartiesConditionsNext.test.jsx 7/7; Edge pass on the CI replica, dark and light)
+
+---
+
+### TC-133: Re-check on open: what no longer passes, at the field (2026-12-04, validation phase 4)
+**Feature:** GET /api/shipments/:id/check (lib/validation/check.js), useShipmentCheck, ShipmentCheckSummary / CheckMark / FieldProblem; ARCHITECTURE.md §8.64
+**Precondition:** an admin; a shipment saved before today's rules: no shipper, no Incoterm, a route whose legs don't meet, a saved sailing arriving before it leaves (made through the QA import, which is exempt)
+**Steps:**
+1. Open its Parties & Offices; click the problem line
+2. Click "Conditions (1 check)"; open Edit; pick FOB; Save
+3. Open Edit again, type a Place of Receipt, Save; Cancel the dialog; click the shipper line
+4. Open Contracts & Schedules
+5. Open Parties & Offices of a complete shipment
+
+**Expected Result:**
+- 1: "This shipment no longer passes 1 check", the shipper card outlined with "The shipper is missing", "Also on other pages: Conditions (1 check) · Contracts & Schedules (2 checks)"; the click focuses the shipper card
+- 2: Conditions opens with the Incoterm row marked and focused; the dialog says "The Incoterm is missing" until FOB is picked; after the save "✓ Saved. Nothing left to fix on this page; 3 on other pages."
+- 3: refused ("has a problem to fix first (a save that fixes one goes through)"); the box says "This change can't be saved yet" and lists the shipper, the route and the sailing, each "FIX IT THERE ›"; the click opens Parties & Offices with the shipper card focused
+- 4: "no longer passes 2 checks"; the route card and the sailing card (naming MAERSK KENSINGTON) marked, the contract card not
+- 5: no box, nothing marked
+
+**Status:** PASS (2026-12-04, automated: cypress/e2e/recheck-on-open.cy.js 5/5, tests/validation-check.test.js 13/13, src/components/shared/ShipmentCheck.test.jsx 8/8)
+
+---
+
+### TC-132: Leaving a page saves first, every way out (2026-12-04, TKT-A5T5YD, validation phase 3)
+**Feature:** the editor registry (src/navigationGuard.js, src/hooks/useUnsavedChanges.js), App.jsx navigate()/onHash/Sign Out/beforeunload; ARCHITECTURE.md §8.64
+**Precondition:** an admin; a shipment with one container and an export VGM service
+**Steps:**
+1. On Cargo, Add Container, type "AB" as the number, then press »; then the browser's Back; then Sign Out
+2. On the VGM page, type in Details, then open another page from the command palette
+3. On the VGM page, type in Details, then Sign Out
+4. On the VGM page, type in Details, then reload the tab; Save Details, then reload again
+5. On Cargo, Add Container and touch nothing, then press »
+6. On the Loading service page, type in a row's notes and press the browser's Back without leaving the field
+7. On Overview, Request Service (Export), pick Customs Clearance, type notes, then press Back
+8. Open New Shipment and change the address (as the command palette does); open it again, type a Booking Reference, change the address again; then Cancel
+9. On the VGM page, type in Details, then stay idle past the timeout
+10. On Cargo, Add Container, type "ZQX12345" as the number, then stay idle past the timeout
+
+**Expected Result:**
+- 1: each time the page stays (the address goes back to Cargo after Back), the form shows its field errors, and "Container form: incomplete or invalid fields: …" says why; the user stays signed in
+- 2: "Notes saved", then the other page opens; the notes are saved
+- 3: the notes are saved, then the sign-in page
+- 4: the browser asks "Leave site?" the first time, not the second
+- 5: the next page opens (nothing typed, nothing to lose)
+- 6: the previous page opens and the notes are saved (the field was blurred and its save waited for)
+- 7: "Export service requested", then the previous page; the request is there with the notes
+- 8: the first time the other page opens (untouched); the second time the page stays, "New shipment: missing required fields: …" says why, and the address goes back to shipments/new; Cancel asks "Discard your changes to this shipment?" and opens the Shipments list
+- 9: the notes are saved, then the sign-in page says "Logged out due to inactivity" (nothing discarded)
+- 10: the sign-in page says "Logged out due to inactivity. Not saved, so discarded: Container form."; the number is in neither the browser's local nor session storage, and no container was added
+
+**Status:** PASS (2026-12-04, automated: cypress/e2e/leave-page-registry.cy.js 10/10, cypress/e2e/shipment-advance-bar.cy.js 3/3, src/navigationGuard.test.jsx 11/11)
+
+---
+
 ### TC-131: The route, sailings, containers, services and documents on every path (2026-12-04, TKT-VP6HMB, phases 2c–2e)
 **Feature:** lib/route-rules.js (`routeVerdict`, handover and carrier problems) on POST/PUT/DELETE …/legs; lib/validation/schedule.js on the schedule routes; the container import's duplicate check; lib/service-types.js `typeProblem`; lib/validation/documents.js on POST …/documents/generate; ARCHITECTURE.md §8.64
 **Precondition:** an admin; a shipment with a pick-up NLAMS → NLRTM, a sea leg NLRTM → USNYC and a delivery USNYC → USCHI; one container MSCU1234565 on it

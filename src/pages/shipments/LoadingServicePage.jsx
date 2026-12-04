@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
+import { trackSave } from "../../navigationGuard";
 import { T, todayIso } from "../../tokens";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -28,9 +30,17 @@ const PLAN_LABEL_BY_TYPE = { Loading: "Loading Plan", Unloading: "Unloading Plan
 // Pickup and Delivery have their own page since 2026-11-20 (HaulageServicePage.jsx, ARCHITECTURE.md §8.56): stops, times
 // per container and the carrier's closing times. This page is Loading and Unloading only.
 
-const LoadingPlanRow = ({ line, canEdit, saving, onSave }) => {
+// onDraft(patch | null): what's typed in the row and not yet saved (the page saves it when it's left without the field
+// losing focus: Back, the command palette; validation phase 3); null once it's being saved or matches what's saved.
+const LoadingPlanRow = ({ line, canEdit, saving, onSave, onDraft }) => {
   const [seq,   setSeq]   = useState(line.sequenceOrder ?? 1);
   const [notes, setNotes] = useState(line.notes || "");
+  const report = (s, n) => {
+    const patch = {};
+    if (String(s) !== String(line.sequenceOrder ?? 1)) patch.sequenceOrder = Math.max(1, parseInt(s, 10) || 1);
+    if (n !== (line.notes || "")) patch.notes = n;
+    onDraft?.(Object.keys(patch).length ? patch : null);
+  };
 
   // Also resyncs whenever the SAVED value itself changes (not just on switching to a
   // different row) — closes a real risk: without this, a clamped/corrected sequence (see
@@ -41,7 +51,8 @@ const LoadingPlanRow = ({ line, canEdit, saving, onSave }) => {
   useEffect(() => {
     setSeq(line.sequenceOrder ?? 1);
     setNotes(line.notes || "");
-  }, [line.containerId, line.sequenceOrder, line.notes]);
+    onDraft?.(null);
+  }, [line.containerId, line.sequenceOrder, line.notes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sequence has no "0th" or negative position in a physical loading/pickup/delivery plan —
   // 1 is the floor. Enforced only on blur/commit, never while typing (onChange below just
@@ -55,6 +66,7 @@ const LoadingPlanRow = ({ line, canEdit, saving, onSave }) => {
       toast.warning("Sequence must be 1 or higher — reset to 1");
       setSeq(clamped);
     }
+    onDraft?.(notes !== (line.notes || "") ? { notes } : null);
     onSave({ sequenceOrder: clamped });
   };
 
@@ -74,14 +86,14 @@ const LoadingPlanRow = ({ line, canEdit, saving, onSave }) => {
       </td>
       <td style={{ padding: "8px 10px", width: 80 }}>
         <input id={`svcplan-row-${line.containerId}-seq`} type="number" min="1" value={seq} disabled={!canEdit}
-          onChange={e => setSeq(e.target.value)}
+          onChange={e => { setSeq(e.target.value); report(e.target.value, notes); }}
           onBlur={commitSequence}
           style={{ ...inputBase, fontFamily: T.body, fontSize: 12, width: "100%" }} />
       </td>
       <td style={{ padding: "8px 10px" }}>
         <input id={`svcplan-row-${line.containerId}-notes`} value={notes} disabled={!canEdit} placeholder="Optional instructions…"
-          onChange={e => setNotes(e.target.value)}
-          onBlur={() => onSave({ notes })}
+          onChange={e => { setNotes(e.target.value); report(seq, e.target.value); }}
+          onBlur={() => { onDraft?.(String(seq) !== String(line.sequenceOrder ?? 1) ? { sequenceOrder: Math.max(1, parseInt(seq, 10) || 1) } : null); onSave({ notes }); }}
           style={{ ...inputBase, fontFamily: T.body, fontSize: 12, width: "100%" }} />
       </td>
       {saving && (
@@ -144,9 +156,30 @@ const LoadingServicePage = ({ shipment, containers = [], side, serviceType = "Lo
         notes: current.notes || "", ...patch,
       });
       setLines(p => p.map(l => l.containerId === containerId ? updated : l));
+      setSavingId(null);
+      return true;
     } catch (e) { toast.error(e.message || "Failed to save loading plan"); }
     setSavingId(null);
+    return false;
   };
+
+  // Leaving the page (validation phase 3): a row's sequence or notes typed and not yet left is saved; a save still on its
+  // way (clicking » or the sidebar blurs the field first) is waited for by the registry (trackSave).
+  const pendingRows = useRef(new Map());   // containerId -> patch
+  const saveLine = (containerId, patch) => trackSave(handleSaveLine(containerId, patch));
+  useUnsavedChanges({
+    id: `${serviceType.toLowerCase()}-plan-${side}`, label: planLabel,
+    enabled: !!service && !!canEdit,
+    isDirty: () => pendingRows.current.size > 0,
+    save: async () => {
+      for (const [containerId, patch] of [...pendingRows.current]) {
+        pendingRows.current.delete(containerId);
+        if (!(await saveLine(containerId, patch))) return { ok: false, shown: true, error: "a row wasn't saved" };
+      }
+      return { ok: true };
+    },
+    reveal: () => revealElement(document.getElementById(`svcplan-row-${[...pendingRows.current.keys()][0] || ""}`)),
+  });
 
   const handleUpload = () => {
     if (!file) return;
@@ -266,8 +299,8 @@ const LoadingServicePage = ({ shipment, containers = [], side, serviceType = "Lo
                 {lines.map(line => (
                   <LoadingPlanRow key={line.containerId} line={line} canEdit={canEdit}
                     saving={savingId === line.containerId}
-                    onSave={patch => handleSaveLine(line.containerId, patch)}
- />
+                    onSave={patch => saveLine(line.containerId, patch)}
+                    onDraft={patch => { if (patch) pendingRows.current.set(line.containerId, patch); else pendingRows.current.delete(line.containerId); }} />
                 ))}
               </tbody>
             </table>

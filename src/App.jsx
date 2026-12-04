@@ -10,6 +10,8 @@ import { api, TOKEN_KEY, ACTIVE_ROLE_KEY, ACTIVE_OFFICE_KEY, shipmentNotFoundMes
 import { restoreSession } from "./utils/sessionRestore";
 import { AuthContext, useAuth } from "./AuthContext";
 import useIdleLogout from "./hooks/useIdleLogout";
+import useShipmentCheck from "./hooks/useShipmentCheck";
+import ShipmentCheckSummary, { refusalFrom } from "./components/shared/ShipmentCheck";
 import {
   SHIPMENT_SECTIONS, SHIPMENT_SECTIONS_AFTER_ACCOUNTING, SHIPMENT_PROMOTED_ROUTES,
   SHIPMENT_SUBPAGES as SHARED_SHIPMENT_SUBPAGES, SHIPMENT_SUBPAGE_HASHES as SHARED_SHIPMENT_SUBPAGE_HASHES,
@@ -21,7 +23,7 @@ import {
   isBespokeServiceType, servicePageKey,
 } from "./shipmentServicePages";
 import { onServicesChanged } from "./servicesBus";
-import { runNavigationGuard, clearNavigationGuard } from "./navigationGuard";
+import { runNavigationGuard, hasUnsavedChanges, unsavedEditors, dropAllEditors } from "./navigationGuard";
 import { buildLoadingPlanHtml } from "./utils/invoiceGenerator";
 import LoadingServicePage from "./pages/shipments/LoadingServicePage";
 import GenericServicePage from "./pages/shipments/GenericServicePage";
@@ -359,6 +361,8 @@ function App() {
   useEffect(() => { if (FINANCIALS_PAGES.includes(page)) setFinancialsNavOpen(true); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const [detailAction, setDetailAction] = useState(null);
   const [user,         setUser]         = useState(null);
+  const userRef = useRef(null); // the signed-in user for listeners set up once (onHash)
+  userRef.current = user;
   const [authLoading,  setAuthLoading]  = useState(true);
   const [changePwOpen,   setChangePwOpen]   = useState(false);
   const [changePwForced, setChangePwForced] = useState(false);
@@ -507,7 +511,13 @@ function App() {
       window.location.hash = "home";
     }
   };
-  const handleLogout = ({ reason } = {}) => {
+  // The sign-in page's notice after an idle sign-out; `discarded`: the editors whose edits couldn't be saved and went with the
+  // page (validation phase 3: nothing is kept on this computer, the user's decision 2026-12-04). Labels only, in memory.
+  const inactivityNotice = (discarded = []) => {
+    const names = [...new Set(discarded.filter(Boolean))];
+    return names.length ? `Logged out due to inactivity. Not saved, so discarded: ${names.join(", ")}.` : "Logged out due to inactivity";
+  };
+  const handleLogout = ({ reason, discarded = [] } = {}) => {
     if (reason === "inactivity") {
       // Captured BEFORE clearing anything — sessionStorage is per-tab (unlike localStorage), so
       // each open tab remembers its own screen independently. cargodesk_logout_reason is the
@@ -515,7 +525,7 @@ function App() {
       // of them show the same accurate banner too, not just the tab that actually noticed.
       sessionStorage.setItem("cargodesk_return_hash", window.location.hash);
       localStorage.setItem("cargodesk_logout_reason", "inactivity");
-      setLogoutNotice("Logged out due to inactivity");
+      setLogoutNotice(inactivityNotice(discarded));
     }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(ACTIVE_ROLE_KEY);
@@ -529,6 +539,21 @@ function App() {
     setPickerOffices([]);
   };
 
+  // Sign Out saves what the page has unsaved first, as leaving a page does (validation phase 3); edits that can't be saved
+  // keep the user signed in, on the page, with the reason.
+  const signOut = async () => {
+    const guardResult = await runNavigationGuard();
+    if (!guardResult.proceed) { if (!guardResult.shown) toast.error(guardResult.error); return; }
+    handleLogout();
+  };
+
+  // Closing or reloading the tab can't wait for a save: the browser's own "Leave site?" warning while anything is unsaved.
+  useEffect(() => {
+    const onBeforeUnload = e => { if (hasUnsavedChanges()) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
   // Idle-timeout auto-logout — multi-tab aware (see src/hooks/useIdleLogout.js). Activity in
   // ANY open tab keeps the whole session alive; when the shared idle threshold is actually
   // crossed, every tab (the one that noticed, and every other one reacting to the resulting
@@ -537,16 +562,21 @@ function App() {
     enabled: !!user,
     timeoutMinutes: Number(appSettings.idleTimeoutMinutes) || 30,
     onIdle: useCallback(({ broadcastOnly } = {}) => {
+      // Edits that pass are saved before the sign-out (validation phase 3), in the tab that noticed while its token is
+      // still there; the sign-out happens either way, and what couldn't be saved is discarded with the page: nothing is
+      // kept on this computer (the user, 2026-12-04). Another tab's token is already gone, so it can't save: its unsaved
+      // edits are discarded too, and its notice names them.
       if (broadcastOnly) {
         // Another tab already cleared the token and set the reason — this tab just needs to
         // capture its own screen and drop its own session state, not repeat the localStorage work.
         sessionStorage.setItem("cargodesk_return_hash", window.location.hash);
-        setLogoutNotice("Logged out due to inactivity");
+        setLogoutNotice(inactivityNotice(unsavedEditors()));
         setUser(null);
         setActiveRole(null);
         setActiveOfficeState(null);
       } else {
-        handleLogout({ reason: "inactivity" });
+        runNavigationGuard({ keepGoing: true }).catch(() => null)
+          .then(r => handleLogout({ reason: "inactivity", discarded: r?.failed || [] }));
       }
     }, []), // eslint-disable-line react-hooks/exhaustive-deps
   });
@@ -575,6 +605,13 @@ function App() {
   }, [user?.id]);
 
   const selectedShipment = shipments.find(s => s.id === selectedId);
+  // Re-check on open (validation phase 4): the open shipment's problems under today's rules, asked on every shipment page
+  // (src/hooks/useShipmentCheck.js); shown under the header and passed to the pages that mark their fields. checkRefusal:
+  // a save of this shipment the rules refused, until the page changes or a save goes through.
+  const shipmentOpen = !!selectedShipment; // a shipment is open (selectedId names one only on its pages)
+  const shipmentCheck = useShipmentCheck(selectedShipment, page, shipmentOpen);
+  const [checkRefusal, setCheckRefusal] = useState(null); // { shipmentId, at }
+  useEffect(() => { setCheckRefusal(null); }, [page, selectedId]);
 
   // Shipment edit-locking (first-come-first-served, whole-shipment) — direct request: two
   // edit-capable users on the same shipment at the same time can produce conflicting writes,
@@ -640,6 +677,7 @@ function App() {
     try {
       const updated = await api.shipments.update(id, form);
       setShipments(p => p.map(s => s.id === id ? { ...s, ...updated } : s));
+      setCheckRefusal(null);
       toast.success("Shipment updated");
       if (updated.screening?.result === "HIT") {
         const parties = (updated.screening.hits || []).map(h => `${h.field}: ${h.value}`).join(", ");
@@ -659,6 +697,9 @@ function App() {
     } catch (e) {
       if (e.code === "ACTIVE_ITEMS") setCancelBlocked({ shipmentId: id, items: e.body?.activeItems || [] });
       else toast.error(e.message);
+      // The rules refused it because the shipment has problems to fix first: the summary under the header lists them, on every
+      // page (validation phase 4). A change refused for a problem it adds clears that list: the toast says what (audit A1).
+      if (e.code === "VALIDATION") setCheckRefusal(refusalFrom(e, id));
       throw e;
     }
   };
@@ -695,40 +736,37 @@ function App() {
     } catch (e) { toast.error(e.message); }
   };
 
-  const formDirtyRef = useRef(false);
   const [formCtrListOpen,  setFormCtrListOpen]  = useState(false);
   const [formCtrModal,     setFormCtrModal]     = useState(null);
   const [newCtrSignal,     setNewCtrSignal]     = useState(0);
 
-  const isFormPage = p => p === "shipment-new" || p === "shipment-edit";
-  const formHash   = (p, id) => p === "shipment-new" ? "shipments/new" : `shipments/${id}/edit`;
-
-  // TKT-OJYO71: a dirty in-page form (e.g. Add/Edit Container on the Cargo page) can
-  // register a navigation guard that auto-validates + auto-saves before letting a
-  // section switch through, rather than silently discarding it — distinct from the
-  // isFormPage/formDirtyRef check right below, which is the older, separate
-  // confirm-then-discard mechanism for the standalone shipment create/edit page.
+  // Leaving a page asks the editor registry first (src/navigationGuard.js; TKT-OJYO71, validation phase 3): every editor
+  // holding unsaved edits, the New/Edit Shipment form included, is validated and saved, or the page stays and says why.
   // Resolves false when it stayed put (the » Advance bar flashes on that), true otherwise.
+  // The address of a page (navigate() writes it; onHash puts it back when leaving is refused).
+  const hashOf = (key, id) =>
+    key === "shipment-new"                         ? "shipments/new"
+    : key === "shipment-edit" && id                ? `shipments/${id}/edit`
+    : SHIPMENT_SUBPAGE_HASHES[key] && id           ? `shipments/${id}/${SHIPMENT_SUBPAGE_HASHES[key]}`
+    : ACCOUNTING_SUBPAGE_HASHES[key] && id         ? `shipments/${id}/accounting/${ACCOUNTING_SUBPAGE_HASHES[key]}`
+    : CARRIER_BOOKING_SUBPAGE_HASHES[key] && id    ? `shipments/${id}/booking/${CARRIER_BOOKING_SUBPAGE_HASHES[key]}`
+    : CUSTOMS_FILING_SUBPAGE_HASHES[key] && id     ? `shipments/${id}/customs-filing/${CUSTOMS_FILING_SUBPAGE_HASHES[key]}`
+    : SERVICE_SUBPAGE_HASHES[key] && id            ? `shipments/${id}/services/${SERVICE_SUBPAGE_HASHES[key]}`
+    : key === "detail" && id                       ? `shipments/${id}`
+    : key;
+  // The address of the page on screen, and the one navigate() (or a refused leave) just wrote, which onHash lets through.
+  const shownHashRef = useRef(window.location.hash.replace("#", "").trim());
+  const ownHashRef = useRef(null);
   const navigate = async (key, id = null) => {
     const guardResult = await runNavigationGuard();
-    if (!guardResult.proceed) { toast.error(guardResult.error); return false; }
-    if (isFormPage(page) && formDirtyRef.current) {
-      if (!window.confirm("You have unsaved changes. Leave and discard them?")) return false;
-    }
-    formDirtyRef.current = false;
+    if (!guardResult.proceed) { if (!guardResult.shown) toast.error(guardResult.error); return false; }
     if (page === "settings" && key !== "settings")
       api.settings.get().then(s => setAppSettings(s)).catch(() => {});
     setPage(key);
     setSelectedId(id);
-    if (key === "shipment-new")                          window.location.hash = "shipments/new";
-    else if (key === "shipment-edit" && id)              window.location.hash = `shipments/${id}/edit`;
-    else if (SHIPMENT_SUBPAGE_HASHES[key] && id)         window.location.hash = `shipments/${id}/${SHIPMENT_SUBPAGE_HASHES[key]}`;
-    else if (ACCOUNTING_SUBPAGE_HASHES[key] && id)       window.location.hash = `shipments/${id}/accounting/${ACCOUNTING_SUBPAGE_HASHES[key]}`;
-    else if (CARRIER_BOOKING_SUBPAGE_HASHES[key] && id)  window.location.hash = `shipments/${id}/booking/${CARRIER_BOOKING_SUBPAGE_HASHES[key]}`;
-    else if (CUSTOMS_FILING_SUBPAGE_HASHES[key] && id)   window.location.hash = `shipments/${id}/customs-filing/${CUSTOMS_FILING_SUBPAGE_HASHES[key]}`;
-    else if (SERVICE_SUBPAGE_HASHES[key] && id)          window.location.hash = `shipments/${id}/services/${SERVICE_SUBPAGE_HASHES[key]}`;
-    else if (key === "detail" && id)                     window.location.hash = `shipments/${id}`;
-    else                                                  window.location.hash = key;
+    const to = hashOf(key, id);
+    shownHashRef.current = to;
+    if (window.location.hash.replace("#", "").trim() !== to) { ownHashRef.current = to; window.location.hash = to; }
     return true;
   };
 
@@ -741,8 +779,7 @@ function App() {
   shipmentGoneRef.current = id => {
     if (!id || id !== selectedId || shipmentGoneHandled.current === id) return;
     shipmentGoneHandled.current = id;
-    clearNavigationGuard();
-    formDirtyRef.current = false;
+    dropAllEditors();
     setShipments(prev => prev.filter(s => s.id !== id));
     toast.error(shipmentNotFoundMessage(id));
     navigate("shipments");
@@ -754,18 +791,31 @@ function App() {
     return () => window.removeEventListener("cargodesk:shipment-gone", h);
   }, []);
 
-  // Browser back/forward
+  // Browser back/forward, the command palette, a link to an address: anything that changes the address without
+  // navigate(). Leaving runs the editor registry like navigate() (validation phase 3): when an editor's edits can't be
+  // saved, the address goes back to the page on screen and the page stays.
   useEffect(() => {
-    const onHash = () => {
+    const onHash = async () => {
       const hash = window.location.hash.replace("#", "").trim();
       if (!hash) return;
-      if (isFormPage(page) && formDirtyRef.current) {
-        if (!window.confirm("You have unsaved changes. Leave and discard them?")) {
-          window.location.hash = formHash(page, selectedId);
+      if (ownHashRef.current === hash) { ownHashRef.current = null; return; }
+      // Always asked when the address leaves a page while signed in: besides the editors with unsaved edits, the field still
+      // in focus may be one that saves when it's left (the registry takes the focus off it). Signed out there's nothing to
+      // save, and the app's own move to #login must not take the focus off the sign-in form's email field.
+      if (userRef.current && hash !== shownHashRef.current) {
+        const guardResult = await runNavigationGuard();
+        if (!guardResult.proceed) {
+          if (!guardResult.shown) toast.error(guardResult.error);
+          if (shownHashRef.current && window.location.hash.replace("#", "").trim() !== shownHashRef.current) {
+            ownHashRef.current = shownHashRef.current;
+            window.location.hash = shownHashRef.current;
+          }
           return;
         }
-        formDirtyRef.current = false;
+        // Saving took a moment: if the address moved on again meanwhile, that later change decides.
+        if (window.location.hash.replace("#", "").trim() !== hash) return;
       }
+      shownHashRef.current = hash;
       const parsed = parseHash(hash);
       setPage(parsed.page);
       setSelectedId(parsed.selectedId);
@@ -1960,7 +2010,7 @@ function App() {
 
                 <Divider />
 
-                <MenuItem icon="🚪" label="Sign Out" onClick={handleLogout} />
+                <MenuItem icon="🚪" label="Sign Out" onClick={signOut} />
               </div>
             )}
           </div>
@@ -2266,6 +2316,11 @@ function App() {
               setShipments(p => p.map(s => s.id === fresh.id ? { ...s, ...fresh } : s));
             }} />
         )}
+        {(page === "detail" || SHIPMENT_SUBPAGE_LABELS[page]) && selectedShipment && isEnabled(page) && (
+          <ShipmentCheckSummary check={shipmentCheck} shipment={selectedShipment} page={page}
+            refusal={checkRefusal?.shipmentId === selectedShipment.id ? checkRefusal : null}
+            onNavigate={key => navigate(key, selectedShipment.id)} />
+        )}
 
         {/* Disabled module fallback */}
         {!isEnabled(page) && (
@@ -2328,9 +2383,9 @@ function App() {
             init={{}}
             containers={containers} containerTypeDefs={containerTypeDefs}
             ctrManagerTrigger={newCtrSignal}
-            onDirtyChange={v => { formDirtyRef.current = v; }}
             onBack={() => navigate("shipments")}
-            onSave={async (form, draftLegs = [], draftContainers = [], selectedSailing = null) => {
+            // { leaving }: saved on the way out (the editor registry): the page goes where the user was going, not to the new shipment.
+            onSave={async (form, draftLegs = [], draftContainers = [], selectedSailing = null, { leaving = false } = {}) => {
               try {
                 const created = await api.shipments.create(form);
                 setShipments(p => [created, ...p]);
@@ -2353,7 +2408,7 @@ function App() {
                 if (selectedSailing) {
                   await api.schedules.save(created.id, { ...selectedSailing, templateId: selectedSailing.scheduleId ?? null }).catch(() => {});
                 }
-                navigate("detail", created.id);
+                if (!leaving) navigate("detail", created.id);
               } catch (e) { toast.error(e.message); throw e; }
             }} />
         )}
@@ -2366,9 +2421,8 @@ function App() {
               mode="edit"
               init={shp}
               containers={containers} containerTypeDefs={containerTypeDefs}
-              onDirtyChange={v => { formDirtyRef.current = v; }}
               onBack={() => navigate("detail", selectedId)}
-              onSave={async (form) => {
+              onSave={async (form, _legs, _containers, _sailing, { leaving = false } = {}) => {
                 try {
                   const updated = await api.shipments.update(shp.id, form);
                   setShipments(p => p.map(s => s.id === shp.id ? { ...s, ...updated } : s));
@@ -2384,7 +2438,7 @@ function App() {
                     toast.warning("Cargo Ready Date is now after ETD — the linked contract and schedule no longer apply and were cleared; shipment flagged Requires Review.");
                   }
                   if (updated.principalNotice) toast.warning(updated.principalNotice.message);
-                  navigate("detail", shp.id);
+                  if (!leaving) navigate("detail", shp.id);
                 } catch (e) {
                   // Same pop-up as handleUpdateShipment: setting Cancelled here is the usual way to cancel.
                   if (e.code === "ACTIVE_ITEMS") setCancelBlocked({ shipmentId: shp.id, items: e.body?.activeItems || [] });
@@ -2419,7 +2473,7 @@ function App() {
         )}
 
         {page === "shipment-conditions" && selectedShipment && (
-          <ShipmentConditionsPage shipment={selectedShipment} onUpdate={handleUpdateShipment} />
+          <ShipmentConditionsPage shipment={selectedShipment} onUpdate={handleUpdateShipment} check={shipmentCheck} />
         )}
 
         {page === "shipment-containers" && selectedShipment && (
@@ -2434,7 +2488,7 @@ function App() {
 
         {page === "shipment-parties" && selectedShipment && (
           <ShipmentPartiesPage
-            shipment={selectedShipment}
+            shipment={selectedShipment} check={shipmentCheck}
             onBack={() => navigate("detail", selectedShipment.id)}
             onUpdate={handleUpdateShipment}
             onShipmentPatched={updated => setShipments(p => p.map(s => s.id === updated.id ? { ...s, ...updated } : s))} />
@@ -2442,7 +2496,7 @@ function App() {
 
         {page === "shipment-schedules" && selectedShipment && (
           <ShipmentSchedulesPage
-            shipment={selectedShipment}
+            shipment={selectedShipment} check={shipmentCheck}
             onGoToBooking={() => navigate("shipment-carrier-booking-details", selectedShipment.id)}
             shipmentTEU={containers.filter(c => c.shipmentId === selectedShipment.id)
               .reduce((sum, c) => sum + teuOf(c.size, c.type, teuDefsMap), 0)}

@@ -273,7 +273,16 @@ unsaved and opens the next item of that tree — the viewer's own tree (no Accou
 service pages only once ordered), read-only and prerequisite-locked pages included; Alt+→ does the same.
 It never skips: after ordering a service on Overview, » goes to the next item, not to the service. A
 save that fails keeps the user on the page with the reason; there is no bar on the last item
-(ARCHITECTURE.md §8.45).
+(ARCHITECTURE.md §8.45). Every other way off a page does the same (validation phase 3, §8.64): the sidebar, the
+browser's Back and Forward, the command palette, Sign Out, and the New/Edit Shipment form's way out; a form nobody
+touched never holds the page, and leaving never does anything final (posting, reversing, issuing, voiding). Closing
+the tab gets the browser's own warning. Signing out after inactivity saves what passes and discards the rest: nothing
+is kept on the computer, and the sign-in page names what was discarded. Opening a shipment page re-checks the saved
+shipment against today's rules (validation phase 4, §8.64): what no longer passes shows at the field that holds it,
+with links to the field and to the other pages that fix the rest; a refused save lists them all. Parties & Offices and
+Conditions are drawn in Trade Horizon Next (§8.65): framed sections with a section nav and one highlighted action (Edit
+parties, Edit conditions); Conditions in Terms, Transport document, and Cargo and places; the parties with where each
+is, the offices with Export and Import side by side.
 **The shipment header** on Contracts & Schedules (for now; every shipment page once the design is approved) always
 shows the Principal, Shipper, Consignee and Incoterm, the container count with a dangerous-goods flag beside it, and
 the port of loading with its ETD and the port of discharge with its ETA. Once the carrier or AIS reports a departure

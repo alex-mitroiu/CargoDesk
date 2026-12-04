@@ -5,6 +5,8 @@ const { sideProblem, typeProblem } = require("../lib/service-types");
 const { MILESTONE_DCSA } = require("../lib/dcsa/codes");
 const scheduleRules = require("../lib/validation/schedule");
 const docRules = require("../lib/validation/documents");
+const shipmentRules = require("../lib/validation/shipment");
+const { shipmentCheck } = require("../lib/validation/check");
 const { routeProblems, routeVerdict, refusal: routeRefusal } = require("../lib/route-rules");
 
 module.exports = function shipmentOpsRoutes(app, ctx) {
@@ -2004,6 +2006,22 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
   app.get("/api/shipments/:id/schedules", auth(), async (req, res) => {
     const rows = await query("SELECT * FROM shipment_schedules WHERE shipment_id=$1 ORDER BY saved_at DESC", [req.params.id]);
     ok(res, await Promise.all(rows.map(mapSchedule)));
+  });
+
+  // Re-check on open (validation phase 4, lib/validation/check.js): today's rules over the saved shipment, its route and its
+  // current sailing (the latest saved; older ones are history). Read-only. A Completed or Cancelled shipment is locked:
+  // nothing on it can be fixed, so it answers no problems.
+  app.get("/api/shipments/:id/check", auth(), async (req, res) => {
+    const [row] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    if (!row) return err(res, "Shipment not found", 404);
+    const checkedAt = new Date().toISOString();
+    if (row.status === "Completed" || row.status === "Cancelled") return ok(res, { shipmentId: row.id, locked: true, checkedAt, problems: [] });
+    const shipment = shipmentRules.fromRow(row);
+    const offices = await shipmentRules.officesOf(query, shipment);
+    const legs = (await query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order ASC, created_at ASC", [row.id])).map(r => ctx.mapShipmentLeg(r));
+    const [latest] = await query("SELECT * FROM shipment_schedules WHERE shipment_id=$1 ORDER BY saved_at DESC LIMIT 1", [row.id]);
+    const sailing = latest ? await mapSchedule(latest) : null;
+    ok(res, { shipmentId: row.id, locked: false, checkedAt, problems: shipmentCheck({ shipment, offices, legs, sailing }) });
   });
 
   app.post("/api/shipments/:id/schedules", shipmentWrite, async (req, res) => {
