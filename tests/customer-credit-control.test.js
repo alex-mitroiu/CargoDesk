@@ -123,7 +123,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("overLimit is false", status0.body.overLimit === false);
 
     console.log("\nScratch shipment with this customer as Principal");
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-11-02",
       principalId: customerId, principalName: "Test Credit Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -300,7 +300,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("parent created", !!parentCust.body.id);
     assert("child linked to parent", childCust.body.parentCustomerId === parentCust.body.id);
 
-    const groupShip = await request("POST", "/api/shipments", {
+    const groupShip = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-11-02",
       principalId: childCust.body.id, principalName: "Test Credit Child Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -328,7 +328,7 @@ async function confirmDoc(shipmentId, docId, token) {
     const heldCust = await request("POST", "/api/customers", {
       companyName: "Test Credit Held Co", creditHold: true, creditHoldReason: "Overdue — test fixture",
     }, token);
-    const heldShip = await request("POST", "/api/shipments", {
+    const heldShip = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-11-02",
       principalId: heldCust.body.id, principalName: "Test Credit Held Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -337,7 +337,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("creation response carries a creditWarning naming the held party", heldShip.body.creditWarning?.onHold?.length === 1, JSON.stringify(heldShip.body.creditWarning));
     assert("creditWarning names the right company/role", heldShip.body.creditWarning.onHold[0].companyName === "Test Credit Held Co" && heldShip.body.creditWarning.onHold[0].role === "Principal");
 
-    const cleanShip = await request("POST", "/api/shipments", {
+    const cleanShip = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-11-02",
       principalId: customerId, principalName: "Test Credit Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -367,7 +367,7 @@ async function confirmDoc(shipmentId, docId, token) {
     // shipmentId, which already picked up a still-valid (grace-window) override from the
     // "Second confirmed invoice" workaround above; credit_overrides is looked up per-shipment,
     // so a fresh one starts genuinely un-approved.
-    const ship2 = await request("POST", "/api/shipments", {
+    const ship2 = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-11-02",
       principalId: customerId, principalName: "Test Credit Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

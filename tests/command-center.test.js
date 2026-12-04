@@ -80,7 +80,7 @@ const today = new Date().toISOString().slice(0, 10);
 
     // ── shipmentA: overdue-summary + stalledMilestone + unconfirmedBooking ─────────────────
     console.log("\nScratch shipment A — all-past-due milestones, never-sent Created booking");
-    const shipA = await request("POST", "/api/shipments", {
+    const shipA = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       contractRef: `CC-TEST-${rand}`, etd: daysAgo(30), eta: daysAgo(20),
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -145,7 +145,7 @@ const today = new Date().toISOString().slice(0, 10);
     const vslRes = await request("POST", "/api/test-tools/ais/simulate-static", { imo, mmsi, name: `CC TEST VESSEL ${rand}` }, token);
     assert("test vessel resolved via AIS static", vslRes.status === 200);
 
-    const shipB = await request("POST", "/api/shipments", {
+    const shipB = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);

@@ -14,6 +14,7 @@
  */
 
 import { ensureOffices } from "../support/offices";
+import { ensureContract } from "../support/contracts";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
@@ -51,9 +52,11 @@ describe("DCSA documents and events screens", () => {
       .then(() => customer(`Van Leeuwen Meubelen ${rand} BV`, "Waalhaven Oostzijde 81", "3087 BM", "Rotterdam", "NL", { email: "logistics@vanleeuwen.example", phone: "+31 10 428 1100" }))
       .then(() => customer(`Hudson Home Imports ${rand} Inc`, "250 Port Jersey Blvd", "07305", "Jersey City", "US"))
       .then(c => api("POST", `/customers/${c.id}/identifiers`, { idType: "LEI", idCode: `5493001KJTIIGC8Y1R${rand.slice(-2)}`, countryIso2: "US" }))
-      .then(() => {
+      // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+      .then(() => ensureContract(api, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" }))
+      .then(central => {
         const [shipper, consignee] = customers;
-        return api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418",
+        return api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418", contractId: central.id,
           etd: day(-2), eta: day(11), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid", masterBlReleaseType: "Original",
           shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
           principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: officeId, imoOfficeId });

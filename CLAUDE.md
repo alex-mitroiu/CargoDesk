@@ -6,7 +6,7 @@ Full-stack freight management app. React 18 + Vite frontend, Express + dual-back
 `lib/db.js`) backend.
 - Path: `C:\Users\alexm\Desktop\Git-CargoDesk\CargoDesk\`
 - GitHub: github.com/alex-mitroiu/CargoDesk (public)
-- Version: **v0.91.19 "Laytime"**
+- Version: **v0.91.20 "Tally"**
 - First-time setup: none (2026-11-22, ARCHITECTURE.md §8.57). The server's first start creates the schema and
   loads the reference data from `data/` itself (`lib/reference-data.js`: ports, carriers, countries + lanes,
   regions, commodities, HS codes, and the mock vessels outside production), then downloads the SMDG terminal
@@ -22,6 +22,9 @@ Full-stack freight management app. React 18 + Vite frontend, Express + dual-back
   say `node:sqlite`, stale since the Postgres migration completed (see "Postgres migration
   progress" — monolith + all 6 microservices fully Postgres-backed)
 - Design tokens: `src/tokens.js` exports mutable `T` object, `applyTheme(isDark)` for dark/light
+- `vite.config.js` sets `root` to the working directory with its drive letter in capitals: on Windows a lower-case `c:…`
+  working directory (a VS Code terminal's) made every `vite build` fail with "[vite:html-inline-proxy] … No matching HTML
+  proxy module found" (2026-12-04; it had passed for an intermittent failure). Keep it.
 - All styling via `style={{ ... }}` using `T.surface`, `T.text`, `T.accent`, `T.border` etc.
 - `puppeteer-core` is a **root** `package.json` dependency even though no code in the monolith
   or `services/document-distribution/` requires it directly — `services/pdf-render/` (own
@@ -258,8 +261,19 @@ lib/
                      carrierIntegrationFor finds no connection and sendViaOffice refuses inside it; importedSendError
   route-rules.js        The route rules the server enforces (2026-11-06, the user's "non-negotiable" rules):
                         routeProblems(legs) → order (PKU, SEA, DEL; MH before CH on a pick-up, CH before MH on a
-                        delivery; at most one CH per side) and dates; refusal(problems) → { error, code: ROUTE_RULES,
-                        problems, help }. Mirrors src/utils/legChain.js; legChain.parity.test.js keeps them equal.
+                        delivery; at most one CH per side), dates, handover (the legs meet) and carrier (a SEA leg with a
+                        vessel or voyage names its carrier; the last two since validation phase 2c, 2026-12-04);
+                        routeVerdict (the save rule on every leg write, DELETE included); refusal(problems, { fixFirst }) →
+                        { error, code: ROUTE_RULES, problems, help }. Mirrors src/utils/legChain.js; legChain.parity.test.js
+                        keeps them equal.
+  validation/shipment.js  The shipment's rules on every path (validation phase 2a, §8.64): shipmentProblems (pure, the
+                        caller looks up the offices with officesOf), saveVerdict (a fix always goes through), refusal (the
+                        400 body), fromRow. One file per record type as the phases go on (lib/validation/<record>.js)
+  validation/schedule.js  A saved sailing's dates (phase 2c, L4): scheduleProblems({ etd, eta, legs }), refusal; the three
+                        schedule save routes (a shipment's sailing, its edit, the Schedule Generator's template)
+  validation/documents.js What a document needs before it is generated (phase 2e, D1): missingDocRequirements = the Documents
+                        page's getMissingDocRequirements (docRequirements.parity.test.js), refusal; checked by POST
+                        …/documents/generate (a templated House B/L skips it, ctx.resolveDocumentTemplate)
   office-resolution.js  EMO/IMO auto-resolution (2026-11-06): resolveManagingOffice({ offices, dept, port,
                      prefer, countryNames }) / resolveManagingOffices({ pol, pod, … }) — an active office of the
                      department at the port, else in its country; a preferred office only breaks a tie; status
@@ -384,6 +398,11 @@ tests/helpers/
                      office, creating a fixed fixture office (FX-FXFIX-SE / FX-FXFIX-SI) only when a
                      department has none. A fresh CI database has NO offices, so any test that
                      creates a shipment must call this rather than hand-rolling an /api/offices lookup
+  fake-clock.cjs     FAKE_CLOCK_OFFSET_DAYS moves "now" for any process it is --require'd into (TKT-WZ9QM1): run the
+                     server and the tests with it on a scratch database to find dates that will run into today
+  contracts.mjs      ensureContract(token, { carrierCode, contractNumber, pol, pod }): the Active contract a test's Central
+                     shipment needs (validation phase 2a), created once per carrier + number and reused; twin in
+                     cypress/support/contracts.js
 cypress/support/
   offices.js         Same ensureOffices() for Cypress specs — a separate implementation because the
                      runners differ (fetch vs cy.request); keep the two behaviorally identical
@@ -1002,6 +1021,8 @@ are fully validated.
 | customs_filings | Simulated AES/EEI (export) + ISF/AMS (import) regulatory filings, UNIQUE(shipmentId, filingType) so both coexist independently — Epic TKT-XW6TQK. `carrier_code`/`vessel_name`/`voyage_number`/`export_date`/`cargo_snapshot` (v0.72.0) — a snapshot of routing + priced cargo captured at Submit time, compared against the shipment's live values to flag a Filed/Accepted filing as stale if either has since changed. `cancelled_at`/`cancelled_by`/`cancel_reason` (2026-10-09): a Filed or Accepted filing can be cancelled with a reason (`POST .../customs-filings/:filingId/cancel`, status `Cancelled`) and reset to Draft from there, like a Rejected one |
 
 ## Key patterns
+- **The shipment's rules are one rule set, on every path (validation phase 2a, 2026-12-04, ARCHITECTURE.md §8.64, epic TKT-H2C02L)**: `lib/validation/shipment.js` `shipmentProblems` is what POST and PUT /api/shipments check; never add a shipment field rule to one path only. Required on every path (the user's answer A): ports, carrier, contract type, a Central shipment's contract, shipper, consignee, principal, Incoterm, commodity, an active SE export office and SI import office; refused (B): ETA before ETD, and cargo ready after ETD on create. **A fix always goes through** (the user, 2026-12-04): `saveVerdict` refuses an edit that adds a problem, or one on a broken shipment that fixes none; Cancelled is never refused. Refusal: 400 `{ code: "VALIDATION", error, problems: [{ field, rule, page, message, added }] }`. Exempt: the QA import (on purpose) and quote conversion (until phase 2b's dialog). Phases 2c–2e (§8.64): every leg write (DELETE too) runs lib/route-rules.js with the same save rule (`routeVerdict`: legs meet, a SEA leg with a vessel names its carrier); saved sailings refuse ETA before ETD (lib/validation/schedule.js); the container import refuses a number already on the shipment; a service type must be in `SERVICE_TYPES`; document generation checks the Documents page's prerequisites (lib/validation/documents.js). Taking a contract off makes the shipment **Pending** (Contracts & Schedules' "Save and remove the contract", the cargo-date guard); BOOKING_WITH_CARRIER covers Pending too. **Tests: every shipment a test creates is complete** (parties, Incoterm, commodity; a Central one gets a real contract from `ensureContract`, tests/helpers/contracts.mjs / cypress/support/contracts.js).
+- **Only a refusal signs out (2026-12-03, the sanity test; ARCHITECTURE.md §8.9)**: the app's check of a stored token (`restoreSession`, `src/utils/sessionRestore.js`) deletes it only when the server refuses the session (`sessionRefused`: a 4xx other than 408/429); no answer or a 5xx keeps it and asks again, behind "Reaching the server…" and then the "Cannot reach the API server" screen. Keep it that way: a new place that clears `cargodesk_token` on an error must check the status first. On the server, `auth()` answers 401 only for the token itself; a failure of its own lookup is 503, never 401 (the app reads 401 as "sign in again").
 - **Completed and Cancelled shipments are locked (TKT-SPXTGR, 2026-10-09)**: `server.js` `shipmentStatusLock` is an `app.param("id"|"shipmentId")` guard that refuses every write to `/api/shipments/:id/<section>` on a Completed/Cancelled shipment with 409 `{code: "SHIPMENT_LOCKED"}`, so a NEW shipment section is locked without touching its route. Open sections are listed once in `LOCK_OPEN_SECTIONS` (cost-lines, credit-override, documents, messages, milestones, container-events, edit-lock, share-token, screen, screening) plus `containers/:id/events` and the carrier's Master B/L panel's `master-bl/custody/steps|undo`, `master-bl/pdf(/check)`, `master-bl/print` (2026-11-12, kept for the record; the rest of `master-bl` stays locked); add a section there only if it must stay writable after close. Routes that reach the shipment through the body or a child id call `ctx.lockedShipmentError(shipmentId)` themselves (`POST /api/containers`, `DELETE /api/schedules/:id`). `PUT /api/shipments/:id` refuses any change, status included (Cancelled is final; Completed can't be left either). Client mirror: `src/utils/shipmentLock.js` `isShipmentLocked`, folded into `canEditShipmentSide` (every side-gated page) and checked by Parties & Offices, Conditions and the header (no Edit action, a "{status} · locked" badge, a banner on Overview).
 - **Cancelling a shipment needs its booking and filings cancelled first (2026-10-09)**: `PUT /api/shipments/:id` with `status: "Cancelled"` is refused with 409 `{code: "ACTIVE_ITEMS", activeItems: [{kind: "booking"|"filing", id, label, status}]}` while the carrier booking is Pending/Confirmed or a customs filing is Filed/Accepted (`activeItemsBlockingCancel`, routes/shipments.js). A Rejected booking doesn't block; the cancellation closes it out. `src/api.js` now puts `.status`/`.code`/`.body` on the thrown Error, and `App.jsx` shows the list in a pop-up (`cancelBlocked`) from both `handleUpdateShipment` and the Edit Shipment form.
 - **Space Exceeded badge counts pending (TKT-4JU8C8, 2026-10-09)**: `recomputeSpaceBadge` measures a shipment not yet confirmed against everything else in its configuration's pool (confirmed + pending, the contract picker's `availableTEU` rule) and a confirmed one against the other confirmed bookings only, so a later pending booking flags itself rather than the shipment already holding confirmed space. Because one shipment now moves its pool-mates' badges, container add/edit/delete/bulk import, quote conversion and booking confirm/cancel/carrier response call `recomputeSpacePool(shipmentId)` (the whole pool), not `recomputeSpaceBadge`.
@@ -1048,6 +1069,7 @@ are fully validated.
 - **Cypress in Edge 158 (2026-11-21)**: Cypress 15.21's own `window:confirm` answer no longer reaches a confirm the page raises, and the open dialog hangs headless Edge for good. A spec that clicks through a `window.confirm` stubs it on the page (`cy.window().then(win => cy.stub(win, "confirm").returns(true))`, as `spot-offers.cy.js`). The multi-spec crash moving to the second spec ("* is not a valid URL", Chrome/Edge 158) was a Cypress bug, fixed in 15.21.2
   (cypress-io/cypress#35195; the repo needs `cypress` ^15.21.2): it is also what turned CI's Cypress job red from run #142 (the
   runner image got Chrome 158), dying after the first spec with no failed test and no screenshot. One run over every spec works again.
+- **A test never fixes a date that lies ahead of today (TKT-WZ9QM1, 2026-12-03)**: once today passes it, the contract it ends is expired by the hourly sweep (`expireStaleContracts`), can't be published and no longer matches. Use `inDays(n)`, a `VALID_TO` of the year after next, or for a scenario written in a future year `scenarioDay("2028-…")` (same ISO week and weekday of a year still ahead; `tests/where-to-book.test.js`). Past dates are fine. tests/TEST-PLAN.md §0 has the rule and how to run the suite with the clock moved forward.
 - **Every test that creates a shipment provisions its own offices (v0.91.5)**: a CI database starts with no offices, and `emoOfficeId`/`imoOfficeId` are required, so call `ensureOffices()` (`tests/helpers/offices.mjs`, `cypress/support/offices.js`) instead of looking one up. CI's backend job sets `LOGIN_RATE_MAX: '1000'` — the 73-file suite exhausts the old 200 cap around file 60; the Cypress job stays at 200.
 - **Office-side write gating (Epic TKT-Z0LB0W, v0.91.7)**: every shipment carries a computed `myOfficeSide` field (`"export"`/`"import"`/`"unrestricted"`, from `officeSideOf` in server.js, relative to the requesting user's own office) — the one thing every write route on a fixed-side page (Schedules, Cargo, Carrier Booking, Shipping Instructions) checks via `blockIfWrongSide` before accepting an edit. `src/utils/officeSide.js`'s `canEditShipmentSide(auth, shipment, side)` is the single client-side mirror every consuming page imports — never reimplement this check locally, that's exactly the "two engines computing the same permission and drifting apart" bug class this codebase has hit before. Container Events, and Cost Lines' own writes, are deliberately NOT side-gated (shared/unrestricted by design); Export/Import Services and Customs Filing gate by the record's own side instead of the page as a whole. `tests/office-side-permissions.test.js` is the regression suite covering all of it.
 - **Charge Defaults (v0.91.8)**: `lib/charge-defaults.js`'s `applyChargeDefaults(shipmentId)`, called once from the top of `GET /api/shipments/:id/cost-lines`. A setup scopes by optional Principal/Movement Type + a Location dimension (Global, or exactly one of Region/Country/Location per side — enforced server-side, and rendered as 3 dedicated fields per side with live mutual-exclusion, never one smart lookup, per direct request: "some people can barely turn on a computer"). Matching picks the most-specific-of-3-groups, ties broken by most-recently-updated; skips any type+charge_code the shipment already has from any source. Region comes from `port_locations.zone_code`, not `countries.region_code` (empty on every seeded country).
@@ -1157,6 +1179,28 @@ are fully validated.
 - **Document system**: `DOC_TYPES` in App.jsx (~line 56: BL01/MB01/CI01/CI02/FR01/FR02/PL01/CO01/CD01/IC01/DG01/OT) — `MB01` (Master Bill of Lading, v0.71.0) is the vessel-operator-to-NVOCC document, a genuinely separate build from `BL01` (NVOCC-to-shipper House B/L), not a mode flag on it — a full document-tracking system with draft/confirmed status per doc type, opened via the "📄 Documents" sidebar button (App.jsx:1484/2382) → `docsOpen` modal, generates HTML docs server-uploaded through `api.documents.upload` (base64 JSON, `shipment_documents` table). (The earlier client-side-jsPDF `DocumentsMenu` component this note used to distinguish from was removed as dead code — it had zero references anywhere in the app.)
 - **Lifecycle-stage stepper precedent**: no dedicated stepper component exists yet; `MilestonePanel` (ShipmentDetailPage.jsx 1593-~1870) is the closest analog — linear progress bar (1734-1738, `width: ${progress}%`) plus per-step state coloring via `milestoneState()`/`stateColor()` (1666-1676: completed/overdue/current/upcoming) driven by `shipment_milestones` rows (`id, label, estimatedDate, note, completedAt, completedBy`, fixed step keys `booking_confirmed, si_submitted, cargo_gated_in, vessel_departed, bl_issued, vessel_arrived, customs_cleared, cargo_released, delivered`). Any new per-container lifecycle/stage UI should reuse this state-coloring pattern rather than inventing a new visual language
 - **Drawer pattern** (MessagesDrawer/EdiMessagesDrawer, ShipmentDetailPage.jsx 954-1578): fixed backdrop + fixed right panel (width 420) with header/close/list/composer; WS-subscribe-while-open with 10s polling fallback (`ws.onerror` → `setInterval(loadRef.current, 10_000)`, cleared on `ws.onclose`/unmount); trigger buttons are adjacent icon buttons in the page header (✉️/📩 messages, 📡 EDI). Reuse this exact shape for any new slide-out panel (e.g. a Tickets drawer)
+
+## Recent changes (v0.91.20 "Tally")
+Validation is constant (epic TKT-H2C02L, ARCHITECTURE.md §8.64): phases 2a and 2c–2e (TKT-VP6HMB), the session check, the stale-dated
+tests and the pre-release audit TKT-90NLYC (A1 fixed, §11). Phase 2b (quote conversion's dialog, the "route changed" banner) waits on
+the mockup https://claude.ai/artifact/664CkMaMuv7Tz3FTRaXJqc; K1 (the charge code list) is the user's decision.
+- **2a, the shipment** — `lib/validation/shipment.js` on POST and PUT /api/shipments: required fields (the user's answer A), ETA not
+  before ETD and cargo ready not after ETD on create (B), the save rule "a fix always goes through", Cancelled never refused. Taking a
+  contract off makes the shipment Pending (Save and remove the contract, the cargo-date guard, the escalation rebook with no record).
+- **2c, the route and sailings** — `lib/route-rules.js` adds handover and carrier and `routeVerdict`; every leg write (DELETE too) runs
+  it; `lib/validation/schedule.js` on the three schedule routes.
+- **2d** — the container import refuses a number already on the shipment; `SERVICE_TYPES` on service create and type change.
+- **2e** — `lib/validation/documents.js` (= getMissingDocRequirements, parity test) on POST …/documents/generate; a templated House
+  B/L skips it (`ctx.resolveDocumentTemplate`).
+- **Audit A1 TKT-OXFS22** — PUT …/schedules/:scheduleId moved the sea legs without the route rules; it runs the save rule now (a call that
+  moves no leg isn't judged). By design, not judged: the carrier's facts (its version, the escalation rebook, AIS, Track & Trace).
+- **The session check** — only a refusal signs out (`src/utils/sessionRestore.js`); `auth()` answers 503 when its own lookup fails.
+- **PDF signing** — `lib/pdf-signing.js` reads the signature by its DER length (one ending in a zero byte was cut short).
+- **Stale dates (TKT-WZ9QM1)** — tests use dates relative to the run day; `tests/helpers/fake-clock.cjs` moves "now" to check.
+- **vite build** — `vite.config.js` sets `root` with an upper-case drive letter: a `c:\…` working directory failed every build.
+- **Tests** — every test shipment is complete (`ensureContract` for Central ones); new `tests/validation-shipment.test.js`,
+  `tests/validation-routes.test.js`, `src/utils/docRequirements.parity.test.js`, `src/utils/sessionRestore.test.js`.
+- Verified on the CI replica's empty databases: backend 152/152 files (and tests/office-side-permissions.test.js, outside the chain, 52/52); Vitest 708/708 in 70 files; Cypress 44/44 specs, 325/325 tests in one Edge run; vite build OK from c:\ and C:\.
 
 ## Recent changes (v0.91.19 "Laytime")
 Release of the user's e47f0c6 (space holds TKT-K1RODK, the shipment-not-found guard, Cypress CI fixes) and 0b418a1 (the carrier

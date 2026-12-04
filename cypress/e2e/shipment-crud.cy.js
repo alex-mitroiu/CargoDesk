@@ -54,7 +54,7 @@ describe("POST /api/shipments", () => {
   });
 
   it("creates a shipment and returns 201", () => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",
@@ -69,7 +69,7 @@ describe("POST /api/shipments", () => {
   });
 
   it("response includes required fields", () => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "SGSIN", pod: "DEHAM",
       carrierCode: "MSCU",
       status: "Active",
@@ -96,7 +96,7 @@ describe("POST /api/shipments", () => {
   });
 
   it("returns 400 when required fields are missing", () => {
-    api("POST", "/shipments", { status: "Active" }).then(res => {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", status: "Active" }).then(res => {
       expect(res.status).to.eq(400);
     });
   });
@@ -110,7 +110,7 @@ describe("GET /api/shipments/:id", () => {
   let shipmentId;
 
   before(() => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "NLRTM",
       carrierCode: "CMDU",
       status: "Active",
@@ -149,7 +149,7 @@ describe("POST /api/containers", () => {
   let containerId;
 
   before(() => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",
@@ -206,7 +206,7 @@ describe("PUT /api/shipments/:id — status change", () => {
   let shipmentId;
 
   before(() => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",
@@ -287,7 +287,7 @@ describe("GET /api/shipments/:id/events — audit log", () => {
 
   before(() => {
     // Create shipment then change its status to generate events
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",
@@ -356,7 +356,7 @@ describe("GET /api/shipments/:id/events — audit log", () => {
   it("returns only the SHIPMENT_CREATED event for a shipment nobody has touched since", () => {
     // Shipment creation itself logs a SHIPMENT_CREATED event (confirmed live) — a fresh,
     // untouched shipment has exactly that one event, never a truly empty array.
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "SGSIN", pod: "AEJEA",
       carrierCode: "MSCU",
       status: "Active",
@@ -381,7 +381,7 @@ describe("GET /api/shipments/:id/events — audit log", () => {
 describe("DELETE /api/shipments/:id", () => {
 
   it("deletes the shipment and returns 200", () => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",
@@ -397,7 +397,7 @@ describe("DELETE /api/shipments/:id", () => {
   });
 
   it("GET after DELETE returns 404", () => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",

@@ -83,7 +83,7 @@ const MH_DEL = { legType: "Delivery", movementType: "Merchant's Haulage", moveme
     const shipper = (await request("POST", "/api/customers", { companyName: `Route Rules Furniture ${stamp} BV` }, token)).body;
     const consignee = (await request("POST", "/api/customers", { companyName: `Route Rules Home ${stamp} Inc` }, token)).body;
     const scratch = async () => {
-      const r = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active",
+      const r = await request("POST", "/api/shipments", { commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active",
         contractType: "SPOT", contractRef: `SPOT-RR-${stamp}`, incoterm: "FOB", etd: SEA.etd, eta: SEA.eta, cargoReadyDate: "2026-12-04",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId, imoOfficeId }, token);

@@ -126,7 +126,7 @@ async function login() {
 
     console.log("\nRoles — derived from a real shipment assignment (Principal), zero role-setting calls made");
     const unflagged = await request("POST", "/api/customers", { companyName: "Test Unflagged Co" }, token);
-    const shipment = await request("POST", "/api/shipments", {
+    const shipment = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "nlrtm", pod: "usnyc", carrierCode: "MAEU", contractType: "SPOT", principalId: customerId,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);

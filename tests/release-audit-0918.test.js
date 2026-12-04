@@ -19,6 +19,7 @@
 
 import http from "node:http";
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 let passed = 0, failed = 0;
 function assert(label, condition, detail = "") {
@@ -57,10 +58,12 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.to
       postalCode: "07094", city: "Secaucus", stateProvince: "NJ", countryIso2: "US", phone: "+1 201 555 0142" }, token)).body;
     if (!shipper?.id || !consignee?.id) throw new Error("scratch customers not created");
     const etd = day(12), eta = day(23);
-    const base = { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-NL-0318",
+    // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+    const central = await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-NL-0318", pol: "NLRTM", pod: "USNYC" });
+    const base = { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-NL-0318", contractId: central.id,
       etd, eta, commodityCode: "9999", serviceType: "Port-to-Port", shipperId: shipper.id, shipperName: shipper.companyName,
       consigneeId: consignee.id, consigneeName: consignee.companyName, emoOfficeId, imoOfficeId };
-    const create = extra => request("POST", "/api/shipments", { ...base, ...extra }, token);
+    const create = extra => request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...base, ...extra }, token);
     const get = async id => (await request("GET", `/api/shipments/${id}`, null, token)).body;
     const freightOf = async id => (await request("GET", `/api/shipments/${id}/payment-terms`, null, token)).body?.categories?.find(c => c.id === "freight")?.term;
 
@@ -73,8 +76,9 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.to
     assert("a new CIF shipment gets Prepaid", cif.body?.freightTerms === "Prepaid", cif.body?.freightTerms);
     const exw = await create({ incoterm: "EXW" });
     assert("EXW gets Collect", exw.body?.freightTerms === "Collect", exw.body?.freightTerms);
+    // No Incoterm is no longer a shipment (validation phase 2a, the user's answer A): refused, so nothing to default.
     const none = await create({ incoterm: "" });
-    assert("no incoterm gets Prepaid", none.body?.freightTerms === "Prepaid", none.body?.freightTerms);
+    assert("no incoterm: refused (400 VALIDATION), it's required", none.status === 400 && none.body?.code === "VALIDATION", JSON.stringify(none.body).slice(0, 200));
 
     // The Conditions page sends the whole record back: the untouched Freight Terms comes back unchanged.
     let s = await get(fob.body.id);

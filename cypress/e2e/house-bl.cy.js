@@ -16,6 +16,7 @@
  */
 
 import { ensureOffices } from "../support/offices";
+import { ensureContract } from "../support/contracts";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
@@ -46,8 +47,10 @@ describe("House B/L screens", () => {
       .then(r => { s.consignee = r.body; created.customers.push(r.body.id); })
       .then(() => api("POST", `/customers/${s.consignee.id}/identifiers`, { idType: "LEI", idCode: `5493001KJTIIGC8Y1R${String(stamp).slice(-2)}`, countryIso2: "US" }))
       .then(() => shipperWaveId && api("POST", `/customers/${s.shipper.id}/identifiers`, { idType: "WAVE", idCode: shipperWaveId, countryIso2: "NL" }))
+      // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+      .then(() => ensureContract(api, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).then(c => { s.contractId = c.id; })
       .then(() => api("POST", "/shipments", {
-        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418",
+        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418", contractId: s.contractId,
         etd: inDays(3), eta: inDays(14), incoterm: "FOB", commodityCode: "9999", cargoReadyDate: inDays(1),
         blReleaseType: releaseType, freightTerms: "Prepaid", vessel: "MAERSK KENSINGTON", voyage: "443W",
         shipperId: s.shipper.id, shipperName: s.shipper.companyName, consigneeId: s.consignee.id, consigneeName: s.consignee.companyName,

@@ -32,7 +32,7 @@ describe("Add Sailing — Catalog-First Search Suite", () => {
     });
 
   const scratchShipment = (pol, pod, carrierCode = "MAEU") =>
-    api("POST", "/shipments", { pol, pod, carrierCode, status: "Active", contractType: "SPOT",
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol, pod, carrierCode, status: "Active", contractType: "SPOT",
       emoOfficeId, imoOfficeId })
       .then(res => { shipmentIds.push(res.body.id); return res.body.id; });
 

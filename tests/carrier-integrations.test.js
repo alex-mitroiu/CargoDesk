@@ -196,7 +196,7 @@ async function main() {
     const adaptersRes = await request("GET", "/api/carrier-integrations/adapters", null, token);
     assert("registered adapters list includes dcsa-bkg-v2", adaptersRes.body?.includes("dcsa-bkg-v2"));
 
-    const shipRes = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-10-01", emoOfficeId: officeA.id, imoOfficeId: defaultImoOfficeId }, token);
+    const shipRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-10-01", emoOfficeId: officeA.id, imoOfficeId: defaultImoOfficeId }, token);
     shipmentId = shipRes.body?.id;
     assert("scratch shipment created", !!shipmentId, JSON.stringify(shipRes.body));
     await addContainer(request, token, shipmentId); // a DCSA booking needs requested equipment
@@ -255,7 +255,7 @@ async function main() {
     const scheduleRes = await request("GET", `/api/schedules/search?pol=ZZTSA&pod=ZZTSB&carrierCode=${carrierCode}&weeks=4`, null, token);
     assert("schedule search uses the active 'schedules' integration ahead of mock fallback", scheduleRes.body?.sailings?.[0]?.vesselName === "MOCK CARRIER VESSEL" && scheduleRes.body?.sailings?.[0]?.source === "live" && scheduleRes.body?.isMock === false);
 
-    const unconfiguredShip = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-10-01", emoOfficeId: officeA.id, imoOfficeId: defaultImoOfficeId }, token);
+    const unconfiguredShip = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-10-01", emoOfficeId: officeA.id, imoOfficeId: defaultImoOfficeId }, token);
     unconfiguredShipmentId = unconfiguredShip.body?.id;
     await addContainer(request, token, unconfiguredShipmentId);
     const unconfiguredSend = await request("POST", `/api/shipments/${unconfiguredShipmentId}/edi-messages/booking-request`, {}, token);
@@ -268,7 +268,7 @@ async function main() {
     let toggleShipmentId = null;
     await request("PUT", "/api/settings", { api_carrier_integrations_enabled: "false" }, token);
     try {
-      const toggleShip = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-10-01", emoOfficeId: officeA.id, imoOfficeId: defaultImoOfficeId }, token);
+      const toggleShip = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418", etd: "2026-10-01", emoOfficeId: officeA.id, imoOfficeId: defaultImoOfficeId }, token);
       toggleShipmentId = toggleShip.body?.id;
       await addContainer(request, token, toggleShipmentId);
       const sendWhileOff = await request("POST", `/api/shipments/${toggleShipmentId}/edi-messages/booking-request`, {}, token);

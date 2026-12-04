@@ -75,7 +75,7 @@ async function login() {
 async function testCreateShipment(token, defaultEmoOfficeId, defaultImoOfficeId) {
   console.log("\nPOST /api/shipments");
 
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "CNSHA", pod: "USNYC",
     carrierCode: "CMDU",
     status: "Active",
@@ -92,7 +92,7 @@ async function testCreateShipment(token, defaultEmoOfficeId, defaultImoOfficeId)
   assert("status matches",           res.body?.status === "Active");
   assert("contractType matches",     res.body?.contractType === "SPOT");
 
-  const missing = await request("POST", "/api/shipments", { status: "Active" }, token);
+  const missing = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", status: "Active" }, token);
   assert("400 for missing required fields", missing.status === 400);
 
   return res.body.id;

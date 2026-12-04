@@ -104,7 +104,7 @@ const CLEAN_NAME = "Test Compliance Clean Co";
     assert("sanctioned-name customer created", !!custHit.body.id);
     assert("clean customer created", !!custClean.body.id);
 
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custClean.body.id, principalName: CLEAN_NAME,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -178,7 +178,7 @@ const CLEAN_NAME = "Test Compliance Clean Co";
 
     console.log("\nCross-reference — a customer-level HIT (discovered independently) immediately propagates to shipments referencing it");
     const custCross = await request("POST", "/api/customers", { companyName: "Test Compliance Cross-Ref Co" }, token);
-    const shipCross = await request("POST", "/api/shipments", {
+    const shipCross = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custCross.body.id, principalName: "Test Compliance Cross-Ref Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

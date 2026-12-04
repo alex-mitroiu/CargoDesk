@@ -84,7 +84,7 @@ async function getDefaultOffices(token) {
 // a quote) unless the test is about having none.
 async function scratchShipment(token, carrierCode, { container = true, contractRef = "SPOT-Q-2026-0418", extra = {} } = {}) {
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode,
     status: "Active", contractType: "SPOT", contractRef, etd: "2026-09-01", emoOfficeId, imoOfficeId, ...extra,
   }, token);
@@ -628,7 +628,7 @@ async function testPayloadContractAndRateSnapshot(token) {
   const contractId = contractCreate.body?.id;
 
   const { emoOfficeId: centralEmoOfficeId, imoOfficeId: centralImoOfficeId } = await getDefaultOffices(token);
-  const centralCreate = await request("POST", "/api/shipments", {
+  const centralCreate = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active",
     contractType: "Central", contractId, contractRef: "TEST-SUPERSEDE-CNTR", etd: "2026-09-01",
     emoOfficeId: centralEmoOfficeId, imoOfficeId: centralImoOfficeId,
@@ -670,13 +670,14 @@ async function testExtendedPayloadFields(token) {
   const barePayload = JSON.parse(bareMessages.body.find(m => m.direction === "out" && m.messageType === "booking_request").parsedPayload);
   assert("vesselImo is null when unset", barePayload.vesselImo === null);
   assert("cargoReadyDate is null when unset", barePayload.cargoReadyDate === null);
-  assert("shipperName is null when unset", barePayload.shipperName === null);
+  // A shipment always has its shipper since validation phase 2a (the user's answer A): the bare one carries the name it was given.
+  assert("shipperName is the shipper's (required on every path now)", barePayload.shipperName === "Rijnmond Export BV", barePayload.shipperName);
   assert("placeOfReceipt is null when unset", barePayload.placeOfReceipt === null);
   await request("DELETE", `/api/shipments/${bareId}`, null, token);
 
   // Fully populated.
   const { emoOfficeId: fullEmoOfficeId, imoOfficeId: fullImoOfficeId } = await getDefaultOffices(token);
-  const fullCreate = await request("POST", "/api/shipments", {
+  const fullCreate = await request("POST", "/api/shipments", { principalName: "Test Shipper Co", incoterm: "CIF",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418",
     etd: "2026-09-01", vesselImo: "9321483", cargoReadyDate: "2026-08-15",
     placeOfReceipt: "Utrecht", placeOfDelivery: "Newark",

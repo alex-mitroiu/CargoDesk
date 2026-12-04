@@ -1,10 +1,15 @@
 # CargoDesk — Architecture Reference
-**Version:** 0.91.19 "Laytime" · **Date:** 2026-12-03
+**Version:** 0.91.20 "Tally" · **Date:** 2026-12-04
 **Audience:** Software architects, senior engineers, technical reviewers
 **See also:** [`DFS.md`](DFS.md) — the Design & Functional Specification (data flow diagrams,
 per-domain functional scope, roles) covers *what* the system does and *how data moves through it*;
 this document covers *how it's built*.
 
+> **2026-12-04 (v0.91.20 "Tally") — release.** §8.64 (validation is constant: the shipment's rules, the route, saved sailings, the
+> container import, service types and documents on the server, phases 2a and 2c–2e of epic TKT-H2C02L), the session check that
+> keeps you signed in through a server restart (§8.9), the stale-dated tests (TKT-WZ9QM1) and the pre-release audit TKT-90NLYC
+> (A1 fixed, logged in §11). Phase 2b (quote conversion's dialog) waits on its mockup.
+>
 > **2026-12-03 (v0.91.19 "Laytime") — release.** §8.59–§8.62 (the carrier booking gap review, the CarrierBooking API Hub with CMA CGM,
 > DCSA Booking 2.0.4's state diagram, carrier connection errors and the archive), written as the work landed, ship with the user's
 > space holds (written up in the new §8.63, with §6 and §14) and the shipment-not-found guard, and the pre-release audit
@@ -288,6 +293,10 @@ NODE_ENV=production node server.js
   ├─ app.use('/api/...')               → REST endpoints
   └─ WebSocketServer on same httpServer
 ```
+
+`vite.config.js` gives Vite its `root` as the working directory with the drive letter in capitals. On Windows a lower-case
+`c:\…` working directory (how a VS Code terminal opens) made every build fail with "[vite:html-inline-proxy] … No matching
+HTML proxy module found" for index.html's inline `<style>`; it was first taken for an intermittent failure (found 2026-12-04).
 
 ### Docker / Compose
 
@@ -620,7 +629,9 @@ routes/gl-export.js               24   GL Export run + batch history (thin; logi
 `ais-listener.js` (its own runtime lifecycle, §12), `mappers.js` (every `map*()` DTO function,
 factored out for reuse across route modules; also exports `ISSUED_BILLING_DOC_SQL`, the one
 definition of an "issued" billing document, §8.29), `pdf-signing.js` (cert lookup + cryptographic
-signing — calls out to the PDF Render service for the actual rendering, §8.1), `mailer.js`,
+signing — calls out to the PDF Render service for the actual rendering, §8.1; `verifySignedPdf` reads the signature
+with `signatureOf`, to the length its DER header states, because `@signpdf`'s `extractSignature` trims a signature
+whose last byte is 0x00, about 1 in 256, and the check then threw: 2026-12-03, TKT-8OAN90; the tests are its only user), `mailer.js`,
 `rateLimit.js` (the `createRateLimiter` factory every route module's rate limiters are built
 from), `shareToken.js`, `dockerSecret.js` (env var / Docker secret file resolution, shared by
 every service-to-service auth check). Added since that list was written: `schema.js` (every
@@ -1465,6 +1476,18 @@ The role hierarchy has grown from 3 roles to 5: `VALID_ROLES = ["admin", "operat
 check. A user can hold multiple roles (`users.roles`, JSON array); `primaryRoleSV()` picks the
 highest-ranked one where a single role is needed. JWT mechanics (8-hour token, `cargodesk_token`
 in `localStorage`, `auth()` middleware) are unchanged.
+
+**Restoring a session when the app opens (2026-12-03, found by the sanity test of the whole app).** A stored token is
+checked with `GET /api/auth/me` on mount, through `restoreSession` (`src/utils/sessionRestore.js`). Only an answer that
+refuses the session signs out (`sessionRefused`: a 4xx other than 408/429 — an expired or revoked token's 401, a gone or
+inactive account's 404). No answer, a 5xx (a 502 from Vite's proxy while the server was busy syncing the screening lists
+at startup was the case found), 408 or 429 keeps the token and asks again after 1, 2, 4 and 8 s behind the loading
+screen ("Reaching the server…"), then every 15 s behind the existing "Cannot reach the API server" screen; the first
+answer that settles it wins, so the app opens by itself, on the address it was opened at, once the server answers. Before,
+ANY failure deleted the token. The server's side of the same rule: `auth()` answers 401 only for the token itself
+(missing, invalid, expired, revoked, account inactive); a failed `token_version` lookup is now 503 "Could not check the
+session", where it used to share the token's catch and answer 401. `api.js` puts `status = 401` on its "Session expired"
+error.
 
 **Idle-timeout auto-logout, multi-tab aware.** After a hardcoded 30 minutes of no user activity
 anywhere, every open tab is logged out and redirected to login. The threshold is deliberately
@@ -5859,6 +5882,102 @@ release (v0.91.19), with the pre-release audit's fix C (TKT-6B9UK4).
 - **Tests:** `tests/space-holds.test.js`, `cypress/e2e/space-holds.cy.js`, `src/utils/spaceHolds.parity.test.js`, the HoldNotice
   Vitest; audit C in `tests/release-audit-0919.test.js`.
 
+### 8.64 Validation is constant: the shipment's rules on every path (2026-12-04, epic TKT-H2C02L, phase 2a TKT-VP6HMB)
+
+The user's rule (2026-11-05): "the validation / re-validation must be a constant throughout the app". An edit runs exactly the
+creation rules, on every path. Plan: `~/.claude/plans/cargodesk-validation-constant.md`; mockup "Fix It Where It's Wrong"
+(approved 2026-11-06); the phase 1 audit "Rules on Every Path" (17 gaps). Phase 2a puts the shipment record's rules on the
+server, in one place.
+
+- **`lib/validation/shipment.js`** (pure): `shipmentProblems(record, { mode, offices })` →
+  `[{ field, rule, page, message }]`. The rules:
+  - the ports, the carrier and the contract type are present;
+  - a Central shipment has its contract;
+  - the shipper, consignee and principal are present (an id or a name);
+  - the Incoterm and the commodity are present;
+  - the EMO is an active SE office and the IMO an active SI office;
+  - the ETA is not before the ETD;
+  - on create only, the cargo is ready no later than the ETD. An edit keeps its older reaction: it unlinks the booked
+    schedule and contract.
+
+  `page` names the shipment page that holds the field (Contracts & Schedules, Parties & Offices, Conditions). The value
+  lists (contract type, status, B/L release types) are still checked in the route, as they already were on both paths.
+- **The user's answers.**
+  - **A (2026-12-03): required on every path.** The fields the New Shipment form requires are required everywhere.
+  - **B (2026-12-03): the dates are refused.**
+  - **The save rule (2026-12-04): a fix always goes through.** A new shipment must have no problems. On an edit,
+    `saveVerdict(before, after)` refuses a save that adds a problem, or one on a shipment with problems that fixes none of
+    them. Problems are keyed by field and rule. So an unrelated edit on a broken shipment waits until it is fixed, but every
+    fix is accepted, one page at a time.
+  - **Why not "a problem anywhere blocks every save"** (the mockup's first choice): 455 of the user's 492 open shipments fail
+    A, and 185 of them have gaps on two pages. Under that rule each page's fix would be refused because of the other page's
+    gap, so those 185 could never be saved again.
+- **The answer to a refused save** is 400, the same shape as the route rules' refusal:
+  `{ code: "VALIDATION", error, problems: [{ field, rule, page, message, added }] }`. The plan said 422; 400 is what every
+  other refusal here uses. `error` is one readable sentence, which the screens show as they show any refusal; the errors at
+  the field come in phases 3–4.
+- **The paths.**
+  - `POST /api/shipments`: all of the rules.
+  - `PUT /api/shipments/:id`: the save rule, judged on what the caller sent, before the cargo-date guard reacts and before
+    anything is written. Cancelling is never refused, because it retires a shipment, broken or not.
+  - **Exempt on purpose:** the QA import (`lib/shipment-transfer.js`) is a faithful copy of another system's shipment and
+    sends nothing.
+  - **Exempt until phase 2b:** quote conversion (`routes/quotes.js`). An Accepted quote can't be edited, so refusing would
+    strand it; phase 2b adds a dialog that asks for what the quote lacks (mockup first).
+  - **Taking a contract off makes the shipment Pending** (the user, 2026-12-04: clear the contract, drop the allocation;
+    Pending is my addition, so the save adds no problem). Pending is the existing "no contract decided" state, and the card
+    reads "No contract yet". Contracts & Schedules' "Save and remove the contract" sends Pending, and the cargo-date guard's
+    unlink makes a Central shipment Pending too. `BOOKING_WITH_CARRIER` (a booking the carrier holds keeps its contract)
+    covers Pending as well as Central. A banner saying the route changed and the contract no longer matches waits for a
+    mockup. A save that keeps the shipment Central without a contract is refused.
+- **Tests.**
+  - `tests/validation-shipment.test.js` runs each rule on create and edit, and the fix-one-page-at-a-time flow on an
+    imported copy with no consignee and no commodity.
+  - Every test and Cypress spec that creates shipments now sends complete data (a codemod added the missing parties, CIF
+    and FAK 9999).
+  - A Central test shipment gets a real contract from `ensureContract` (`tests/helpers/contracts.mjs`,
+    `cypress/support/contracts.js`). It reuses one Active contract per carrier and number, with the number the test typed
+    before, so the booking request's serviceContractReference is unchanged.
+- **Phase 2c, the route and saved sailings (2026-12-04).**
+  - **Two more route rules.** `lib/route-rules.js` now also checks that the legs meet (the browser's "handover" rule:
+    each leg starts where the one before it ended, compared by code and location type, a GPS point by its coordinates;
+    `src/utils/legChain.parity.test.js` now compares that kind too). It also checks that a SEA leg naming a vessel or
+    voyage names its carrier (L1, the server's own rule).
+  - **The save rule on every leg write.** POST, PUT of the whole route, PUT of one leg and, new, DELETE (removing a
+    middle leg opens a gap) go through `routeVerdict`. A write is refused (400 `ROUTE_RULES`) when it adds a problem, or
+    when the route already had problems and it fixes none ("The route has problems to fix first"). Problems are keyed
+    by kind and leg id, so renumbering doesn't make an old problem new.
+  - **None of the user's 118 open routes breaks any of these** (measured 2026-12-04).
+  - **Saved sailings (L4):** `lib/validation/schedule.js` `scheduleProblems` refuses an ETA before the ETD, the
+    sailing's own or a leg's. It runs on POST/PUT `/api/shipments/:id/schedules` and on the Schedule Generator's POST
+    `/api/schedules`. A carrier's own schedules (OVS, AIS) don't pass through it.
+  - **The escalation rebook.** A new carrier with only a contract number, and no contract record, makes the shipment
+    Pending rather than Central. The number stays its reference, which the booking request sends.
+  - **Editing a saved sailing** (PUT `/api/shipments/:id/schedules/:scheduleId`) moves the sea legs too: the first takes
+    the vessel, voyage, ETD and carrier, the last the ETA. Since the pre-release audit (2026-12-04, A1) it runs the same
+    save rule on the route that results, so a sailing moved to leave before the pick-up arrives is refused (400
+    `ROUTE_RULES`). A call that moves no leg isn't judged: Contracts & Schedules saves the legs first and then the sailing
+    with the same values, and the legs' own save was judged.
+  - **Not judged, on purpose: the carrier's facts.** Accepting the carrier's version, the escalation's rebook to an
+    alternative sailing, and actual times from AIS or Track & Trace write the legs as the carrier has them. If the
+    carrier's plan leaves a gap, the route shows it on Contracts & Schedules, where a fix always saves.
+- **Phase 2d, imports and lists.**
+  - **The container import** (preview and commit) refuses a number already on the shipment (C2, compared in
+    capitals), as adding one by hand does.
+  - **A service's type must be one of the catalog** (`lib/service-types.js` `SERVICE_TYPES`, equal to the screens' list
+    by its parity test), on create and on a type change (K2). An older row of the retired Haulage type keeps its other
+    edits.
+  - **Not done: K1 (a cost line's charge code).** Charge codes are free text from several sources: the cost form's 8
+    names, the names contract rates map to, Automated Charge Codes and carrier invoices. Which list is "the list" is the
+    user's decision.
+- **Phase 2e, documents (D1).** `lib/validation/documents.js` `missingDocRequirements` holds the Documents page's
+  rules, kept equal by `src/utils/docRequirements.parity.test.js`. POST `/api/shipments/:id/documents/generate` checks
+  them against what the shipment holds now and answers 400 `VALIDATION` naming what is missing. A House B/L laid out by
+  a document template skips them, as on the page; the lookup is `ctx.resolveDocumentTemplate`, shared with the resolve
+  route.
+- **Still to come in phase 2:** 2b, quote conversion's dialog and the "route changed" banner (mockup
+  https://claude.ai/artifact/664CkMaMuv7Tz3FTRaXJqc, awaiting approval); K1.
+
 ## 9. Data Flow Diagrams
 
 The four diagrams in this section (shipment creation with auto-screening; contract recalculation;
@@ -5961,6 +6080,17 @@ later file. Two rules keep it honest:
   earlier 200 was sized for 29 files and ran out around file 60 of 73. The Cypress job stays at 200
   because its 26 specs fit under it. A new test file adds a handful of logins, so revisit the number
   if the file count roughly doubles again.
+- **No fixed date may lie ahead of today (TKT-WZ9QM1, 2026-12-03).** A fixed future date rots: once today
+  passes it, a contract it ends is flipped to Expired by `expireStaleContracts`, can't be published
+  ("Valid To is already in the past") and no longer matches; a statement filter ending there drops
+  every line dated today. A fixed past date is harmless. Tests work future dates out when they run:
+  `inDays(n)`, a `VALID_TO` of the year after next, or `scenarioDay("2028-…")` for a scenario written
+  in a future year (the same ISO week and weekday of a year still ahead, so weekly space and week
+  numbers stay as written). Found by running the whole suite with the clock moved forward
+  (`tests/helpers/fake-clock.cjs`, `FAKE_CLOCK_OFFSET_DAYS`, loaded into the server, the services and
+  the tests): at +400 days 3 files failed, at +1,600 days 2 more; all 5 fixed. 13 more files and specs had their
+  whole scenario or contract validity fixed in 2027–2030; they were changed the same way before their dates came
+  (7 backend files then passed at +1,600 days; the 6 Cypress specs were changed by reading them).
 
 A faithful local reproduction of CI needs a database with no `pgdata/` (never wipe the real one):
 clone the repo to a scratch directory, overlay the working-tree changes, junction `node_modules`,
@@ -6128,6 +6258,8 @@ continues; don't rewrite history once an item's checked.
 | 2026-11-13 | **Pre-release audit of the incoterm principal rule (TKT-E1GOI6)**: the latest addition in 85fbff4 (§8.51): the principal following the incoterm on create, save and quote conversion, the parties on the History, the invoice's Bill To. Method: every reader of the principal (screening, credit, Where to book and the steering verdict, space and contract matching, invoices and credit notes, statements, carrier messages), every path that writes it (form, Conditions, Parties, API, quote conversion, QA import), the History field list's other users; live probe (scratchpad audit-0914-incoterm-probe.mjs). The QA export/import in the same commit was verified, not audited. | **5 findings (2 medium, 3 low); all fixed the same day, §8.51** | D1 TKT-XXZSOF a principal moved by the incoterm kept the old principal's named-account contract and space, its steering verdict still on the old principal's line, no warning (SHP-ISA729: FOB → CIF on the Conditions page); D2 TKT-DV6AUG a credit/debit note addressed (Bill To and VAT number) to the principal now, not the party its invoice billed; D3 TKT-2LDA6I the History reason never written for edits made in the app (the screens send the moved principal, the server took it as chosen); D4 TKT-DWCMLA the Bill To box printed CargoDesk wording ("the shipment's principal") on the customer's document; D5 TKT-XH02PJ a principal given by name only replaced by the implied party (API only; none in the user's 1,856 shipments). Checked clean: only the shipment save walks `TRACKED_FIELDS`; screening re-runs on the moved principal; a locked shipment refuses the save before the rule runs; no carrier message carries the principal; quote conversion keeps the quote's customer as shipper (an FOB quote billed the consignee before too). **Fixed:** D1 the verdict is judged again on any principal change and the save returns `principalNotice` (a warning toast); D2 `shipmentBilledAs`; D3 the reason is recorded when the principal sent is the rule's; D4 the name only; D5 a name-only principal is the caller's (both copies of the rule). Tests: incoterm-principal (20), Vitest invoiceGenerator (21), incotermPrincipal parity (10). |
 | 2026-11-21 | **Audit of haulage stops, Facilities and the carrier's door (TKT-YQQWJR)**, before their commit: everything since TKT-CJNFID: the carrier's haulage at a door in the DCSA booking (§8.55) and haulage stops, Master Data → Facilities and the trucker's plan (§8.56). Method: the new routes read for scope, side, role and status lock; every writer of the Trucker party and the service vendor; what a deleted shipment, service or container leaves behind; the QA export; inputs the screens never send; live checks on the CI replica with scratch offices, users and shipments (scratchpad audit-haulage.mjs). | **6 findings (2 medium, 4 low; A4 and A6 predate this work); all fixed the same day ("fix the issues, create the commit and then run all the tests")** | A1 TKT-X0EXIJ a trucker typed as free text left the old Trucker party in place (the plan to one company, the party and Send's list to another); A2 TKT-4T44HU cancelling or removing the Pickup/Delivery service left its Trucker party; A3 TKT-KPKDVX the QA export/import dropped the haulage stops and their times; A4 TKT-KBV6M6 deleting a shipment left its services, plan lines and haulage records (and now stops), readable by the old id (the user's database: 369 such Pickup/Delivery services); A5 TKT-ENR040 a container whose own stops were all removed had no way back to the shared stops on the page; A6 TKT-8IB8HX the API let a Pickup move to the Import side (and Delivery to Export). Checked clean: viewer and wrong-side refusals (403), an unrelated office's user (404), another shipment's service, another service's stop and another shipment's container (404), read-only GETs (the AI assistant's mode), only an admin imports the SMDG list, a Completed shipment refuses stops and times (409), a service type changed and back keeps its stops, SMDG codes safe as ids. **Fixed:** A1 a vendor that isn't a customer clears the party, the page says so; A2 `releaseTruckerParty` on cancel and remove (only while it's still that vendor and no other live service has it); A3 `haulage_stops` and `haulage_stop_times` in the QA PARTS; A4 the shipment delete removes its services, plan lines and haulage records (stops cascade), a service delete its plan lines and records, and a missing shipment's services, plan and stops answer 404 (the orphans already in the database are left, not deleted); A5 "Use the shared stops" on the own-stops block's header; A6 `lib/service-types.js` (= the screens' SERVICE_TYPE_SIDES, parity test) refuses a side the type doesn't allow on POST and PATCH. Tests: haulage-stops (A1–A4, A6), Vitest HaulageServicePage (A5, A1), shipmentServicePages parity. |
 | 2026-12-03 | **Pre-release audit of 0.91.19 (TKT-7BDUTC)**: everything since v0.91.18 (the user's e47f0c6: space holds TKT-K1RODK, the shipment-not-found guard; 0b418a1: the carrier booking gap review §8.59/§8.61, the CarrierBooking API Hub with CMA CGM §8.60, carrier connection errors and the archive §8.62). Method: the diff read path by path against every other reader and writer of the same data (each carrier call against `ctx.carrierConnections`, each sending route against the imported-shipment guard, each place that reads a booking's status for space, the connection save against where its secrets go, the archive's move against failures still recurring); live checks on the CI replica (`tests/release-audit-0919.test.js`). | **4 findings (2 medium, 2 low); all fixed the same day** | B TKT-N5L146 a connection's changed base URL or token URL kept the stored credential, API key or client secret, so it went to the new address (an operator could point a connection at an address of theirs) → entered again; C TKT-6B9UK4 a booking request whose send failed counted as sent, so its hold never ended, and a failed send took released space back → not sent for holds, `retake` after the send; A TKT-VD7QO9 withdrawing an amendment gave no cause code or reference and left the connection's health alone, and an imported copy got "No active booking integration" → reports like the others, IMPORTED_SHIPMENT; D TKT-JR5KTC the archive aged a failure by its first occurrence, so one still recurring could leave the live table → by its last try. **Sound:** every new per-shipment route behind the scope guard, the status lock and a role; secrets never returned; the archive has no delete path; the screen and the log line share the reference. **Noted, not changed (low):** a carrier change cancels a CMA booking without reporting to the connection's health; `GET /api/carrier-connection-health` is open to every signed-in user; `consecutive_failures` is counted read-then-write; the health check reads a 404 as reached; a status poll's success settles update failures in the booking area (by design); `GET /api/test-tools/cma-sim/bookings` isn't scope-filtered (Test Tools). The full run also found `tests/contract-improvements.test.js` out of date (a contract ending 2027-01-01 before today + 30 days) → relative; TKT-WZ9QM1 for the other files mixing fixed dates with today. Tests: tests/release-audit-0919.test.js, CarrierApiScreens.test.jsx, spaceHolds.parity.test.js. |
+| 2026-12-03 | **Sanity test of the whole app (TKT-NCBN8G)** (the user's request, after v0.91.19): the CI replica on a COPY of the user's databases (mail, carrier connections and AIS switched off in the copy), the full stack as `npm run dev` starts it, every page opened in headless Edge — 86 distinct pages: every top-level and Master Data page, all 18 pages of a booked shipment, Pickup/Loading/VGM/Unloading on shipments that have them — with page errors, console errors, failed API calls, blank screens and screenshots recorded. | **No page crashed or came up blank. Two findings, both fixed (In Testing).** | **(1) Opening or reloading the app could sign the user out while the server was briefly unavailable** (there since v0.19.0, TKT-N1JSCF): `App.jsx` deleted the stored token on ANY failure of `GET /api/auth/me`; reproduced by a 502 from Vite's proxy while the screening lists synced at startup. Fixed: only a refusal signs out; otherwise the app retries and shows the existing "Cannot reach the API server" screen, then opens by itself (§8.9). The server's `auth()` also answered 401 when its own `token_version` lookup failed; now 503. **(2) `/favicon.ico` 404** on every page (TKT-BW4XON): `index.html` had no icon; now the app's anchor mark in the accent colour, inline. Found alongside: `src/App.test.jsx` let Home's weather card call open-meteo.com for real and failed now and then when the answer came after teardown (1 run in 3); the file now stubs `fetch`. Verified: `src/utils/sessionRestore.test.js` + four new `App.test.jsx` cases; in Edge on the replica, the server stopped and the page reloaded ("Reaching the server…" at 0.9 s, the error screen at 16 s, token and address kept, the app back on its own 13 s after the restart; a refused token still signs out). |
+| 2026-12-04 | **Pre-release audit of 0.91.20 (TKT-90NLYC)** (the user: "perform the audit automatically"): everything since v0.91.19 (the session check, the PDF signature read by its DER length, the stale-dated tests TKT-WZ9QM1, validation phases 2a and 2c–2e of TKT-H2C02L, §8.64), read path by path against every other writer of the same data: every INSERT/UPDATE/DELETE of shipment_legs, shipment_services and containers; every screen that calls POST …/documents/generate and the data it passes to the prerequisite check; the order of each new check against the writes after it. | **One finding, fixed (In Testing).** Verified on the CI replica: backend 152/152 files, Vitest 708/708, Cypress 44/44 (325/325) in Edge. | **A1 TKT-OXFS22**: PUT `/api/shipments/:id/schedules/:scheduleId` wrote the sea legs' vessel, voyage, dates and carrier directly, so a sailing moved to leave before the pick-up arrived saved; it now runs the leg routes' save rule (400 `ROUTE_RULES`), and a call that moves no leg isn't judged (Contracts & Schedules saves the legs first). Noted, by design: the carrier's facts write legs without the rules (its version, the escalation rebook, AIS, Track & Trace); quote conversion is exempt until 2b; the template resolve route sits behind the global `/api` sign-in. Found while verifying: `vite build` failed every time from a lower-case `c:` working directory (taken for an intermittent failure, TKT-BW4XON); `vite.config.js` sets `root` with the drive letter in capitals. |
 | 2026-11-24 | **Pre-release audit of 0.91.18 (TKT-T3QZ6Z)**: everything since v0.91.17 (§8.58: the booking request's six points TKT-JV1SF2 with the transport document and loading, D1 TKT-ML3GRC, the House B/L panel's screens 1–4, the SMDG leading-zeros warning). Method: the diff read path by path against every reader of the same data (each `termsOf` caller, each Freight Terms reader, the booking send and update, remote customer mode, the House B/L statement, the facilities import); live checks on the CI replica (an untouched FOB booked, a refused DG send, a Completed shipment, an off-list Freight Terms); the user's database read for the Freight Terms in use. | **5 findings (1 medium, 4 low); all fixed the same day** | A TKT-TY4AOH Freight Terms defaulted to Prepaid, so with D1 an untouched FOB booked freight Prepaid → follows the Incoterm until picked (the user: "Follow the Incoterm"); B TKT-FXZUWR a refused send saved the payment terms (pre-existing since v0.91.15) → saved only after every check; C TKT-W29BNX a locked shipment's cards offered a save → read-only; D TKT-UKAFDT any Freight Terms text accepted, readers disagreed → three values, one reader; E TKT-EYDOU0 the transport document said "sent with the booking" after it went → "goes with the next update". **Sound:** party details in remote customer mode; no key collisions in the booking body; clauses cleared when none are sent; the new route scope-, side- and lock-guarded, validated, logged. Tests: tests/release-audit-0918.test.js, paymentTerms.parity.test.js, TransportDocumentCard.test.jsx. |
 | 2026-11-22 | **Pre-release audit of the first-start reference data (TKT-QXISZ8)**, before 0.91.17: everything since v0.91.16 (§8.57: lib/reference-data.js, the SMDG first-start download, GET /api/reference-data, npm run seed / setup, CI without a seed step, the Dockerfile, the MDM Service's seed file). Method: the new code read against everything touching the same tables (Reset Demo Data, mdm_source=remote, the startup chain and port caches, Docker, the documents and page that show facility data); live checks on the CI replica (a real reset, restarts, production mode, a tampered database) and on a copy of the user's database. | **4 findings (1 medium, 2 low, 1 kept and documented) + the Excel-dates bug; all fixed the same day** | R1 TKT-N0KINO Reset Demo Data wiped facilities, hs_codes and reference_data_loads (SMDG gone for good, deleted rows back on the next start) → preserved; R2 TKT-LR6UIL one failing dataset stopped the rest → each on its own; R3 TKT-39M0YA a failed History line read as a failed download → separate; R4 TKT-E4KE62 an upgraded install adds every missing file row once → documented; TKT-5OGR56 a spreadsheet re-save of the SMDG list lost its dates → read by the file's own order. **Sound:** /api/reference-data admin-only; the download URL fixed; facility data escaped in PU01/DL01, websites never links; concurrent starts on one Postgres safe; the uploaded CSV kept out of Docker builds. Pre-existing: a reset also wipes 20 Master Data-like tables; the user, 2026-11-23: "count them as demo, predefined data" (wiped by design). Tests: tests/reference-data.test.js, tests/admin-reset.test.js, tests/haulage-stops.test.js. |
 | 2026-11-18 | **Audit of the Carrier Booking folds (TKT-CJNFID)**, before their commit (§8.54). Method: the diff read path by path (the Next pages list, FoldSection/useFolds, the Details page, PaymentTermsCard, payable-at); the booking send in each state (Created, Pending, sent but not received, Confirmed, cancellation requested, Rejected, Cancelled); the payment terms before and after they are saved; the folds' accessibility; a real-browser pass on a copy of the user's database; and, at the user's question, the whole DCSA booking request against the Booking 2.0 spec. | **6 findings (1 high, 2 medium, 3 low): 5 fixed, D1 waits on a decision; the request review became story TKT-JV1SF2** | B1 TKT-KQYQU3 a booking request the carrier never received couldn't be sent again (409 "already pending", Send disabled; Review said to resend from Details), since 2026-10-09; B2 TKT-3G1MVU a refused request was announced as "Booking request sent"; D1 TKT-ML3GRC before the payment terms are saved, the booking card's Freight Terms and the freight row can disagree and sending applies the Incoterm's (since v0.91.15); B3 TKT-2ADXRB a folded section's aria-controls named a removed element; B4 TKT-39XAWL "In the booking request" looked like the whole request; B5 TKT-L7ESEV a requested cancellation read as plain Confirmed on Details. Checked clean: fold memory per user id, folds after a reload, a pill opens its section, Costs and charges from a folded section, the same payable-at in the booking, the SI and the preview, the header and » pill on both tabs. **Fixed:** B1 the server resends a `send_failed` request, Details offers Send ("Not received by <carrier>"); B2 the carrier's error in a red toast; B3 the body hidden, not removed; B4 "Payment terms in the booking request" and where the whole request is; B5 "Confirmed by <carrier> · cancellation requested". Tests: dcsa-lifecycle (resend, 409 once received), Vitest Details 6, FoldSection 3, PaymentTerms 7; Cypress folds + booking lifecycle/negative 12/12. |

@@ -35,6 +35,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { addContainer } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, errorsText } = require("../lib/dcsa/validate.js");
@@ -62,6 +63,8 @@ function request(method, path, body, token, headers = {}) {
 }
 const parse = v => { try { return typeof v === "string" ? JSON.parse(v) : v; } catch { return null; } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Dates worked out today: a fixed future date runs into today (TKT-WZ9QM1).
+const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
 (async () => {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -152,7 +155,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     };
     const shipper = await customer(`Ceramicas del Llobregat ${rand} SA`, "Carrer de la Botanica 112", "08908", "L'Hospitalet de Llobregat", "ES");
     const consignee = await customer(`Hudson Tile Distributors ${rand} Inc`, "250 Port Jersey Blvd", "07305", "Jersey City", "US");
-    const s = await request("POST", "/api/shipments", { pol: "ESBCN", pod: "USNYC", carrierCode: CARRIER, status: "Active", contractType: "Central",
+    const s = await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: CARRIER, contractNumber: "HLAG-SC-2026-ES-0412", pol: "ESBCN", pod: "USNYC" })).id, pol: "ESBCN", pod: "USNYC", carrierCode: CARRIER, status: "Active", contractType: "Central",
       contractRef: "HLAG-SC-2026-ES-0412", incoterm: "CIF", freightTerms: "Prepaid", etd: "2026-12-04", eta: "2026-12-18", commodityCode: "9999",
       shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: exportOffice.id, imoOfficeId }, token);
@@ -234,8 +237,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const link2 = await request("POST", "/api/linked-ports", { primaryUnlocode: "ESVLC", linkedUnlocode: "USNYC" }, token);
     cleanup.links = [link1.body?.id, link2.body?.id];
     assert("(setup) ESVLC is linked to NLRTM and USNYC, each with its own office of the carrier", link1.status === 201 && link2.status === 201, JSON.stringify([link1.body, link2.body]));
-    const amb = await request("POST", "/api/shipments", { pol: "ESVLC", pod: "SGSIN", carrierCode: CARRIER2, status: "Active", contractType: "Central",
-      contractRef: "LINE-SC-2026-0098", incoterm: "FOB", freightTerms: "Collect", etd: "2026-12-08", eta: "2027-01-02", commodityCode: "9999",
+    const amb = await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: CARRIER2, contractNumber: "LINE-SC-2026-0098", pol: "ESVLC", pod: "SGSIN" })).id, pol: "ESVLC", pod: "SGSIN", carrierCode: CARRIER2, status: "Active", contractType: "Central",
+      contractRef: "LINE-SC-2026-0098", incoterm: "FOB", freightTerms: "Collect", etd: inDays(5), eta: inDays(30), commodityCode: "9999",
       shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       principalId: consignee.id, principalName: consignee.companyName, emoOfficeId: exportOffice.id, imoOfficeId }, token);
     if (amb.body?.id) { cleanup.shipments.push(amb.body.id); await addContainer(request, token, amb.body.id); }

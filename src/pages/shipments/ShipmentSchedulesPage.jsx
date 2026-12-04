@@ -560,11 +560,13 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
 
     // The contract that no longer fits comes off (confirmed in the dialog): after the route (a refused route keeps it)
     // and before the sailing, so saving the sailing doesn't open a carrier booking on it (ensureBookingCreated needs
-    // a contract). The same fields a contract pick sets (ContractAssignModal), cleared; the type stays Central, so the
-    // card asks for a contract. The shipment is read fresh: saving the route just changed its ports and dates.
+    // a contract). The same fields a contract pick sets (ContractAssignModal), cleared, and the type becomes Pending: a
+    // Central shipment needs its contract on every path (validation phase 2a, the user 2026-12-04), so "no contract decided"
+    // is Pending, and the card says "No contract yet" with Change. The shipment is read fresh: saving the route just
+    // changed its ports and dates.
     if (dropContract) {
       const fresh = await api.shipments.get(shipment.id);
-      await api.shipments.update(shipment.id, { ...fresh, contractType: "Central", contractId: "", contractRef: "", contractRoutingId: "",
+      await api.shipments.update(shipment.id, { ...fresh, contractType: "Pending", contractId: "", contractRef: "", contractRoutingId: "",
         allocationId: "", spaceSkipReason: "", spaceOverageReason: "", spaceSelection: "", steeringReason: "" });
     }
 

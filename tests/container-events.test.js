@@ -81,7 +81,7 @@ async function login() {
 async function testCreateShipment(token, defaultEmoOfficeId, defaultImoOfficeId) {
   console.log("\nPOST /api/shipments (scratch shipment)");
 
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "CNSHA", pod: "USNYC",
     carrierCode: "CMDU",
     status: "Active",

@@ -12,6 +12,8 @@
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
+// Two years ahead, worked out when the spec runs: a fixed 2028 would have run into today (TKT-WZ9QM1).
+const Y = new Date().getUTCFullYear() + 2;
 
 describe("Master Data → Contracts: typed legs", () => {
   let tok, contractId;
@@ -25,8 +27,8 @@ describe("Master Data → Contracts: typed legs", () => {
     cy.request("POST", "/api/auth/login", { email: ADMIN_EMAIL, password: ADMIN_PASSWORD }).then(res => { tok = res.body.token; });
   });
   before(() => {
-    // Validity in 2028, clear of real data.
-    api("POST", "/contracts", { contractNumber, carrierCode: "HLCU", status: "Active", validFrom: "2028-01-01", validTo: "2028-12-31",
+    // Validity two years ahead, clear of real data.
+    api("POST", "/contracts", { contractNumber, carrierCode: "HLCU", status: "Active", validFrom: `${Y}-01-01`, validTo: `${Y}-12-31`,
       routings: [{ name: "Door to door" }],
       legs: [{ legType: "SEA", pol: "NLRTM", pod: "USNYC", routingIndex: 0 }],
       rates: [{ serviceCode: "OF", amount: 1100, currency: "USD", unit: "per_container" }] })
@@ -102,9 +104,9 @@ describe("Master Data → Contracts: typed legs", () => {
       ]);
     });
     // The search finds it for a Truck pick-up from DEBER, not for a Barge one.
-    api("GET", `/contracts/match?pol=NLRTM&pod=USNYC&crd=2028-06-01&needsPolHaulage=1&pkuLocation=DEBER&pkuLocType=Door&pkuMode=Truck`)
+    api("GET", `/contracts/match?pol=NLRTM&pod=USNYC&crd=${Y}-06-01&needsPolHaulage=1&pkuLocation=DEBER&pkuLocType=Door&pkuMode=Truck`)
       .then(res => expect(res.body.some(m => m.id === contractId)).to.eq(true));
-    api("GET", `/contracts/match?pol=NLRTM&pod=USNYC&crd=2028-06-01&needsPolHaulage=1&pkuLocation=DEBER&pkuLocType=Door&pkuMode=Barge`)
+    api("GET", `/contracts/match?pol=NLRTM&pod=USNYC&crd=${Y}-06-01&needsPolHaulage=1&pkuLocation=DEBER&pkuLocType=Door&pkuMode=Barge`)
       .then(res => expect(res.body.some(m => m.id === contractId)).to.eq(false));
   });
 });

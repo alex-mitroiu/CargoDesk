@@ -118,7 +118,7 @@ async function login() {
         assert("the matched entry's source is NOT OFAC-SDN (proves multi-list screening, not just OFAC)", cslHit.source !== "OFAC-SDN", JSON.stringify(cslHit));
 
         console.log(`\nScratch shipment with Shipper name matching a real CSL entry (source: ${cslHit.source})`);
-        const ship = await request("POST", "/api/shipments", {
+        const ship = await request("POST", "/api/shipments", { principalName: cslHit.entity_name, consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
           pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
           shipperName: cslHit.entity_name,
           emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

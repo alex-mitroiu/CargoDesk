@@ -78,7 +78,7 @@ async function login() {
     assert("contract created", contract.status === 201, JSON.stringify(contract.body));
     const contractId = contract.body.id;
 
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MSCU", contractType: "Central", contractId, status: "Active",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -95,7 +95,7 @@ async function login() {
     assert("a rate snapshot now exists", snapsAfter.body.length > 0);
 
     console.log("\nreset-to-contract — not-Central rejection, no-snapshot rejection, happy path");
-    const spot = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MSCU", contractType: "SPOT", status: "Active", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
+    const spot = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MSCU", contractType: "SPOT", status: "Active", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
     const resetNotCentral = await request("POST", `/api/shipments/${spot.body.id}/cost-lines/reset-to-contract`, {}, token);
     assert("reset-to-contract rejected on a non-Central shipment", resetNotCentral.status >= 400 && /not linked to a Central contract/i.test(resetNotCentral.body.error || ""));
     await request("DELETE", `/api/shipments/${spot.body.id}`, null, token);

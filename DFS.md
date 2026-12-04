@@ -249,7 +249,16 @@ carrier's **spot offer** under its contract (§5.13).
 lane); viewer (read only).
 **Primary data**: `shipments`, `shipment_legs`, `containers`, `shipment_parties`,
 `shipment_milestones`, `carrier_bookings`, `shipment_messages`, `shipment_events`.
-**Business rules**: a shipment's space badge (Confirmed/Warning/Exceeded) is recomputed on every
+**Business rules**: one rule set for the shipment on every path (2026-12-04, ARCHITECTURE.md §8.64): a shipment
+needs its ports, carrier, contract type (Central: the contract itself), shipper, consignee, principal, Incoterm and
+commodity, an active export office and import office, and an ETA not before its ETD; a new one also has its cargo
+ready no later than the ETD. An edit runs the same rules: a save that fixes a problem always goes through, other
+saves on a shipment with problems wait until it's fixed, and cancelling is never refused. Taking a contract off makes
+the shipment Pending (no contract decided). The same save rule holds for the route on every leg change, removing a leg
+too: the legs keep their order and dates, each leg starts where the one before it ends, and a sea leg that names a
+vessel or voyage names its carrier. A saved sailing arrives after it departs; a container number is on a shipment
+once; a service is one of the known service types; and a document is generated only when the shipment has what the
+Documents page asks for it (a House B/L laid out by a template excepted). A shipment's space badge (Confirmed/Warning/Exceeded) is recomputed on every
 container, booking, or allocation-link change — never a stale, on-demand-only calculation.
 Cancelling a shipment cascades to cancel its carrier booking (and, on a confirmed spot booking, accrues
 the offer's cancellation or no-show fee, §5.13). Since v0.91.7, write authority on a
@@ -835,7 +844,9 @@ https://claude.ai/artifact/Y61PAmXZfgFxTLtpt7GiAZ. See ARCHITECTURE.md §8.38.
 - **Real-time**: per-shipment WebSocket subscriptions push message/badge/status updates to open
   clients; nothing polls on a fixed interval for data that has a real push path.
 - **Security**: JWT (8-hour token) + optional SSO; 9-role RBAC scoped further by office/trade lane;
-  secrets are write-only through the API (masked booleans on read).
+  secrets are write-only through the API (masked booleans on read). Opening the app with a stored session signs out
+  only when the server refuses it; a server that can't be reached is asked again until it answers, and the user stays
+  signed in meanwhile (ARCHITECTURE.md §8.9).
 - **Visual design**: the Dashboard, Command Center and Shipment Details use the "Trade Horizon"
   glass-card design language, which follows the app's dark/light toggle (a dual-theme token set
   swapped in place, ARCHITECTURE.md §4). Other pages use the classic theme. Lists that adopt the

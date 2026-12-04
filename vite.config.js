@@ -11,7 +11,14 @@ import http from "http";
 // (/api/sanctions/import-csv). The Host header is passed through unchanged, so links the server
 // builds from it (password reset, invites, share links) point at the dev frontend, not :3001.
 // /ws (WebSocket) stays on Vite's proxy.
+//
+// root: on Windows, a working directory with a lower-case drive letter (c:…, as a VS Code terminal opens in) made every
+// vite build fail with "[vite:html-inline-proxy] … No matching HTML proxy module found" (index.html's inline <style>); with
+// C:… it built (found 2026-12-04, first taken for an intermittent failure). The project root is given with the drive
+// letter in capitals, so the build works from either.
+const root = process.cwd().replace(/^[a-z]:/, (d) => d.toUpperCase());
 export default defineConfig({
+  root,
   plugins: [
     react(),
     {

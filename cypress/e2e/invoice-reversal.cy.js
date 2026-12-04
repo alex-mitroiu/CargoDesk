@@ -43,7 +43,7 @@ describe("Invoice Entry + Reversal Suite", () => {
   });
 
   before(() => {
-    cy.then(() => api("POST", "/shipments", {
+    cy.then(() => api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId, imoOfficeId,
     })).then(res => {

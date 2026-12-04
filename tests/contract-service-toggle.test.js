@@ -21,6 +21,8 @@
 import http from "node:http";
 
 let passed = 0;
+// Contracts run to the start of the year after next: a fixed end let them expire before they could be published (TKT-WZ9QM1).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-01-01`;
 let failed = 0;
 
 function request(method, path, body, token) {
@@ -91,7 +93,7 @@ async function setSource(token, value) {
     console.log("\n'local' mode — full create/publish/match/withdraw cycle, unchanged behavior");
     const numLocal = `TOGGLE-LOCAL-${Date.now()}`;
     const createLocal = await request("POST", "/api/contracts", {
-      contractNumber: numLocal, carrierCode: "MAEU", status: "Draft", validFrom: "2026-01-01", validTo: "2027-01-01",
+      contractNumber: numLocal, carrierCode: "MAEU", status: "Draft", validFrom: "2026-01-01", validTo: VALID_TO,
       legs: [{ pol: "NLRTM", pod: "USNYC" }],
       rates: [{ serviceCode: "OF", amount: 500, currency: "USD", unit: "per_container" }],
     }, token);
@@ -112,7 +114,7 @@ async function setSource(token, value) {
     console.log("\n'remote' mode — same cycle proxies correctly to the standalone service");
     const numRemote = `TOGGLE-REMOTE-${Date.now()}`;
     const createRemote = await request("POST", "/api/contracts", {
-      contractNumber: numRemote, carrierCode: "HLCU", status: "Draft", validFrom: "2026-01-01", validTo: "2027-01-01",
+      contractNumber: numRemote, carrierCode: "HLCU", status: "Draft", validFrom: "2026-01-01", validTo: VALID_TO,
       legs: [{ pol: "CNSHA", pod: "USLAX", polCarrierHaulage: true, polHaulageLocations: "" }],
       rates: [{ serviceCode: "OF", amount: 900, currency: "USD", unit: "per_container" }],
     }, token);
@@ -132,7 +134,7 @@ async function setSource(token, value) {
     console.log("\nallocations/match resolves a remote contract's legs too (haulage-gated matching)");
     const allocNum = `TGL-${Date.now()}`;
     const createAlloc = await request("POST", "/api/allocations", {
-      // Inside the contract's validity (2026-01-01 – 2027-01-01): a space configuration must be.
+      // Inside the contract's validity (from 2026-01-01): a space configuration must be.
       carrierCode: "HLCU", allocatedTEU: 10, effectiveDate: "2026-06-01", endDate: "2026-08-31",
       pol: "CNSHA", pod: "USLAX", contractId: remoteId, contractNumber: numRemote,
     }, token);

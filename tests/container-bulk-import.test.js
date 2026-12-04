@@ -126,7 +126,7 @@ function buildWorkbook(dataRows) {
     assert("at least one active container type exists", !!activeType, "seed some via Master Data if this fails");
     const validCode = activeType.code;
 
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);

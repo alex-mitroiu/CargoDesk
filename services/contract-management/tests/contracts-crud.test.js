@@ -15,6 +15,8 @@ import http from "node:http";
 const PORT = 3004;
 const SECRET = process.env.CONTRACT_SERVICE_SECRET || "cargoDesk-dev-contract-service-secret-do-not-use-in-prod";
 let passed = 0;
+// Contracts run to the start of the year after next: a fixed end let them expire before they could be published (TKT-WZ9QM1).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-01-01`;
 let failed = 0;
 
 function request(method, path, body, auth = true) {
@@ -71,7 +73,7 @@ function assert(label, condition, detail = "") {
     const num = `SVC-CRUD-${Date.now()}`;
     const create = await request("POST", "/internal/contracts", {
       contractNumber: num, carrierCode: "MAEU", status: "Active",
-      validFrom: "2026-01-01", validTo: "2027-01-01",
+      validFrom: "2026-01-01", validTo: VALID_TO,
       legs: [{ pol: "NLRTM", pod: "USNYC" }],
       rates: [{ serviceCode: "OF", amount: 500, currency: "USD", unit: "per_container" }],
     });
@@ -86,14 +88,14 @@ function assert(label, condition, detail = "") {
 
     console.log("\nDuplicate contractNumber+ref+account is rejected");
     const dup = await request("POST", "/internal/contracts", {
-      contractNumber: num, carrierCode: "MAEU", status: "Active", validFrom: "2026-01-01", validTo: "2027-01-01",
+      contractNumber: num, carrierCode: "MAEU", status: "Active", validFrom: "2026-01-01", validTo: VALID_TO,
     });
     assert("duplicate rejected", dup.status === 400);
 
     console.log("\nInvalid status is rejected");
     const badStatus = await request("POST", "/internal/contracts", {
       contractNumber: `SVC-BAD-${Date.now()}`, carrierCode: "MAEU", status: "NotARealStatus",
-      validFrom: "2026-01-01", validTo: "2027-01-01",
+      validFrom: "2026-01-01", validTo: VALID_TO,
     });
     assert("invalid status rejected", badStatus.status === 400);
 
@@ -110,7 +112,7 @@ function assert(label, condition, detail = "") {
     console.log("\nUPDATE — amend notes");
     const put = await request("PUT", `/internal/contracts/${contractId}`, {
       contractNumber: num, carrierCode: "MAEU", status: "Active", notes: "amended",
-      validFrom: "2026-01-01", validTo: "2027-01-01",
+      validFrom: "2026-01-01", validTo: VALID_TO,
       legs: get.body.legs, rates: get.body.rates,
     });
     assert("update returns 200", put.status === 200, JSON.stringify(put.body));
@@ -120,7 +122,7 @@ function assert(label, condition, detail = "") {
     const draftNum = `SVC-DRAFT-${Date.now()}`;
     const draft = await request("POST", "/internal/contracts", {
       contractNumber: draftNum, carrierCode: "MAEU", status: "Draft",
-      validFrom: "2026-01-01", validTo: "2027-01-01",
+      validFrom: "2026-01-01", validTo: VALID_TO,
     });
     cleanupIds.push(draft.body.id);
     const pubNoLegs = await request("POST", `/internal/contracts/${draft.body.id}/publish`, {});
@@ -128,7 +130,7 @@ function assert(label, condition, detail = "") {
 
     const withLegs = await request("PUT", `/internal/contracts/${draft.body.id}`, {
       contractNumber: draftNum, carrierCode: "MAEU", status: "Draft",
-      validFrom: "2026-01-01", validTo: "2027-01-01",
+      validFrom: "2026-01-01", validTo: VALID_TO,
       legs: [{ pol: "NLRTM", pod: "USNYC" }],
       rates: [{ serviceCode: "OF", amount: 100, currency: "USD", unit: "per_container" }],
     });
@@ -143,8 +145,8 @@ function assert(label, condition, detail = "") {
     console.log("\nBulk import");
     const bulk = await request("POST", "/internal/contracts/bulk-import", {
       contracts: [
-        { id: "OLD-1", contractNumber: `SVC-BULK-A-${Date.now()}`, carrierCode: "CMDU", status: "Active", validFrom: "2026-01-01", validTo: "2027-01-01" },
-        { id: "OLD-2", contractNumber: `SVC-BULK-B-${Date.now()}`, carrierCode: "CMDU", status: "Active", validFrom: "2026-01-01", validTo: "2027-01-01",
+        { id: "OLD-1", contractNumber: `SVC-BULK-A-${Date.now()}`, carrierCode: "CMDU", status: "Active", validFrom: "2026-01-01", validTo: VALID_TO },
+        { id: "OLD-2", contractNumber: `SVC-BULK-B-${Date.now()}`, carrierCode: "CMDU", status: "Active", validFrom: "2026-01-01", validTo: VALID_TO,
           legs: [{ pol: "CNSHA", pod: "USLAX" }], rates: [{ serviceCode: "OF", amount: 300, currency: "USD" }] },
       ],
     });

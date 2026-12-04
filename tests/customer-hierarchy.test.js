@@ -99,12 +99,12 @@ async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
     assert("cycle rejected", cycle.status >= 400);
 
     console.log("\nMargin rollup — two shipments, one per customer, same lane");
-    const shipParent = await request("POST", "/api/shipments", {
+    const shipParent = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: parent.body.id, principalName: "Test Hierarchy Global HQ",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
-    const shipChild = await request("POST", "/api/shipments", {
+    const shipChild = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: child.body.id, principalName: "Test Hierarchy Regional Branch",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

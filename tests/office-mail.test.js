@@ -152,14 +152,14 @@ async function login() {
     // so a genuinely EMO-less shipment can no longer be created — using the ambient default
     // office (which has no mail settings configured) still exercises the same >=400 failure
     // path this asserts on, just via the "no mail settings" branch instead of "no EMO at all".
-    const shipNoEmo = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
+    const shipNoEmo = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
     const docNoEmo = await request("POST", `/api/shipments/${shipNoEmo.body.id}/documents/generate`, { html: "<html><body>x</body></html>", filename: "x.html", docType: "OT" }, token);
     const sendNoEmo = await request("POST", `/api/shipments/${shipNoEmo.body.id}/documents/${docNoEmo.body.id}/send-email`, { to: "someone@example.com" }, token);
     assert("send rejected when shipment has no EMO office", sendNoEmo.status >= 400);
 
     console.log("\nDocument send-email route — EMO assigned but no mail settings configured for it");
     const office2 = await request("POST", "/api/offices", { unlocode: "XXTS2", department: "SE", name: "Test Office No Mail" }, token);
-    const shipNoSettings = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: office2.body.id, imoOfficeId: defaultImoOfficeId }, token);
+    const shipNoSettings = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: office2.body.id, imoOfficeId: defaultImoOfficeId }, token);
     const docNoSettings = await request("POST", `/api/shipments/${shipNoSettings.body.id}/documents/generate`, { html: "<html><body>x</body></html>", filename: "x.html", docType: "OT" }, token);
     const sendNoSettings = await request("POST", `/api/shipments/${shipNoSettings.body.id}/documents/${docNoSettings.body.id}/send-email`, { to: "someone@example.com" }, token);
     assert("send rejected when EMO office has no mail settings", sendNoSettings.status >= 400);
@@ -169,7 +169,7 @@ async function login() {
     await request("PUT", `/api/offices/${officeId}/mail-settings`, {
       smtpHost: "127.0.0.1", smtpPort: 1, secureMode: "none", fromAddress: "noreply@example.com", fromName: "Test Office",
     }, token);
-    const shipReal = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: officeId, imoOfficeId: defaultImoOfficeId }, token);
+    const shipReal = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: officeId, imoOfficeId: defaultImoOfficeId }, token);
     const docReal = await request("POST", `/api/shipments/${shipReal.body.id}/documents/generate`, { html: "<html><body>Real doc</body></html>", filename: "BL01.html", docType: "BL01" }, token);
     const sendReal = await request("POST", `/api/shipments/${shipReal.body.id}/documents/${docReal.body.id}/send-email`, { to: "someone@example.com", subject: "Test", message: "Hi" }, token);
     assert("send returns a clean error (not a hang, not a 500 stack trace)", sendReal.status >= 400 && sendReal.status < 600);

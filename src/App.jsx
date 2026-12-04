@@ -7,6 +7,7 @@ import ToastContainer from "./components/primitives/ToastContainer";
 import GlobalSavingOverlay from "./components/primitives/GlobalSavingOverlay";
 import Spinner, { FullPageSpinner } from "./components/primitives/Spinner";
 import { api, TOKEN_KEY, ACTIVE_ROLE_KEY, ACTIVE_OFFICE_KEY, shipmentNotFoundMessage } from "./api";
+import { restoreSession } from "./utils/sessionRestore";
 import { AuthContext, useAuth } from "./AuthContext";
 import useIdleLogout from "./hooks/useIdleLogout";
 import {
@@ -135,6 +136,24 @@ import TrackingPage            from "./pages/TrackingPage";
 
 
 // ─── Root App ─────────────────────────────────────────────────────────────────
+
+// "Cannot reach the API server": a failed data load after sign-in, and a stored session the server couldn't be asked about
+// (App's session restore, which keeps asking behind it and opens the app once the server answers).
+const ApiErrorScreen = ({ message }) => (
+  <div style={{ display: "flex", minHeight: "100vh", background: T.bg, alignItems: "center", justifyContent: "center" }}>
+    <div style={{ textAlign: "center", maxWidth: 420 }}>
+      <div style={{ fontFamily: T.head, fontSize: 22, fontWeight: 800, color: T.text, marginBottom: 12,
+        display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><IconAnchor size={22} />CargoDesk</div>
+      <div style={{ background: T.dangerBg, border: `1px solid ${T.danger}55`, borderRadius: 8, padding: "14px 18px",
+        fontFamily: T.body, fontSize: 13, color: T.danger, marginBottom: 12 }}>
+        Cannot reach the API server.<br /><strong>{message}</strong>
+      </div>
+      <div style={{ fontFamily: T.body, fontSize: 13, color: T.textMuted }}>
+        Make sure the Express server is running: <code style={{ fontFamily: T.mono, color: T.textCode }}>node server.js</code>
+      </div>
+    </div>
+  </div>
+);
 
 function App() {
   useEffect(() => {
@@ -348,16 +367,26 @@ function App() {
   // Verify stored token on mount — a still-valid JWT restores the session silently,
   // bypassing the login form entirely, so the password-expiry check has to be
   // re-evaluated here too (not just in handleLogin) or it could go unenforced forever.
+  // Only a refused session signs out (src/utils/sessionRestore.js, the 2026-12-03 sanity test: any failure used to,
+  // so a restarting or busy server logged the user out). A server it can't reach is asked again behind the loading
+  // screen, then behind the "Cannot reach the API server" screen until it answers; the token stays meanwhile.
+  const [sessionUnreachable, setSessionUnreachable] = useState(null);
+  const [sessionRetrying,    setSessionRetrying]    = useState(false);
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) { setAuthLoading(false); return; }
-    api.auth.me()
-      .then(u => {
+    return restoreSession({
+      me: () => api.auth.me(),
+      onUser: u => {
+        setSessionUnreachable(null);
         setUser(u);
         setAuthLoading(false);
         if (u.passwordExpired) { setChangePwForced(true); setChangePwOpen(true); }
-      })
-      .catch(() => { localStorage.removeItem(TOKEN_KEY); setAuthLoading(false); });
+      },
+      onRefused: () => { localStorage.removeItem(TOKEN_KEY); setSessionUnreachable(null); setAuthLoading(false); },
+      onRetrying: () => setSessionRetrying(true),
+      onUnreachable: e => { setSessionUnreachable(e?.message || "No answer from the server"); setAuthLoading(false); },
+    });
   }, []);
 
   // Listen for 401 → auto-logout
@@ -754,10 +783,10 @@ function App() {
   // Landing here on a real #login hash gives those links (and any future one) something
   // real to navigate back to.
   useEffect(() => {
-    if (authLoading || user) return;
+    if (authLoading || user || sessionUnreachable) return; // a session still being restored keeps its address
     if (page === "track" || page === "forgot-password" || page === "reset-password") return;
     if (window.location.hash.replace("#", "").trim() !== "login") window.location.hash = "login";
-  }, [authLoading, user, page]);
+  }, [authLoading, user, page, sessionUnreachable]);
 
   // kanban is top-level, not MDM
   const MDM_PAGES = ["mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
@@ -781,24 +810,12 @@ function App() {
   if (page === "forgot-password") return <ForgotPasswordPage />;
   if (page === "reset-password")  return <ResetPasswordPage token={selectedId} />;
 
-  if (authLoading) return <FullPageSpinner />;
+  if (authLoading) return <FullPageSpinner label={sessionRetrying ? "Reaching the server…" : undefined} />;
+  // A stored session the server couldn't be asked about yet: the same screen as a failed data load, still signed in.
+  if (!user && sessionUnreachable) return <ApiErrorScreen message={sessionUnreachable} />;
   if (!user)       return <LoginPage onLogin={handleLogin} notice={logoutNotice} />;
 
-  if (apiError) return (
-    <div style={{ display: "flex", minHeight: "100vh", background: T.bg, alignItems: "center", justifyContent: "center" }}>
-      <div style={{ textAlign: "center", maxWidth: 420 }}>
-        <div style={{ fontFamily: T.head, fontSize: 22, fontWeight: 800, color: T.text, marginBottom: 12,
-          display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><IconAnchor size={22} />CargoDesk</div>
-        <div style={{ background: T.dangerBg, border: `1px solid ${T.danger}55`, borderRadius: 8, padding: "14px 18px",
-          fontFamily: T.body, fontSize: 13, color: T.danger, marginBottom: 12 }}>
-          Cannot reach the API server.<br /><strong>{apiError}</strong>
-        </div>
-        <div style={{ fontFamily: T.body, fontSize: 13, color: T.textMuted }}>
-          Make sure the Express server is running: <code style={{ fontFamily: T.mono, color: T.textCode }}>node server.js</code>
-        </div>
-      </div>
-    </div>
-  );
+  if (apiError) return <ApiErrorScreen message={apiError} />;
 
   if (!ready) return <FullPageSpinner label="Connecting to database…" />;
 

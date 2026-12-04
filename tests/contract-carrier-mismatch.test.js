@@ -98,7 +98,7 @@ async function login() {
     const contractId = contract.body.id;
 
     console.log("\nScratch shipment, then attach the HLCU Central contract");
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -185,16 +185,20 @@ async function login() {
     assert("CRD-guard scratch contract created", crdContract.status === 201, JSON.stringify(crdContract.body));
     const crdContractId = crdContract.body.id;
 
-    // Created already in the "bad" state (cargoReadyDate after etd) — mirrors a shipment that
-    // drifted into this state from some earlier, unrelated edit, not something this test itself
-    // is trying to change right now.
-    const crdShip = await request("POST", "/api/shipments", {
-      pol: "NLRTM", pod: "USNYC", carrierCode: "HLCU", status: "Active", contractType: "Central",
-      etd: "2026-06-22", cargoReadyDate: "2026-09-16",
+    // Brought into the "bad" state (cargoReadyDate after etd) by an earlier, unrelated edit, before it had a contract —
+    // not something this test itself is trying to change right now. A new shipment can't start in that state since
+    // validation phase 2a (cargo ready after the ETD is refused on create); an edit may still make it, and the guard
+    // reacts only when something is booked.
+    const crdShip = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
+      pol: "NLRTM", pod: "USNYC", carrierCode: "HLCU", status: "Active", contractType: "SPOT", contractRef: "SPOT-CRDGUARD",
+      etd: "2026-06-22", cargoReadyDate: "2026-06-20",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
     assert("CRD-guard scratch shipment created", crdShip.status === 201, JSON.stringify(crdShip.body));
     const crdShipmentId = crdShip.body.id;
+    const drifted = await request("PUT", `/api/shipments/${crdShipmentId}`, { cargoReadyDate: "2026-09-16" }, token);
+    assert("…and an edit with nothing booked puts its cargo ready after the ETD (allowed on edit)",
+      drifted.status === 200 && String(drifted.body?.cargoReadyDate || "").startsWith("2026-09-16"), JSON.stringify(drifted.body).slice(0, 300));
 
     const contractOnlyPut = await request("PUT", `/api/shipments/${crdShipmentId}`, {
       contractType: "Central", contractId: crdContractId, contractRef: crdContract.body.contractNumber,
@@ -210,6 +214,7 @@ async function login() {
       cargoReadyDate: "2026-06-25", // now after this shipment's own etd (2026-06-22)
     }, token);
     assert("contractId cleared by a genuine CRD-past-ETD edit", realCrdEdit.body?.contractId === "", JSON.stringify(realCrdEdit.body));
+    assert("…and the shipment is Pending: no contract decided (validation phase 2a)", realCrdEdit.body?.contractType === "Pending", realCrdEdit.body?.contractType);
     assert("status forced to Requires Review", realCrdEdit.body?.status === "Requires Review");
     assert("scheduleDropped:true carried for the frontend warning toast", realCrdEdit.body?.scheduleDropped === true);
 

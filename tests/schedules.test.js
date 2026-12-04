@@ -78,7 +78,7 @@ async function testShipmentSchedules(token) {
 
   // Create a scratch shipment
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const sRes = await request("POST", "/api/shipments", {
+  const sRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "CNSHA", pod: "USLAX", carrierCode: "MAEU",
     status: "Active", contractType: "SPOT", etd: "2026-09-01",
     emoOfficeId, imoOfficeId,
@@ -147,7 +147,7 @@ async function testPolPodClearOnLastLegRemoved(token) {
   console.log("\nDELETE last leg — shipment.pol/pod reset (server.js syncShipmentFromLegs)");
 
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const sRes = await request("POST", "/api/shipments", {
+  const sRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "HLCU", status: "Active", contractType: "SPOT",
     emoOfficeId, imoOfficeId,
   }, token);
@@ -207,7 +207,7 @@ async function testTicketsShipmentFilter(token) {
 
   // Create a shipment and a ticket linked to it
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const sRes = await request("POST", "/api/shipments", {
+  const sRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "DEHAM", pod: "SGSIN", carrierCode: "CMDU",
     status: "Active", contractType: "SPOT", etd: "2026-10-01",
     emoOfficeId, imoOfficeId,

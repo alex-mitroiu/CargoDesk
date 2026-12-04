@@ -69,7 +69,7 @@ function assert(label, condition, detail = "") {
     const rand = Math.random().toString(36).slice(2, 8);
 
     console.log("\nGET /api/shipments — opt-in status/carrier/search filters + sort + teu");
-    const shipA = await request("POST", "/api/shipments", {
+    const shipA = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       bookingRef: `PAGTEST-${rand}`,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

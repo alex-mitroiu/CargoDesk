@@ -17,6 +17,8 @@ import { ensureOffices } from "../support/offices";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
+// The contract runs to the end of the year after next: a fixed end let the hourly sweep expire it (TKT-WZ9QM1).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-12-31`;
 
 describe("The main vessel, and what the carrier changed", () => {
   let tok, shipperId, consigneeId, contractId, tsShipment, changedShipment, amendShipment;
@@ -63,7 +65,7 @@ describe("The main vessel, and what the carrier changed", () => {
   before(() => {
     api("POST", "/customers", { companyName: `Main Vessel Shipper ${stamp} BV` }).then(res => { shipperId = res.body.id; })
       .then(() => api("POST", "/customers", { companyName: `Main Vessel Consignee ${stamp} Inc` })).then(res => { consigneeId = res.body.id; })
-      .then(() => api("POST", "/contracts", { carrierCode: "HLCU", contractNumber, status: "Active", validFrom: "2026-01-01", validTo: "2027-06-30",
+      .then(() => api("POST", "/contracts", { carrierCode: "HLCU", contractNumber, status: "Active", validFrom: "2026-01-01", validTo: VALID_TO,
         legs: [{ pol: "NLRTM", pod: "USNYC" }] }))
       .then(res => { expect(res.status).to.eq(201); contractId = res.body.id; })
       .then(() => newShipment([

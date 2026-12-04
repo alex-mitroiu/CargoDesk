@@ -40,6 +40,7 @@ import { createRequire } from "node:module";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { bookThroughCarrier } from "./helpers/dcsa-sim.mjs";
 import { readyHouseBlShipment, generateHouseBl } from "./helpers/house-bl.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, validateOutboundSchema, errorsText } = require("../lib/dcsa/validate.js");
@@ -96,7 +97,7 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
     // A complete, booked NLRTM → USNYC shipment on MAEU: two sealed 40' HCs, the vessel on its sea leg, milestones.
     const bookedShipment = async (tag, { containers = 2, voyage = `444W${rand}` } = {}) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-0418", etd: inDays(5), eta: inDays(17), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
         masterBlReleaseType: "Original", shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;
@@ -115,7 +116,7 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       return { id: s.id, containers: ctrs, bookingRef: b.booking.bookingRef };
     };
     const plainShipment = async (tag, { voyage = `451W${rand}`, imo = "9333022", vessel = "MAERSK KENSINGTON" } = {}) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-0418", etd: inDays(5), eta: inDays(17), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;

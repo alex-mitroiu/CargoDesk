@@ -31,6 +31,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { ensureOffices } from "./helpers/offices.mjs";
 import { bookThroughCarrier } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { parseSmdg, zeroTwinOf } = require("../lib/facilities.js");
@@ -201,7 +202,7 @@ const amsterdamMs = local => {
       phone: "+31 10 555 0191", email: "ops@mvtransport.example" });
 
     const etd = day(14), eta = day(27);
-    const s = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+    const s = await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
       contractRef: "MAEU-SC-2026-0418", etd, eta, incoterm: "FOB", freightTerms: "Collect", commodityCode: "9999",
       shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       principalId: shipper.id, principalName: shipper.companyName, emoOfficeId, imoOfficeId }, token);
@@ -406,14 +407,14 @@ const amsterdamMs = local => {
     console.log("\nBR01: the carrier's door, as the booking sends it");
     const mhDoors = (await request("GET", `/api/shipments/${sid}/booking-doors`, null, token)).body;
     assert("merchant's haulage: no carrier door on either side", mhDoors.origin === null && mhDoors.destination === null, JSON.stringify(mhDoors));
-    const s2 = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+    const s2 = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
       contractRef: "MAEU-SC-2026-0418", etd, eta, incoterm: "FOB", freightTerms: "Collect", commodityCode: "9999",
       shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       principalId: shipper.id, principalName: shipper.companyName, emoOfficeId, imoOfficeId }, token)).body;
     cleanup.shipments.push(s2.id);
     await request("POST", "/api/containers", { shipmentId: s2.id, containerNumber: `MSKU${String(Date.now()).slice(-6)}3`, size: "40", type: "HC",
       hsCode: "940360", cargoDescription: "Wooden dining furniture, flat-packed", grossWeightKg: 11850, numberOfPackages: 120, packageCode: "CT" }, token);
-    await request("PUT", `/api/shipments/${s2.id}/legs`, { legs: [{ ...pickUpLeg, movementType: "Carrier's Haulage", podLocType: "Container Yard" }, sea] }, token);
+    await request("PUT", `/api/shipments/${s2.id}/legs`, { legs: [{ ...pickUpLeg, movementType: "Carrier's Haulage", podLocType: "Terminal" }, sea] }, token);
     const chDoors = (await request("GET", `/api/shipments/${s2.id}/booking-doors`, null, token)).body;
     assert("carrier's haulage from the door: the shipper's address, its contact, details on the shipper party",
       chDoors.origin?.carrierHaulage === true && chDoors.origin.location?.address?.street === "Waalhaven Oostzijde 81" && chDoors.origin.contact?.name === "Sanne de Boer"

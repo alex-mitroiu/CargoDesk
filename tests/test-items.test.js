@@ -91,7 +91,7 @@ async function login() {
     assert("both items present", list.body.some(t => t.id === folderId) && list.body.some(t => t.id === caseId));
     assert("assignee_name join present in mapped shape (null when unassigned)", "assigneeName" in testCase.body);
 
-    const shp = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
+    const shp = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
     const shipmentId = shp.body.id;
     const linkedCase = await request("POST", "/api/test-items", { title: "Shipment-linked Case", type: "Test Case", shipmentId }, token);
     const byShipment = await request("GET", `/api/test-items?shipmentId=${shipmentId}`, null, token);

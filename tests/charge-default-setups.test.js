@@ -143,7 +143,7 @@ async function login() {
     }, token);
     assert("specific setup created", specificSetup.status === 201, JSON.stringify(specificSetup.body));
 
-    const shipA = await request("POST", "/api/shipments", {
+    const shipA = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId, imoOfficeId, principalId: custA.body.id,
     }, token);
@@ -157,7 +157,7 @@ async function login() {
     const shipALines2 = await request("GET", `/api/shipments/${shipA.body.id}/cost-lines`, null, token);
     assert("a second GET does not duplicate the applied lines (apply-once)", shipALines2.body.length === shipALines1.body.length);
 
-    const shipB = await request("POST", "/api/shipments", {
+    const shipB = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId, imoOfficeId, principalId: custB.body.id,
     }, token);
@@ -171,7 +171,7 @@ async function login() {
     assert("Principal B's shipment does NOT get Principal A's specific setup",
       !shipBLines.body.some(l => l.chargeCode === "Inland" && l.amountUsd === 85));
 
-    const shipC = await request("POST", "/api/shipments", {
+    const shipC = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId, imoOfficeId, principalId: custA.body.id,
     }, token);
@@ -194,9 +194,9 @@ async function login() {
     }, token);
     assert("region-scoped setup created", regionSetup.status === 201, JSON.stringify(regionSetup.body));
 
-    const shipRegionA = await request("POST", "/api/shipments", { pol: "ZZQ01", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
-    const shipRegionB = await request("POST", "/api/shipments", { pol: "ZZQ02", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
-    const shipRegionC = await request("POST", "/api/shipments", { pol: "ZZQ03", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
+    const shipRegionA = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "ZZQ01", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
+    const shipRegionB = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "ZZQ02", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
+    const shipRegionC = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "ZZQ03", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
 
     const linesRegionA = await request("GET", `/api/shipments/${shipRegionA.body.id}/cost-lines`, null, token);
     const linesRegionB = await request("GET", `/api/shipments/${shipRegionB.body.id}/cost-lines`, null, token);
@@ -220,7 +220,7 @@ async function login() {
     }, token);
     assert("type-collision test setup created", typeTestSetup.status === 201, JSON.stringify(typeTestSetup.body));
 
-    const shipD = await request("POST", "/api/shipments", {
+    const shipD = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId, imoOfficeId, principalId: custA.body.id,
     }, token);

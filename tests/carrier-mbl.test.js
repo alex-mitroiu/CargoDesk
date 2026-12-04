@@ -21,6 +21,7 @@ import { createRequire } from "node:module";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { bookThroughCarrier } from "./helpers/dcsa-sim.mjs";
 import { readyHouseBlShipment, generateHouseBl, assignHouseBlNumber } from "./helpers/house-bl.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { PDFDocument, StandardFonts, rgb } = require("pdf-lib");
@@ -85,7 +86,7 @@ async function scanPdf() {
     // A complete NLRTM → USNYC shipment on MAEU: real parties, FOB, dates, commodity, sealed 40' HCs on the vessel's sea leg.
     let n = 0;
     const shipment = async (tag, { book = false, containers = 2, masterBlReleaseType = "Original" } = {}) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-0418", etd: inDays(5), eta: inDays(17), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid", masterBlReleaseType,
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;

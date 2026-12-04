@@ -20,8 +20,14 @@
  */
 
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const BASE = "http://localhost:3001";
+// The scenario is written in 2029. It runs in the same ISO weeks and on the same weekdays of the year 3 years ahead
+// (2029 itself until 2026 ends), so its dates never come within reach of today (TKT-WZ9QM1).
+const isoWeek1Monday = y => { const jan4 = Date.UTC(y, 0, 4); return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * 864e5; };
+const SCENARIO_SHIFT = isoWeek1Monday(new Date().getUTCFullYear() + 3) - isoWeek1Monday(2029);
+const scenarioDay = s => new Date(Date.parse(s) + SCENARIO_SHIFT).toISOString().slice(0, 10);
 let passed = 0, failed = 0;
 
 async function request(method, path, body, token) {
@@ -53,9 +59,10 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     const consignee = await customer(`Hudson Home Imports ${rand} Inc`, "250 Port Jersey Blvd", "07305", "Jersey City", "US");
     const consignee2 = await customer(`Atlantic Living ${rand} LLC`, "1 Harborside Pl", "07311", "Jersey City", "US");
     const parent = await customer(`Van Leeuwen Holding ${rand} NV`, "Coolsingel 40", "3011 AD", "Rotterdam", "NL");
-    // A complete NLRTM → USNYC MAEU shipment: parties, incoterm, dates, commodity, offices.
+    // A complete NLRTM → USNYC MAEU shipment: parties, incoterm, dates, commodity, offices, its Central contract.
+    const central = await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" });
     const create = (incoterm, extra = {}) => request("POST", "/api/shipments", {
-      pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418",
+      pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418", contractId: central.id,
       etd: inDays(10), eta: inDays(22), incoterm, commodityCode: "9999", cargoReadyDate: inDays(8), freightTerms: "Prepaid",
       shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       notifyId: consignee.id, notifyName: consignee.companyName, emoOfficeId, imoOfficeId, ...extra }, token);
@@ -117,18 +124,18 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
     console.log("\nAudit D1: the principal moves off the consignee's own contract, space and steering line");
     const named = (await request("POST", "/api/contracts", { contractNumber: `TC-IP-NAMED-${rand}`, carrierCode: "MAEU", status: "Active",
-      validFrom: "2029-01-01", validTo: "2029-12-31", legs: [{ pol: "NLRTM", pod: "USNYC" }], namedAccountId: consignee.id, namedAccount: consignee.companyName,
+      validFrom: scenarioDay("2029-01-01"), validTo: scenarioDay("2029-12-31"), legs: [{ pol: "NLRTM", pod: "USNYC" }], namedAccountId: consignee.id, namedAccount: consignee.companyName,
       rates: [{ serviceCode: "OF", amount: 1900, currency: "USD", unit: "per_container" }] }, token)).body;
     cleanup.contracts.push(named.id);
-    const space = await request("POST", "/api/allocations", { contractId: named.id, routingIds: [named.routings[0].id], effectiveDate: "2029-01-01",
-      endDate: "2029-12-31", allocatedTEU: 20 }, token);
+    const space = await request("POST", "/api/allocations", { contractId: named.id, routingIds: [named.routings[0].id], effectiveDate: scenarioDay("2029-01-01"),
+      endDate: scenarioDay("2029-12-31"), allocatedTEU: 20 }, token);
     if (space.status !== 201) throw new Error(`space: ${space.status} ${JSON.stringify(space.body)}`);
     cleanup.allocations.push(space.body.id);
     const ownLine = await request("POST", "/api/lane-steerings", { originLane: "EU-N", destLane: "NAM", customerId: consignee.id, customerName: consignee.companyName,
-      validFrom: "2029-01-01", validTo: "2029-12-31", options: [{ carrierCode: "MAEU", contractId: named.id }] }, token);
+      validFrom: scenarioDay("2029-01-01"), validTo: scenarioDay("2029-12-31"), options: [{ carrierCode: "MAEU", contractId: named.id }] }, token);
     if (ownLine.status !== 201) throw new Error(`steering: ${ownLine.status} ${JSON.stringify(ownLine.body)}`);
     cleanup.steerings.push(ownLine.body.id);
-    const onNamed = await create("FOB", { etd: "2029-03-07", eta: "2029-03-19", cargoReadyDate: "2029-03-02", contractId: named.id,
+    const onNamed = await create("FOB", { etd: scenarioDay("2029-03-07"), eta: scenarioDay("2029-03-19"), cargoReadyDate: scenarioDay("2029-03-02"), contractId: named.id,
       contractRef: named.contractNumber, allocationId: space.body.id });
     if (onNamed.status !== 201) throw new Error(`shipment on the named contract: ${onNamed.status} ${JSON.stringify(onNamed.body)}`);
     cleanup.shipments.push(onNamed.body.id);

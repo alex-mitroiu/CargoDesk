@@ -20,6 +20,7 @@
 
 import { ensureOffices } from "./helpers/offices.mjs";
 import { carrierActs, waitForCarrierReference, addContainer } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0, failed = 0;
@@ -79,6 +80,8 @@ const offerBody = (over = {}) => ({
     const newShipment = async ({ carrierCode = "CMDU", contractType = "SPOT", pol = "NLRTM", pod = "USNYC", extra = {} } = {}) => {
       const s = (await request("POST", "/api/shipments", {
         pol, pod, carrierCode, status: "Active", contractType, contractRef: contractType === "SPOT" ? "" : `CT-${rand}`,
+        // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+        contractId: contractType === "Central" ? (await ensureContract(token, { carrierCode, contractNumber: `CT-${rand}`, pol, pod })).id : "",
         etd: "2026-11-16", eta: "2026-11-30", incoterm: "FOB", commodityCode: "9999", cargoReadyDate: "2026-11-10",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId, imoOfficeId, ...extra,

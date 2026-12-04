@@ -3,7 +3,8 @@ const ExcelJS = require("exceljs");
 const { mainLegIndex } = require("../lib/mainLeg");
 const { impliedPrincipal, followPrincipal, payerOf } = require("../lib/incoterm-principal");
 const { freightTermsValue, incotermFreightTerms, followFreightTerms, freightTermOf } = require("../lib/payment-terms");
-const { routeProblems, refusal: routeRefusal } = require("../lib/route-rules");
+const { routeProblems, routeVerdict, refusal: routeRefusal } = require("../lib/route-rules");
+const shipmentRules = require("../lib/validation/shipment");
 const { PACKAGE_CODES, TO_ORDER_MODES } = require("../lib/house-bl");
 const dangerousGoods = require("../lib/dangerous-goods");
 const reeferSettings = require("../lib/reefer-settings");
@@ -615,10 +616,10 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (freightTermsSent === null) return err(res, "freightTerms must be Prepaid, Collect or Payable at Destination");
     const freightTerms = freightTermsSent || incotermFreightTerms(incoterm);
     let { emoOfficeId = null, imoOfficeId = null } = req.body;
-    if (!pol || !pod || !carrierCode || !contractType) return err(res, "pol, pod, carrierCode, contractType required");
     // A side sent empty is filled by the managing-office rule (lib/office-resolution.js, the one the New
-    // Shipment form shows); an office the caller chose is never replaced (decided 2026-11-06).
-    if (!emoOfficeId || !imoOfficeId) {
+    // Shipment form shows); an office the caller chose is never replaced (decided 2026-11-06). Without both ports
+    // there is nothing to resolve from: the shipment's rules below say what is missing.
+    if ((!emoOfficeId || !imoOfficeId) && pol && pod) {
       const r = await ctx.resolveShipmentOffices(req, { pol, pod });
       if (!emoOfficeId) emoOfficeId = r.emo.officeId;
       if (!imoOfficeId) imoOfficeId = r.imo.officeId;
@@ -633,6 +634,13 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (!effControllingOfficeId) {
       const active = await ctx.resolveActiveOffice(req).catch(() => null);
       if (active?.id && active.id !== emoOfficeId && active.id !== imoOfficeId) effControllingOfficeId = active.id;
+    }
+    // The shipment's rules (lib/validation/shipment.js, validation phase 2a): a new shipment must have none of its problems.
+    {
+      const record = { pol, pod, carrierCode, contractType, contractId, shipperId, shipperName, consigneeId, consigneeName,
+        principalId, principalName, incoterm, commodityCode, emoOfficeId, imoOfficeId, etd, eta, cargoReadyDate };
+      const problems = shipmentRules.shipmentProblems(record, { mode: "create", offices: await shipmentRules.officesOf(query, record) });
+      if (problems.length) return res.status(400).json(shipmentRules.refusal(null, shipmentRules.saveVerdict([], problems), { creating: true }));
     }
     if (declaredValue !== null && declaredValue !== undefined && String(declaredValue).trim() !== '' && Number(declaredValue) < 0)
       return err(res, "declaredValue cannot be negative");
@@ -768,7 +776,9 @@ module.exports = function shipmentsRoutes(app, ctx) {
     // Central shipment would leave the carrier with a booking CargoDesk no longer knows the contract of (pre-release audit
     // 2026-11-07, A1 TKT-ZX70NT: Contracts & Schedules' Save did this when the route no longer fit the contract). Changing
     // to another contract, or to another contract type, is unchanged.
-    if (existing.contract_id && !contractId && contractType === 'Central') {
+    // Pending counts too: taking the contract off now makes the shipment Pending (the user, 2026-12-04: a Central shipment
+    // needs its contract, validation phase 2a), and the carrier's booking still names the contract.
+    if (existing.contract_id && !contractId && (contractType === 'Central' || contractType === 'Pending')) {
       const [booked] = await query("SELECT status, carrier_code FROM carrier_bookings WHERE shipment_id=$1 AND status IN ('Pending','Confirmed') LIMIT 1", [existing.id]);
       if (booked) return res.status(409).json({ code: "BOOKING_WITH_CARRIER",
         error: `${existing.contract_ref || "The contract"} can't come off ${existing.id}: ${booked.carrier_code || "the carrier"} has the booking on it (${booked.status === "Pending" ? "sent, awaiting the carrier's answer" : "confirmed"}). Ask the carrier to amend the booking first (Booking & Review).` });
@@ -918,7 +928,21 @@ module.exports = function shipmentsRoutes(app, ctx) {
     // the first fix had already shipped). Comparing effective-vs-stored values instead correctly
     // stays quiet on a resend of unchanged data regardless of which caller sent it, while still
     // firing on a genuine edit.
+    // The shipment's rules (lib/validation/shipment.js, validation phase 2a), before anything below changes data: a fix always
+    // goes through (the user, 2026-12-04). Refused when this save adds a problem, or when the shipment has problems and the
+    // save fixes none of them. Judged on what the caller sent, before the cargo-date guard below reacts to it. Cancelling is
+    // never refused: it retires a shipment, broken or not.
+    if (!(reqBody.status === "Cancelled" && existing.status !== "Cancelled")) {
+      const before = shipmentRules.fromRow(existing);
+      const after = { pol, pod, carrierCode, contractType, contractId, shipperId, shipperName, consigneeId, consigneeName,
+        principalId, principalName, incoterm, commodityCode, emoOfficeId, imoOfficeId, etd, eta, cargoReadyDate };
+      const offices = await shipmentRules.officesOf(query, before, after);
+      const verdict = shipmentRules.saveVerdict(shipmentRules.shipmentProblems(before, { offices }), shipmentRules.shipmentProblems(after, { offices }));
+      if (!verdict.ok) return res.status(400).json(shipmentRules.refusal(existing.id, verdict));
+    }
     let effContractId = contractId, effContractRef = contractRef, effAllocationId = allocationId;
+    // Unlinked by the guard below, a Central shipment becomes Pending: no contract decided (the user, 2026-12-04).
+    let effContractType = contractType;
     let effContractRoutingId = contractRoutingId;
     let effStatus = status;
     let scheduleDropped = false;
@@ -932,6 +956,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const crdOrEtdChanging = (cargoReadyDate || '') !== (existing.cargo_ready_date || '') || (etd || '') !== (existing.etd || '');
     if (crdOrEtdChanging && cargoReadyDate && etd && cargoReadyDate > etd && (contractId || existingSchedules.length > 0)) {
       effContractId = ""; effContractRef = ""; effAllocationId = ""; effContractRoutingId = "";
+      if (contractType === "Central") effContractType = "Pending";
       effStatus = "Requires Review";
       scheduleDropped = true;
       const actor = req.user?.name || req.user?.email || "";
@@ -968,7 +993,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
         declared_value=$39, declared_value_currency=$40,
         emo_office_id=$41, imo_office_id=$42, controlling_office_id=$43,
         contract_valid_from=$44, contract_valid_to=$45, contract_routing_id=$46 WHERE id=$47 RETURNING id
-      `, [polU, podU, carrierCode, contractType, contractNotes, effStatus, etd, eta, bookingRef, blNumber, blReleaseType, masterBlNumber, masterBlReleaseType, coloadTariffReference, vessel, voyage, incoterm, vesselImo, effContractId, effContractRef, commodityCode, shipperId, shipperName, consigneeId, consigneeName, principalId, principalName, effAllocationId || null, spaceSkipReason, spaceOverageReason, freightTerms, movementType, serviceType, placeOfReceipt, placeOfDelivery, cargoReadyDate || null, notifyId, notifyName, (declaredValue !== null && declaredValue !== undefined && String(declaredValue).trim() !== '') ? Number(declaredValue) : null, declaredValueCurrency || "USD", emoOfficeId || null, imoOfficeId || null, controllingOfficeId || null, contractValidFrom || null, contractValidTo || null, effContractRoutingId || "", req.params.id]);
+      `, [polU, podU, carrierCode, effContractType, contractNotes, effStatus, etd, eta, bookingRef, blNumber, blReleaseType, masterBlNumber, masterBlReleaseType, coloadTariffReference, vessel, voyage, incoterm, vesselImo, effContractId, effContractRef, commodityCode, shipperId, shipperName, consigneeId, consigneeName, principalId, principalName, effAllocationId || null, spaceSkipReason, spaceOverageReason, freightTerms, movementType, serviceType, placeOfReceipt, placeOfDelivery, cargoReadyDate || null, notifyId, notifyName, (declaredValue !== null && declaredValue !== undefined && String(declaredValue).trim() !== '') ? Number(declaredValue) : null, declaredValueCurrency || "USD", emoOfficeId || null, imoOfficeId || null, controllingOfficeId || null, contractValidFrom || null, contractValidTo || null, effContractRoutingId || "", req.params.id]);
     } catch (e) {
       // Gap #3 (2026-09 Space Configuration spec): allocation_id now carries a real FK — a
       // garbage/stale id must surface as a clean 400, not a raw Postgres error leaking to the client.
@@ -996,11 +1021,11 @@ module.exports = function shipmentsRoutes(app, ctx) {
     // when the contract fields actually changed, since ensureBookingCreated no-ops otherwise.
     if (effContractId !== existing.contract_id || effContractRef !== existing.contract_ref)
       await ensureBookingCreated(req.params.id);
-    if (effContractId !== existing.contract_id || contractType !== existing.contract_type)
+    if (effContractId !== existing.contract_id || effContractType !== existing.contract_type)
       await autoImportContractCosts(req.params.id);
     const newVals = { pol: polU, pod: podU, status: effStatus, etd, eta, carrier_code: carrierCode,
       vessel, vessel_imo: vesselImo, voyage, incoterm, commodity_code: commodityCode,
-      booking_ref: bookingRef, bl_number: blNumber, bl_release_type: blReleaseType, master_bl_number: masterBlNumber, master_bl_release_type: masterBlReleaseType, coload_tariff_reference: coloadTariffReference, contract_type: contractType,
+      booking_ref: bookingRef, bl_number: blNumber, bl_release_type: blReleaseType, master_bl_number: masterBlNumber, master_bl_release_type: masterBlReleaseType, coload_tariff_reference: coloadTariffReference, contract_type: effContractType,
       contract_id: effContractId, contract_ref: effContractRef, allocation_id: effAllocationId,
       shipper_name: shipperName, consignee_name: consigneeName, notify_name: notifyName, principal_name: principalName };
     for (const [col] of Object.entries(TRACKED_FIELDS)) {
@@ -1091,7 +1116,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
     // The principal too (audit D1, 2026-11-13): a customer's own steering line follows its principal, which now moves with
     // the incoterm.
     if ((existing.contract_id || '') !== (effContractId || '') || (existing.allocation_id || '') !== (effAllocationId || '')
-        || (existing.contract_type || '') !== (contractType || '') || (existing.carrier_code || '') !== (carrierCode || '')
+        || (existing.contract_type || '') !== (effContractType || '') || (existing.carrier_code || '') !== (carrierCode || '')
         || (existing.principal_id || '') !== (principalId || '')) await recordSteering(req.params.id, req);
     else if (reqBody.steeringReason !== undefined) await recordSteering(req.params.id, req, { reasonOnly: true });
     if ((existing.allocation_id || '') !== (effAllocationId || '')) {
@@ -1817,7 +1842,11 @@ module.exports = function shipmentsRoutes(app, ctx) {
   // committed as separate containers sharing an identical real-world number. Flags every row
   // whose (non-blank) Container Number appears more than once in this batch; blank numbers are
   // untouched since a real container number is optional on this template.
-  const flagDuplicateContainerNumbers = (rows) => {
+  // Within the file, and (validation phase 2d, C2) against the containers already on the shipment, as adding one by hand
+  // refuses ("already used on this shipment"); compared in capitals, as that check does.
+  const flagDuplicateContainerNumbers = async (rows, shipmentId) => {
+    const onShipment = new Set((await query("SELECT container_number FROM containers WHERE shipment_id=$1", [shipmentId]))
+      .map(r => String(r.container_number || "").toUpperCase()).filter(Boolean));
     const counts = new Map();
     for (const { data } of rows) {
       if (!data.containerNumber) continue;
@@ -1826,6 +1855,9 @@ module.exports = function shipmentsRoutes(app, ctx) {
     for (const { data, errors } of rows) {
       if (data.containerNumber && counts.get(data.containerNumber) > 1) {
         errors.push(`Container Number "${data.containerNumber}" is used by more than one row in this import batch`);
+      }
+      if (data.containerNumber && onShipment.has(String(data.containerNumber).toUpperCase())) {
+        errors.push(`Container Number "${data.containerNumber}" is already used on this shipment`);
       }
     }
   };
@@ -1905,7 +1937,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
       const { data: rowData, errors } = await parseImportRow(raw, req.params.id, typeDefsByCode);
       rows.push({ rowNumber, data: rowData, errors });
     }
-    flagDuplicateContainerNumbers(rows);
+    await flagDuplicateContainerNumbers(rows, req.params.id);
     ok(res, { rows });
   });
 
@@ -1926,7 +1958,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
       const { data, errors } = await parseImportRow(raw, req.params.id, typeDefsByCode);
       revalidated.push({ rowNumber: row.rowNumber, data, errors });
     }
-    flagDuplicateContainerNumbers(revalidated);
+    await flagDuplicateContainerNumbers(revalidated, req.params.id);
     const stillFailing = revalidated.filter(r => r.errors.length > 0);
     if (stillFailing.length > 0) {
       return err(res, `${stillFailing.length} row(s) still have errors — nothing was imported`, 422);
@@ -2469,11 +2501,16 @@ module.exports = function shipmentsRoutes(app, ctx) {
      v.polCustomerId || '', v.polCustomerName || '', v.podCustomerId || '', v.podCustomerName || '']);
   const storedRoute = async shipmentId =>
     query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order ASC, created_at ASC", [shipmentId]);
-  // [{ id, v | row }] in route order → refused (and answered) or not.
-  const refuseRoute = (res, route) => {
-    const problems = routeProblems(route.map(r => r.v || ctx.mapShipmentLeg(r.row)));
-    if (!problems.length) return false;
-    res.status(400).json(routeRefusal(problems));
+  // [{ id, v | row }] in route order, and the stored rows it replaces → refused (and answered) or not. The save rule (the
+  // user, 2026-12-04, validation phase 2c): refused when the save adds a problem, or when the stored route already had
+  // problems and the save fixes none of them (a route with two gaps can be mended one leg at a time).
+  const refuseRoute = (res, route, stored = []) => {
+    const after = routeProblems(route.map(r => r.v || ctx.mapShipmentLeg(r.row)));
+    if (!after.length) return false;
+    const before = routeProblems(stored.map(row => ctx.mapShipmentLeg(row)));
+    const verdict = routeVerdict(before, stored.map(row => row.id), after, route.map(r => r.id));
+    if (verdict.ok) return false;
+    res.status(400).json(routeRefusal(verdict.added.length ? verdict.added : after, { fixFirst: !verdict.added.length }));
     return true;
   };
   // Positions 0..n-1 for every leg whose stored leg_order differs (one statement per leg that moved).
@@ -2489,10 +2526,11 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const r = legValues(req.body);
     if (r.error) return err(res, r.error);
     const id = `LEG-${uid()}`;
-    const route = (await storedRoute(req.params.id)).map(row => ({ id: row.id, row }));
+    const storedRows = await storedRoute(req.params.id);
+    const route = storedRows.map(row => ({ id: row.id, row }));
     const want = Number.isInteger(req.body?.legOrder) ? Math.max(0, Math.min(route.length, req.body.legOrder)) : route.length;
     route.splice(want, 0, { id, v: r.v });
-    if (refuseRoute(res, route)) return;
+    if (refuseRoute(res, route, storedRows)) return;
     await transaction(async tx => {
       await insertLeg(tx.query, req.params.id, id, want, r.v);
       await restamp(tx.query, route);
@@ -2526,7 +2564,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
       if (r.error) return err(res, `Leg ${i + 1}: ${r.error}`);
       route.push({ id: row ? row.id : `LEG-${uid()}`, row, v: r.v });
     }
-    if (refuseRoute(res, route)) return;
+    if (refuseRoute(res, route, stored)) return;
     const keep = new Set(route.filter(r => r.row).map(r => r.id));
     await transaction(async tx => {
       for (const row of stored) if (!keep.has(row.id)) await tx.query("DELETE FROM shipment_legs WHERE id=$1", [row.id]);
@@ -2556,7 +2594,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const moveTo = Number.isInteger(legOrder) && legOrder !== existing.leg_order ? Math.max(0, Math.min(route.length - 1, legOrder)) : at;
     const [self] = route.splice(at, 1);
     route.splice(moveTo, 0, { ...self, v: r.v, row: null, moved: true });
-    if (refuseRoute(res, route)) return;
+    if (refuseRoute(res, route, stored)) return;
     await transaction(async tx => {
       await updateLeg(tx.query, req.params.legId, route.findIndex(x => x.id === req.params.legId), r.v);
       await restamp(tx.query, route);
@@ -2571,6 +2609,11 @@ module.exports = function shipmentsRoutes(app, ctx) {
     const [shipmentRow] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
     if (!shipmentRow) return err(res, "Shipment not found", 404);
     if (await blockIfWrongSide(req, res, shipmentRow, 'export')) return;
+    // The route without it runs the same rules (validation phase 2c): taking out a middle leg opens a gap between its
+    // neighbours, which is refused like any other save that adds a problem.
+    const storedRows = await storedRoute(req.params.id);
+    if (!storedRows.some(row => row.id === req.params.legId)) return err(res, "Not found", 404);
+    if (refuseRoute(res, storedRows.filter(row => row.id !== req.params.legId).map(row => ({ id: row.id, row })), storedRows)) return;
     const deleted = await query("DELETE FROM shipment_legs WHERE id=$1 AND shipment_id=$2 RETURNING id", [req.params.legId, req.params.id]);
     if (deleted.length === 0) return err(res, "Not found", 404);
     await syncShipmentFromLegs(req.params.id, req.user?.name || req.user?.email || "");

@@ -84,7 +84,7 @@ async function login() {
 
     console.log("\nScratch shipment with a SEA leg + BUY/SELL cost lines (feeds margin summary + sea-port resolution)");
     const today = new Date().toISOString().slice(0, 10);
-    const shp = await request("POST", "/api/shipments", {
+    const shp = await request("POST", "/api/shipments", { principalName: "Export Test Shipper Co", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU",
       status: "Active", contractType: "SPOT", etd: today,
       shipperName: "Export Test Shipper Co", consigneeName: "Export Test Consignee Co",

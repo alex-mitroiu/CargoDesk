@@ -15,6 +15,8 @@
 import { ensureOffices } from "./helpers/offices.mjs";
 
 const BASE = "http://localhost:3001";
+// Dates worked out today: a fixed 2028 would run into today (TKT-WZ9QM1).
+const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 let passed = 0, failed = 0;
 
 async function request(method, path, body, token) {
@@ -55,8 +57,8 @@ const notFound = (r, id) => r.status === 404 && r.body?.code === "SHIPMENT_NOT_F
     assert("Add Container (shipment in the body): the same answer", notFound(ctr, ghost), JSON.stringify(ctr));
 
     console.log("\nA shipment deleted while open");
-    const s = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
-      contractRef: `SPOT-NF-${Date.now()}`, etd: "2028-03-08", eta: "2028-03-20", emoOfficeId, imoOfficeId }, token);
+    const s = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
+      contractRef: `SPOT-NF-${Date.now()}`, etd: inDays(60), eta: inDays(72), emoOfficeId, imoOfficeId }, token);
     if (s.status !== 201) throw new Error(`shipment: ${s.status} ${JSON.stringify(s.body)}`);
     shipmentId = s.body.id;
     const before = await request("POST", "/api/containers", { shipmentId, containerNumber: "NFTU7654323", size: "40", type: "HC",

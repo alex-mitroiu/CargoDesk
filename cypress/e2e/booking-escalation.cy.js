@@ -20,6 +20,8 @@ import { ensureOffices } from "../support/offices";
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
 const PASSWORD       = "EscCypress!2026Zq";
+// The contract runs to the end of the year after next: a fixed end let the hourly sweep expire it (TKT-WZ9QM1).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-12-31`;
 
 describe("Booking escalation in the shipment", () => {
   let tok, shipmentId, shipperId, consigneeId, contractId, allocationId;
@@ -92,7 +94,7 @@ describe("Booking escalation in the shipment", () => {
   // A Central MSCU contract with space on NLRTM → USNYC, so the handler has an alternative to pick.
   before(() => {
     api("POST", "/contracts", { carrierCode: "MSCU", contractNumber: `CY-ESC-MSCU-${stamp}`, status: "Active",
-      validFrom: "2026-01-01", validTo: "2027-12-31", legs: [{ pol: "NLRTM", pod: "USNYC" }] })
+      validFrom: "2026-01-01", validTo: VALID_TO, legs: [{ pol: "NLRTM", pod: "USNYC" }] })
       .then(res => {
         expect(res.status, JSON.stringify(res.body)).to.eq(201);
         contractId = res.body.id;

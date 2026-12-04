@@ -72,11 +72,11 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     assert("scratch customer created", !!customer.body.id, JSON.stringify(customer.body));
     const customerId = customer.body.id;
 
-    const shipA = await request("POST", "/api/shipments", {
+    const shipA = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: "2026-09-01",
       emoOfficeId, imoOfficeId, principalId: customerId,
     }, token);
-    const shipB = await request("POST", "/api/shipments", {
+    const shipB = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "DEHAM", pod: "USLAX", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: "2026-09-02",
       emoOfficeId, imoOfficeId, principalId: customerId,
     }, token);
@@ -88,7 +88,8 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     assert("both SELL lines created", !!lineA.body.id && !!lineB.body.id);
 
     const today = new Date().toISOString().slice(0, 10);
-    const wide = { dateFrom: "2020-01-01", dateTo: "2030-01-01" };
+    // Wide enough for every line dated today: the end is worked out, a fixed 2030 would drop them once today passed it (TKT-WZ9QM1).
+    const wide = { dateFrom: "2020-01-01", dateTo: `${new Date().getUTCFullYear() + 5}-12-31` };
 
     console.log("\nEligible-lines preview shows both, unfiltered");
     const eligible1 = await request("GET", `/api/customer-statements/eligible-lines?customerId=${customerId}&dateFrom=${wide.dateFrom}&dateTo=${wide.dateTo}`, null, token);
@@ -230,7 +231,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     assert("cost lines carry billedOn for a draft invoice", billedDraft?.kind === "invoice" && billedDraft.id === draftInvoice.body.id && billedDraft.status === "draft", JSON.stringify(billedDraft));
     assert("an unbilled line has billedOn null", linesA.find(l => l.type === "SELL" && !linesA.some(x => x.id === l.id && x.billedOn))?.billedOn === null);
 
-    const otherShip = await request("POST", "/api/shipments", {
+    const otherShip = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: "2026-09-03", emoOfficeId, imoOfficeId }, token);
     const foreignLine = await addSell(otherShip.body.id, "Ocean Freight", 900);
     const foreignGen = await generate([foreignLine], "foreign");
@@ -254,9 +255,9 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
       JSON.stringify([brX.body, brY.body, offX.body, offY.body]));
     const vatCustomer = await request("POST", "/api/customers", { companyName: `Statement VAT Co ${rand}`, currency: "EUR" }, token);
     const vatCustomerId = vatCustomer.body.id;
-    const newShip = (office, pol, pod, etd) => request("POST", "/api/shipments", {
+    const newShip = (office, pol, pod, etd) => request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", commodityCode: "9999",
       pol, pod, carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: `SPOT-${pol}-${pod}`, etd, incoterm: "FOB",
-      emoOfficeId: office, imoOfficeId: office, principalId: vatCustomerId, principalName: vatCustomer.body.companyName,
+      emoOfficeId: office, imoOfficeId, principalId: vatCustomerId, // the IMO an import (SI) office: validation phase 2a principalName: vatCustomer.body.companyName,
     }, token).then(r => r.body.id);
     const shipX = await newShip(offX.body.id, "NLRTM", "USNYC", "2026-10-05");
     const shipY = await newShip(offY.body.id, "USNYC", "NLRTM", "2026-10-06");

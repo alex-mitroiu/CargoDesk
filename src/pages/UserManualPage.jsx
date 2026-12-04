@@ -157,6 +157,9 @@ const UserManualPage = () => {
           <P>Sign in with the email and password your administrator gave you. If you ever forget
             your password, use the <strong>Forgot password?</strong> link on the sign-in screen —
             don't ask a colleague to share theirs.</P>
+          <P>CargoDesk remembers that you're signed in. If it can't reach its server when you open it (a restart, say),
+            you stay signed in: it shows <strong>Reaching the server…</strong>, then <strong>Cannot reach the API
+            server</strong>, and opens the page you were on by itself as soon as the server answers.</P>
         </StepBody>
         <Step n={2}>Get your bearings</Step>
         <StepBody>
@@ -269,9 +272,15 @@ const UserManualPage = () => {
         </StepBody>
         <Step n={2}>Starting from scratch</Step>
         <StepBody>
-          <P>From <Tag>Shipments</Tag>, click <Tag>+ New Shipment</Tag>. At minimum you need a Port
-            of Loading, Port of Discharge, carrier, and contract type — everything else (dates,
-            booking reference, B/L number, vessel, voyage) can be filled in later.</P>
+          <P>From <Tag>Shipments</Tag>, click <Tag>+ New Shipment</Tag>. A shipment needs its Port of Loading
+            and Port of Discharge, the carrier, the contract type (for <Tag>Central</Tag>, the contract itself),
+            the shipper, consignee and principal, the Incoterm and the commodity. The vessel, voyage, booking
+            reference and B/L number can come later. If the ETA is before the ETD, or the cargo is ready after
+            the ETD, the shipment isn't saved, and CargoDesk tells you why.</P>
+          <P>The same rules apply to every later change, whichever page you're on. If an older shipment is missing
+            something, CargoDesk lists what is missing and on which page. Any save that fixes one of those
+            problems goes through, so you can fix them one page at a time. Other changes wait until it's complete.
+            Cancelling a shipment always works.</P>
           <P>The <strong>Export</strong> and <strong>Import Managing Office</strong> fill themselves once the
             ports are in: the office at the port of loading (or discharge), otherwise the one in that
             port's country. Each shows <Tag>AUTO</Tag> and the reason underneath. If two offices fit and
@@ -417,12 +426,15 @@ const UserManualPage = () => {
             after them, and no leg can leave before the one before it: a pick-up dated after the sailing's
             ETD shows ! until you correct it, and Save refuses the route until then. <Tag>Save route</Tag> keeps the changes;{" "}
             <Tag>Discard</Tag> drops them. For a straightforward port-to-port move, one SEA leg from your
-            POL to your POD is all you need.</P>
+            POL to your POD is all you need. The server holds every change of the route to the same checks,
+            removing a leg included: a change that fixes one of the route's problems always saves, and on a
+            route that already has problems, other changes wait until one is fixed.</P>
           <P>A change the table can't take, such as a second Carrier's Haulage leg on the pick-up, opens a
             dialog that says what's wrong and what the order should be; the leg keeps what it had. If the
             route no longer fits the shipment's contract (other ports, another carrier, or haulage the
             contract doesn't offer), <Tag>Save route</Tag> tells you before saving:{" "}
-            <Tag>Save and remove the contract</Tag> saves the route and takes the contract off, and{" "}
+            <Tag>Save and remove the contract</Tag> saves the route and takes the contract off, and with it its
+            space. The contract type becomes <Tag>Pending</Tag> (no contract decided yet), and{" "}
             <Tag>Add Contract</Tag> then picks one that fits. <Tag>Back</Tag> leaves everything as it was.
             If the carrier already has the booking on that contract (sent or confirmed), the contract stays
             and the route can't be saved until you ask the carrier to amend the booking (Booking &amp; Review).</P>
@@ -794,7 +806,8 @@ const UserManualPage = () => {
           <P>Click <Tag>Generate</Tag> next to any missing document. CargoDesk builds it from the
             shipment's own data, signs it, and saves it as a draft PDF — if something mandatory is
             still missing (a party, a container, a charge line), it tells you exactly what before
-            generating anything half-finished. Review the draft, then <Tag>Confirm</Tag> it once
+            generating anything half-finished; the server refuses such a document too, naming the same
+            things. Review the draft, then <Tag>Confirm</Tag> it once
             it's right.</P>
           <Screenshot src={imgDocuments} alt="The Documents page showing a readiness bar and a list of documents, most still missing" caption="Documents — the bar at top tallies Confirmed / Draft / Missing across every document type this shipment could need. Each row gets its own Generate button once its prerequisites are met." />
         </StepBody>

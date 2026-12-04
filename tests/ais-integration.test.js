@@ -110,7 +110,7 @@ async function login() {
     assert("missing mmsi/name rejected", bad.status >= 400);
 
     console.log("\nScratch shipment + SEA leg with a real POL for ETD/ETA confirmation");
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);

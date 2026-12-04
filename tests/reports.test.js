@@ -67,7 +67,7 @@ async function login(email = "claudeagent@localhost", password = "TestFixture!20
 
     console.log("\nScratch shipment with a BUY + SELL cost line (POL NLRTM -> country NL, carrier MAEU)");
     const today = new Date().toISOString().slice(0, 10);
-    const shp = await request("POST", "/api/shipments", {
+    const shp = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: today,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);

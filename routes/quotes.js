@@ -14,7 +14,7 @@
 // quoted price commonly includes a margin the contract rate alone doesn't show. On conversion,
 // those lines become the new shipment's SELL cost lines (source 'quote'); the BUY side still
 // comes from the real matched contract via the existing importContractRates path, unchanged.
-const { applyColumnFilters, filterOptions, applySearch, applySort, paginate, blanksLast } = require("../lib/tableQuery");
+const { applyColumnFilters, filterOptions, applySearch, applySort, paginate, blanksLast } = require("../lib/tableQuery");
 const { freightTermsValue, incotermFreightTerms, followFreightTerms } = require("../lib/payment-terms");
 const { impliedPrincipal } = require("../lib/incoterm-principal");
 
@@ -398,6 +398,9 @@ module.exports = function quotesRoutes(app, ctx) {
       consigneeId: q.consignee_id, consigneeName: q.consignee_name });
     q.principal_id = q.principal_id || qImplied?.id || null;
     q.principal_name = q.principal_id ? (q.principal_name || qImplied?.name || "") : q.principal_name;
+    // Not yet under the shipment's rules (lib/validation/shipment.js, validation phase 2a): an Accepted quote can't be edited,
+    // so refusing a quote that lacks a consignee, Incoterm or commodity would strand it. Phase 2b adds the dialog that asks for
+    // what the quote lacks (mockup first); then this path runs the same rules (TKT-VP6HMB).
     await query(`INSERT INTO shipments
       (id, pol, pod, carrier_code, contract_type, status, created_at,
        contract_id, contract_ref, commodity_code, shipper_id, shipper_name,

@@ -21,6 +21,11 @@
 import http from "node:http";
 
 let passed = 0;
+// The scenario is written in 2028. It runs in the same ISO weeks and on the same weekdays of the year after next
+// (2028 itself until 2026 ends), so its dates never come within reach of today (TKT-WZ9QM1).
+const isoWeek1Monday = y => { const jan4 = Date.UTC(y, 0, 4); return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * 864e5; };
+const SCENARIO_SHIFT = isoWeek1Monday(new Date().getUTCFullYear() + 2) - isoWeek1Monday(2028);
+const scenarioDay = s => new Date(Date.parse(s) + SCENARIO_SHIFT).toISOString().slice(0, 10);
 let failed = 0;
 
 function request(method, path, body, token) {
@@ -63,7 +68,7 @@ async function login() {
 
 const qs = o => new URLSearchParams(o).toString();
 // Well clear of real data, like the other contract tests: validity and every date in 2028.
-const VALID = { validFrom: "2028-01-01", validTo: "2028-12-31" }, DATE = "2028-11-15";
+const VALID = { validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31") }, DATE = scenarioDay("2028-11-15");
 const leg = (legType, pol, pod, extra = {}) => ({ legType, pol, pod, polLocType: "Terminal", podLocType: "Terminal", ...extra });
 
 (async () => {

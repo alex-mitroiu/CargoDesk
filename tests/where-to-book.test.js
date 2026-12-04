@@ -26,6 +26,11 @@
 import { ensureOffices } from "./helpers/offices.mjs";
 
 const BASE = "http://localhost:3001";
+// The scenario is written in 2028. It runs in the same ISO weeks and on the same weekdays of the year after next
+// (2028 itself until 2026 ends), so its dates never come within reach of today (TKT-WZ9QM1).
+const isoWeek1Monday = y => { const jan4 = Date.UTC(y, 0, 4); return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * 864e5; };
+const SCENARIO_SHIFT = isoWeek1Monday(new Date().getUTCFullYear() + 2) - isoWeek1Monday(2028);
+const scenarioDay = s => new Date(Date.parse(s) + SCENARIO_SHIFT).toISOString().slice(0, 10);
 let passed = 0, failed = 0;
 
 async function request(method, path, body, token) {
@@ -60,7 +65,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     // weekly space, HLCU on loop AL1 with period space, CMDU with no space configured.
     const contract = async (carrierCode, extra = {}, legs = [{ pol: "NLRTM", pod: "USNYC" }]) => {
       const c = (await request("POST", "/api/contracts", { contractNumber: `TC-WTB-${carrierCode}-${rand}`, carrierCode, status: "Active",
-        validFrom: "2028-01-01", validTo: "2028-12-31", legs, rates: [{ serviceCode: "OF", amount: 1850, currency: "USD", unit: "per_container" }], ...extra }, token)).body;
+        validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31"), legs, rates: [{ serviceCode: "OF", amount: 1850, currency: "USD", unit: "per_container" }], ...extra }, token)).body;
       cleanup.contracts.push(c.id);
       return c;
     };
@@ -69,7 +74,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     const hlcu = await contract("HLCU", {}, [{ pol: "NLRTM", pod: "USNYC", vesselService: "AL1" }]);
     const cmdu = await contract("CMDU");
     const space = async (c, extra) => {
-      const r = await request("POST", "/api/allocations", { contractId: c.id, routingIds: [c.routings[0].id], effectiveDate: "2028-01-01", endDate: "2028-12-31", ...extra }, token);
+      const r = await request("POST", "/api/allocations", { contractId: c.id, routingIds: [c.routings[0].id], effectiveDate: scenarioDay("2028-01-01"), endDate: scenarioDay("2028-12-31"), ...extra }, token);
       if (r.status !== 201) throw new Error(`space on ${c.carrierCode}: ${r.status} ${JSON.stringify(r.body)}`);
       cleanup.allocations.push(r.body.id);
       return r.body;
@@ -78,7 +83,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     const hlcuAl1 = await space(hlcu, { allocatedTEU: 10, loopCode: "AL1" });
 
     const ask = async (params, who = token) => {
-      const q = new URLSearchParams({ pol: "NLRTM", pod: "USNYC", etd: "2028-03-08", customerId: shipper.id, commodityCode: "9999", teu: "2", ...params });
+      const q = new URLSearchParams({ pol: "NLRTM", pod: "USNYC", etd: scenarioDay("2028-03-08"), customerId: shipper.id, commodityCode: "9999", teu: "2", ...params });
       return (await request("GET", `/api/where-to-book?${q}`, null, who)).body;
     };
     const opt = (a, rank) => a?.options?.find(o => o.rank === rank);
@@ -88,7 +93,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     assert("no line, no options, no pick", a?.line === null && a.options.length === 0 && a.pick === null && a.lane === "EU-N → NAM", JSON.stringify(a));
     assert("pol and pod are required (400)", (await request("GET", "/api/where-to-book?pol=NLRTM", null, token)).status === 400);
 
-    const line = await request("POST", "/api/lane-steerings", { originLane: "EU-N", destLane: "NAM", validFrom: "2028-01-01", validTo: "2028-12-31",
+    const line = await request("POST", "/api/lane-steerings", { originLane: "EU-N", destLane: "NAM", validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31"),
       note: "MAEU first; HLCU only on AL1", options: [
         { carrierCode: "MSCU", contractId: mscu.id }, { carrierCode: "MAEU", contractId: maeu.id, note: "Weekly allocation" },
         { carrierCode: "HLCU", contractId: hlcu.id }, { carrierCode: "CMDU", contractId: cmdu.id },
@@ -127,12 +132,12 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
         size: "40", type: "HC", hsCode: "940360", cargoDescription: "Flat-pack furniture", grossWeightKg: 9000, volumeCbm: 60 }, token);
       return s.body.id;
     };
-    const S1 = await newShipment("2028-03-09", "2028-03-20");
-    await newShipment("2028-03-10", "2028-03-21");
+    const S1 = await newShipment(scenarioDay("2028-03-09"), scenarioDay("2028-03-20"));
+    await newShipment(scenarioDay("2028-03-10"), scenarioDay("2028-03-21"));
     a = await ask({});
     assert("#2 MAEU is full in week 10 (2 × 40' HC pending)", opt(a, 2)?.status === "full" && opt(a, 2).freeTeu === 0, JSON.stringify(opt(a, 2)));
     assert("the pick moves to #3 HLCU", a.pick?.rank === 3 && a.pick.allocationId === hlcuAl1.id, JSON.stringify(a.pick));
-    a = await ask({ etd: "2028-03-15" });
+    a = await ask({ etd: scenarioDay("2028-03-15") });
     assert("week 11 is a new week: #2 MAEU is the pick again", a.pick?.rank === 2 && opt(a, 2).freeTeu === 4 && opt(a, 2).space[0]?.weekNumber === 11, JSON.stringify(a.pick));
 
     const forS1 = await request("GET", `/api/where-to-book?shipmentId=${S1}`, null, token);
@@ -142,7 +147,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
 
     console.log("\nA customer's own line");
     const own = await request("POST", "/api/lane-steerings", { originLane: "EU-N", destLane: "NAM", customerId: shipper.id, customerName: shipper.companyName,
-      validFrom: "2028-01-01", validTo: "2028-12-31", options: [{ carrierCode: "MAEU", contractId: maeu.id }] }, token);
+      validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31"), options: [{ carrierCode: "MAEU", contractId: maeu.id }] }, token);
     if (own.body?.id) cleanup.steerings.push(own.body.id);
     a = await ask({});
     assert("the shipper's own line wins over the line for everyone", a?.line?.id === own.body?.id && a.options.length === 1, JSON.stringify(a?.line));

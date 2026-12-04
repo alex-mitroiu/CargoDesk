@@ -26,9 +26,10 @@ module.exports = function documentTemplateRoutes(app, ctx) {
   // every document-generating user needs this, not just admins. Registered BEFORE /:id —
   // Express matches route registration order, and /:id would otherwise greedily capture
   // "resolve" as a literal id (a real bug caught by this file's own test).
-  app.get("/api/document-templates/resolve", async (req, res) => {
-    const { docType, officeId, carrierCode } = req.query;
-    if (!docType) return err(res, "docType is required");
+  // The template a document of this type uses for this office and carrier (office+carrier, then office, then generic), or
+  // null. Shared through ctx with the generate route (validation phase 2e: a House B/L laid out by a template skips the
+  // document's prerequisites, as on the Documents page).
+  const resolveTemplate = async (docType, officeId, carrierCode) => {
     let row = null;
     if (officeId && carrierCode) {
       [row] = await query(`${TEMPLATE_JOIN} WHERE t.doc_type=$1 AND t.office_id=$2 AND t.carrier_code=$3 AND t.is_active=TRUE`, [docType, officeId, carrierCode]);
@@ -39,6 +40,13 @@ module.exports = function documentTemplateRoutes(app, ctx) {
     if (!row) {
       [row] = await query(`${TEMPLATE_JOIN} WHERE t.doc_type=$1 AND t.office_id IS NULL AND t.carrier_code IS NULL AND t.is_active=TRUE`, [docType]);
     }
+    return row || null;
+  };
+  ctx.resolveDocumentTemplate = resolveTemplate;
+  app.get("/api/document-templates/resolve", async (req, res) => {
+    const { docType, officeId, carrierCode } = req.query;
+    if (!docType) return err(res, "docType is required");
+    const row = await resolveTemplate(docType, officeId, carrierCode);
     ok(res, row ? mapDocumentTemplate(row) : null);
   });
 

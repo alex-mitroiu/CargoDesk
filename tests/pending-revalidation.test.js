@@ -124,7 +124,7 @@ async function testUpgradeFlow(token, fixture) {
   const { emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId } = await ensureOffices(token);
 
   // Create a Pending shipment with a contractRef that matches the scratch contract
-  const create = await request("POST", "/api/shipments", {
+  const create = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "CNSHA", pod: "USNYC",
     carrierCode: "CMDU",
     status: "Active",

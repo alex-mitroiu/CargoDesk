@@ -4283,22 +4283,26 @@ const BREAK_GLASS_EMAILS = new Set(
 const auth = (allowed = []) => async (req, res, next) => {
   const header = req.headers["authorization"];
   if (!header?.startsWith("Bearer ")) return err(res, "Unauthorized", 401);
-  try {
-    const payload = jwt.verify(header.slice(7), JWT_SECRET);
-    // support old single-role tokens and new multi-role tokens
-    payload.roles = Array.isArray(payload.roles) ? payload.roles
-      : (payload.role ? [payload.role] : ['viewer']);
-    if (allowed.length && !allowed.some(r => payload.roles.includes(r)))
-      return err(res, "Forbidden", 403);
-    // token_version check — invalidates tokens issued before a revoke
-    if (payload.tv != null) {
-      const [row] = await query("SELECT token_version, is_active FROM users WHERE id=$1", [payload.id]);
-      if (!row || !row.is_active) return err(res, "Account inactive", 401);
-      if (row.token_version !== payload.tv) return err(res, "Session revoked — please sign in again", 401);
-    }
-    req.user = payload;
-    next();
-  } catch { err(res, "Invalid or expired token", 401); }
+  let payload;
+  try { payload = jwt.verify(header.slice(7), JWT_SECRET); }
+  catch { return err(res, "Invalid or expired token", 401); }
+  // support old single-role tokens and new multi-role tokens
+  payload.roles = Array.isArray(payload.roles) ? payload.roles
+    : (payload.role ? [payload.role] : ['viewer']);
+  if (allowed.length && !allowed.some(r => payload.roles.includes(r)))
+    return err(res, "Forbidden", 403);
+  // token_version check — invalidates tokens issued before a revoke
+  if (payload.tv != null) {
+    // A failed lookup says nothing about the token: 503, never 401 (which the app takes as "sign in again" — the
+    // 2026-12-03 sanity test; this used to share the token's catch and signed the user out on a database hiccup).
+    let row;
+    try { [row] = await query("SELECT token_version, is_active FROM users WHERE id=$1", [payload.id]); }
+    catch (e) { console.error("[auth] session check failed:", e.message); return err(res, "Could not check the session — try again", 503); }
+    if (!row || !row.is_active) return err(res, "Account inactive", 401);
+    if (row.token_version !== payload.tv) return err(res, "Session revoked — please sign in again", 401);
+  }
+  req.user = payload;
+  next();
 };
 
 // Role check only (token already verified by global middleware). Collapses to just the active

@@ -83,7 +83,9 @@ function assert(label, condition, detail = "") {
     const other = await request("PUT", `/api/shipments/${good.body.id}`, { incoterm: "CIF" }, token);
     assert("an edit that doesn't touch the commodity still saves", other.status === 200 && other.body.incoterm === "CIF");
     const cleared = await request("PUT", `/api/shipments/${good.body.id}`, { commodityCode: "" }, token);
-    assert("clearing the commodity is allowed", cleared.status === 200 && cleared.body.commodityCode === "");
+    // Required on every path since validation phase 2a (the user's answer A, 2026-12-03): clearing it is refused.
+    assert("clearing the commodity is refused (400 VALIDATION, it's required)", cleared.status === 400 && cleared.body.code === "VALIDATION"
+      && cleared.body.problems.some(p => p.field === "commodityCode"), JSON.stringify(cleared.body).slice(0, 200));
 
     console.log("\nQuotes and opportunities");
     const badQuote = await request("POST", "/api/quotes", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", commodityCode: "8471.30", customerName: "Commodity Test Co" }, token);

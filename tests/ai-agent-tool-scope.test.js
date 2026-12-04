@@ -154,8 +154,8 @@ async function chatRequestingTool(token, userMessage, name, input) {
     // CI failure caught right after this file first shipped.
     const scopedPol = "NLRTM";
     const otherPol   = "DEHAM";
-    const inScopeShipRes = await request("POST", "/api/shipments", { pol: scopedPol, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
-    const outOfScopeShipRes = await request("POST", "/api/shipments", { pol: otherPol, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
+    const inScopeShipRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: scopedPol, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
+    const outOfScopeShipRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: otherPol, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
     assert("in-scope scratch shipment created", inScopeShipRes.status === 200 || inScopeShipRes.status === 201);
     assert("out-of-scope scratch shipment created", outOfScopeShipRes.status === 200 || outOfScopeShipRes.status === 201);
     const inScope    = inScopeShipRes.body;

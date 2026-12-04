@@ -52,7 +52,7 @@ describe("Share Token & Customer Tracking Suite", () => {
     cy.request({
       method: "POST", url: "/api/shipments",
       headers: { Authorization: `Bearer ${tok}` },
-      body: {
+      body: { principalName: "Cypress Shipper", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
         status: "Active", contractType: "SPOT", etd: "2026-09-01",
         bookingRef: "BKG-CYPRESS-SHARE", shipperName: "Cypress Shipper",

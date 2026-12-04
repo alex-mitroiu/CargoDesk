@@ -142,7 +142,7 @@ function ruleTests() {
 
     console.log("\nPOST /api/shipments fills a side sent empty, with the same answer");
     const base = { carrierCode: "MAEU", status: "Active", contractType: "SPOT", incoterm: "FOB", etd: futureDate(10), eta: futureDate(24) };
-    const filled = await request("POST", "/api/shipments", { ...base, ...route }, token);
+    const filled = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...base, ...route }, token);
     if (res.body.emo.officeId && res.body.imo.officeId) {
       assert("created with no offices sent (201)", filled.status === 201, JSON.stringify(filled.body));
       if (filled.status === 201) cleanup.shipments.push(filled.body.id);
@@ -152,13 +152,13 @@ function ruleTests() {
       assert("the rule can't decide this route here, so creation without offices is refused (400)", filled.status === 400, JSON.stringify(filled.body));
       if (filled.status === 201) cleanup.shipments.push(filled.body.id);
     }
-    const refused = await request("POST", "/api/shipments", { ...base, pol: "AQXXX", pod: route.pod }, token);
+    const refused = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...base, pol: "AQXXX", pod: route.pod }, token);
     assert("nothing fits the POL and no EMO sent: refused (400)", refused.status === 400, JSON.stringify(refused.body));
     assert("…saying which side and why", /emoOfficeId required \(No export office at AQXXX/.test(refused.body?.error || ""), JSON.stringify(refused.body));
-    const kept = await request("POST", "/api/shipments", { ...base, pol: "AQXXX", pod: "AQXXX", emoOfficeId, imoOfficeId }, token);
+    const kept = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...base, pol: "AQXXX", pod: "AQXXX", emoOfficeId, imoOfficeId }, token);
     assert("offices sent by the caller are kept, whatever the rule says (201)", kept.status === 201 && kept.body.emoOfficeId === emoOfficeId && kept.body.imoOfficeId === imoOfficeId, JSON.stringify(kept.body));
     if (kept.status === 201) cleanup.shipments.push(kept.body.id);
-    const half = await request("POST", "/api/shipments", { ...base, ...route, emoOfficeId }, token);
+    const half = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...base, ...route, emoOfficeId }, token);
     if (res.body.imo.officeId) {
       assert("only the empty side is filled", half.status === 201 && half.body.emoOfficeId === emoOfficeId && half.body.imoOfficeId === res.body.imo.officeId, JSON.stringify(half.body));
       if (half.status === 201) cleanup.shipments.push(half.body.id);

@@ -95,7 +95,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
     // ─── Bug 1 — screening override role gate ──────────────────────────────────────────────────
     console.log("\nBug 1 — shipment screening override rejects a viewer");
     {
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);
@@ -121,7 +121,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
     // ─── Bug 2 — customs-filing broker + priced-cargo gate ─────────────────────────────────────
     console.log("\nBug 2 — customs filing creation rejected with no broker and no priced cargo");
     {
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { principalName: "WF Bug2 Shipper Co", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         // Shipper/Consignee set from the start (TKT-6A7J45 story 7 added a USPPI/Consignee
         // check too) — this test is specifically about the broker/cargo gate, not this one.
@@ -157,13 +157,15 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
         companyName: "WF Bug3 Held Co", creditHold: true, creditHoldReason: "Test hold",
       }, adminToken);
 
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         principalId: customerId, principalName: "WF Bug3 Held Co",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);
       const shipmentId = ship.body.id;
       cleanupShipments.push(shipmentId);
+      // A freight invoice needs a SELL line to bill (validation phase 2e); the hold is what refuses it here.
+      await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 1850, exchangeRate: 1 }, adminToken);
 
       const invoiceAttempt = await request("POST", `/api/shipments/${shipmentId}/documents/generate`,
         { html: SAMPLE_HTML, filename: "FR01-test.html", docType: "FR01" }, adminToken);
@@ -178,11 +180,11 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
     // ─── Consistency 4 — status enum validation ────────────────────────────────────────────────
     console.log("\nConsistency 4 — shipments.status enum validation");
     {
-      const bad = await request("POST", "/api/shipments", {
+      const bad = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Not A Real Status",
       }, adminToken);
       assert("bogus shipment status rejected", bad.status === 400);
-      const good = await request("POST", "/api/shipments", {
+      const good = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);
@@ -214,7 +216,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
     // ─── Consistency 5 — milestone out-of-order completion is flagged, not blocked ─────────────
     console.log("\nConsistency 5 — completing a milestone out of order is flagged (soft warning)");
     {
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);
@@ -239,7 +241,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
     // ─── Process automation 7 — ops-automation sweep ───────────────────────────────────────────
     console.log("\nProcess automation 7 — sweep creates a ticket for an overdue milestone, dedupes on rerun");
     {
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);
@@ -271,7 +273,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
     // ─── Process automation 8 — durable ATTEMPTED event before the real call ──────────────────
     console.log("\nProcess automation 8 — document generation writes an ATTEMPTED event before the pdf-render call");
     {
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);
@@ -286,7 +288,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
 
     console.log("\nProcess automation 8 — EDI send writes EDI_SEND_ATTEMPTED before the distribution-service call");
     {
-      const ship = await request("POST", "/api/shipments", {
+      const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, adminToken);

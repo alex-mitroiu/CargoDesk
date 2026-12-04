@@ -22,6 +22,8 @@ const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
 
 const inDays = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+// The contract runs to the end of the year after next: a fixed end let the hourly sweep expire it (TKT-WZ9QM1).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-12-31`;
 
 describe("Contracts & Schedules: route dialogs and a contract that no longer fits", () => {
   let tok, shipperId, consigneeId, contractId, emoOfficeId, imoOfficeId;
@@ -77,7 +79,7 @@ describe("Contracts & Schedules: route dialogs and a contract that no longer fit
   before(() => {
     api("POST", "/customers", { companyName: `Route Dialog Shipper ${stamp} BV` }).then(res => { shipperId = res.body.id; })
       .then(() => api("POST", "/customers", { companyName: `Route Dialog Consignee ${stamp} Inc` })).then(res => { consigneeId = res.body.id; })
-      .then(() => api("POST", "/contracts", { carrierCode: "HLCU", contractNumber, status: "Active", validFrom: "2026-01-01", validTo: "2027-12-31",
+      .then(() => api("POST", "/contracts", { carrierCode: "HLCU", contractNumber, status: "Active", validFrom: "2026-01-01", validTo: VALID_TO,
         // One line, NLRTM → USNYC, with the carrier's pick-up from a door at NLAMS (shipment A's route).
         legs: [{ pol: "NLRTM", pod: "USNYC", polCarrierHaulage: true, polLocType: "Door", polHaulageLocations: "NLAMS" }] }))
       .then(res => { expect(res.status).to.eq(201); contractId = res.body.id; })
@@ -156,7 +158,8 @@ describe("Contracts & Schedules: route dialogs and a contract that no longer fit
     cy.get('[data-testid="shipment-schedules-drop-contract-save-btn"]', { timeout: 10000 }).click();
     cy.contains(`Saved. ${contractNumber} came off`, { timeout: 15000 }).should("be.visible");
     api("GET", `/shipments/${shipments.drop}`).then(res => {
-      expect(res.body.contractType).to.eq("Central");
+      // Pending, no contract decided: a Central shipment needs its contract (validation phase 2a, the user 2026-12-04).
+      expect(res.body.contractType).to.eq("Pending");
       expect(res.body.contractId || "").to.eq("");
       expect(res.body.contractRef || "").to.eq("");
     });

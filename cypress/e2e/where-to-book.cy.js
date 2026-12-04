@@ -49,9 +49,9 @@ describe("Where to book", () => {
       .then(() => api("POST", "/lane-steerings", { originLane: "EU-N", destLane: "NAM", validFrom: inDays(-7), validTo: inDays(90),
         note: `MAEU first, UI ${stamp}`, options: [{ carrierCode: "MAEU", contractId: maeu.id }, { carrierCode: "HLCU", contractId: hlcu.id, note: "Only when MAEU is full" }] }))
       .then(res => { expect(res.status, JSON.stringify(res.body)).to.eq(201); lineId = res.body.id; })
-      // A Central shipment sailing today, 1 × 40' HC, no contract yet.
+      // A shipment sailing today, 1 × 40' HC, no contract yet: Pending (a Central one needs its contract since validation phase 2a).
       .then(() => api("POST", "/shipments", {
-        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractId: "",
+        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Pending", contractId: "",
         etd: inDays(0), eta: inDays(12), incoterm: "FOB", commodityCode: "9999", cargoReadyDate: inDays(-2),
         shipperId, shipperName: `Where To Book UI Shipper ${stamp} BV`, consigneeId, consigneeName: `Where To Book UI Consignee ${stamp} Inc`,
         principalId: shipperId, principalName: `Where To Book UI Shipper ${stamp} BV`, emoOfficeId, imoOfficeId,
@@ -113,6 +113,9 @@ describe("Where to book", () => {
   it("assigning the contract: #1 pre-selected; #2 instead asks why, and the shipment says out of order", () => {
     goto(`shipments/${shipmentId}/schedules`);
     cy.get('[data-testid="shipment-schedules-contract-btn"]', { timeout: 20000 }).click();
+    // A Pending shipment (no contract decided) starts at the contract type: Central, then search the contracts.
+    cy.get('[data-testid="shipment-schedules-contract-assign-type-field"]', { timeout: 10000 }).contains("button", "Central").click();
+    cy.get('[data-testid="shipment-schedules-contract-assign-search-btn"]').click();
     cy.get('[data-testid="where-to-book"]', { timeout: 20000 }).should("be.visible");
     // Not on MAEU's space yet: all 4 TEU of the week are free.
     cy.get('[data-testid="where-to-book-option-1"]').should("contain", "THE PICK").and("contain", "4 of 4 TEU free");

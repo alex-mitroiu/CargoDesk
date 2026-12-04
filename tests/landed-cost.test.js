@@ -98,7 +98,7 @@ async function login() {
 
     console.log("\nLanded-cost estimate — real priced pack items, mixed HS chapters, freight from SELL cost lines");
     const cust = await request("POST", "/api/customers", { companyName: "Test Landed Cost Co" }, token);
-    const ship1 = await request("POST", "/api/shipments", {
+    const ship1 = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: cust.body.id, principalName: "Test Landed Cost Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -137,7 +137,7 @@ async function login() {
 
     console.log("\nLanded-cost estimate — no pack items priced, falls back to the shipment's own declaredValue");
     const cust2 = await request("POST", "/api/customers", { companyName: "Test Landed Cost Fallback Co" }, token);
-    const ship2 = await request("POST", "/api/shipments", {
+    const ship2 = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: cust2.body.id, principalName: "Test Landed Cost Fallback Co", declaredValue: 3000, declaredValueCurrency: "USD",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -151,7 +151,7 @@ async function login() {
 
     console.log("\nLanded-cost estimate — nothing priced at all and no declaredValue set");
     const cust3 = await request("POST", "/api/customers", { companyName: "Test Landed Cost None Co" }, token);
-    const ship3 = await request("POST", "/api/shipments", {
+    const ship3 = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: cust3.body.id, principalName: "Test Landed Cost None Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

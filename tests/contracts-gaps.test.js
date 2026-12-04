@@ -144,7 +144,7 @@ async function login() {
     const withdrawDraft = await request("POST", `/api/contracts/${draftPastDate.body.id}/withdraw`, {}, token);
     assert("withdraw rejected on a non-Active (Draft) contract", withdrawDraft.status >= 400 && /Active contract can be withdrawn/i.test(withdrawDraft.body.error || ""));
 
-    const shp = await request("POST", "/api/shipments", {
+    const shp = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractId: activeId,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -166,7 +166,7 @@ async function login() {
     // Distinct from /entity-events/shipment_leg/:id (already covered by ais-integration.test.js)
     // and the generic entity_events branch (covered by contract-improvements.test.js) — this one
     // specifically reads shipment_events, keyed by shipment_id.
-    const evShp = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
+    const evShp = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
     await request("PUT", `/api/shipments/${evShp.body.id}`, { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active", bookingRef: "TESTBOOKREF" }, token);
     const shipmentEvents = await request("GET", `/api/entity-events/shipment/${evShp.body.id}`, null, token);
     assert("shipment entity-events returns 200", shipmentEvents.status === 200);

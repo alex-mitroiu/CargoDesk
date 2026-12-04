@@ -126,7 +126,7 @@ async function confirmDoc(shipmentId, docId, token) {
     console.log("\nScratch customer + shipment + confirmed invoice");
     const cust = await request("POST", "/api/customers", { companyName: "Test Billing Co" }, token);
     const customerId = cust.body.id;
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: customerId, principalName: "Test Billing Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -232,7 +232,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nInvoice-deadline queue — a shipment delivered past its deadline with no confirmed invoice shows up");
     await request("PUT", `/api/customers/${custDl.body.id}`, { companyName: "Test Deadline Co", invoiceDeadlineDays: 5 }, token);
-    const shipDl = await request("POST", "/api/shipments", {
+    const shipDl = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custDl.body.id, principalName: "Test Deadline Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -265,7 +265,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nInvoice-deadline queue — a customer with no invoiceDeadlineDays configured never appears");
     const custNoDl = await request("POST", "/api/customers", { companyName: "Test No Deadline Co" }, token);
-    const shipNoDl = await request("POST", "/api/shipments", {
+    const shipNoDl = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custNoDl.body.id, principalName: "Test No Deadline Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -283,7 +283,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nBilling Performance report — row shape tracks a real invoice through its whole lifecycle");
     const custBp = await request("POST", "/api/customers", { companyName: "Test Billing Report Co", creditTermsDays: 0 }, token);
-    const shipBp = await request("POST", "/api/shipments", {
+    const shipBp = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custBp.body.id, principalName: "Test Billing Report Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -336,7 +336,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nBilling Performance report — Missing (real bug fix: a shipment past its invoice deadline with NO invoice at all was completely invisible to this report, since it only ever scanned shipment_documents)");
     const custMiss = await request("POST", "/api/customers", { companyName: "Test Billing Missing Co", invoiceDeadlineDays: 5 }, token);
-    const shipMiss = await request("POST", "/api/shipments", {
+    const shipMiss = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custMiss.body.id, principalName: "Test Billing Missing Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -378,7 +378,7 @@ async function confirmDoc(shipmentId, docId, token) {
     const tmBpLogin = await request("POST", "/api/auth/login", { email: tmEmailBp, password: "TmBpScope!2026Zq" });
 
     const custInScope = await request("POST", "/api/customers", { companyName: "Test Scope In Co" }, token);
-    const shipInScope = await request("POST", "/api/shipments", {
+    const shipInScope = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custInScope.body.id, principalName: "Test Scope In Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -388,7 +388,7 @@ async function confirmDoc(shipmentId, docId, token) {
     await confirmDoc(shipInScope.body.id, docInScope.id, token);
 
     const custOutOfScope = await request("POST", "/api/customers", { companyName: "Test Scope Out Co" }, token);
-    const shipOutOfScope = await request("POST", "/api/shipments", {
+    const shipOutOfScope = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "DEHAM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custOutOfScope.body.id, principalName: "Test Scope Out Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -453,7 +453,7 @@ async function confirmDoc(shipmentId, docId, token) {
       smtpHost: "127.0.0.1", smtpPort: 1, secureMode: "none", fromAddress: "noreply@example.com", fromName: "Test Sweep Office",
     }, token);
     const custSweep = await request("POST", "/api/customers", { companyName: "Test Sweep Co", creditTermsDays: 0, reminderEnabled: true, reminderIntervalDays: 5 }, token);
-    const shipSweep = await request("POST", "/api/shipments", {
+    const shipSweep = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custSweep.body.id, principalName: "Test Sweep Co", emoOfficeId: officeSweep.body.id,
       imoOfficeId: defaultImoOfficeId,
@@ -470,7 +470,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nReminder sweep — a customer with reminders disabled is never picked up, even when otherwise identically overdue and unpaid");
     const custDisabled = await request("POST", "/api/customers", { companyName: "Test Sweep Disabled Co", creditTermsDays: 0, reminderEnabled: false }, token);
-    const shipDisabled = await request("POST", "/api/shipments", {
+    const shipDisabled = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custDisabled.body.id, principalName: "Test Sweep Disabled Co", emoOfficeId: officeSweep.body.id,
       imoOfficeId: defaultImoOfficeId,
@@ -483,7 +483,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nReminder sweep — a not-yet-overdue invoice for a reminder-enabled customer is never picked up");
     const custFuture = await request("POST", "/api/customers", { companyName: "Test Sweep Future Co", creditTermsDays: 365, reminderEnabled: true }, token);
-    const shipFuture = await request("POST", "/api/shipments", {
+    const shipFuture = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custFuture.body.id, principalName: "Test Sweep Future Co", emoOfficeId: officeSweep.body.id,
       imoOfficeId: defaultImoOfficeId,

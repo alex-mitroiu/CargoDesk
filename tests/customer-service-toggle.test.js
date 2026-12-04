@@ -149,7 +149,7 @@ async function setSource(token, value) {
     assert("held customer created in remote mode", custHold.status === 201 && custHold.body.creditHold === true, JSON.stringify(custHold.body));
     custHoldId = custHold.body.id;
 
-    const shipHold = await request("POST", "/api/shipments", {
+    const shipHold = await request("POST", "/api/shipments", { consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       shipperId: custHoldId, shipperName: custHold.body.companyName,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -201,7 +201,7 @@ async function setSource(token, value) {
     assert("child customer created with parentCustomerId set", childCust.status === 201 && childCust.body.parentCustomerId === parentCustId, JSON.stringify(childCust.body));
     childCustId = childCust.body.id;
 
-    const rollupShip = await request("POST", "/api/shipments", {
+    const rollupShip = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: childCustId, principalName: childCust.body.companyName,
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -228,7 +228,7 @@ async function setSource(token, value) {
       assert("clean-name customer created in remote mode", crossRefCust.status === 201, JSON.stringify(crossRefCust.body));
       crossRefCustId = crossRefCust.body.id;
 
-      const crossRefShip = await request("POST", "/api/shipments", {
+      const crossRefShip = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
         principalId: crossRefCustId, principalName: crossRefCust.body.companyName,
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

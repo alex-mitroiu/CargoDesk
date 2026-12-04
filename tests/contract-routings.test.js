@@ -17,6 +17,8 @@ import http from "node:http";
 import { ensureOffices } from "./helpers/offices.mjs";
 
 const BASE = "http://localhost:3001";
+// Contracts run to the start of the year after next: a fixed end let the hourly sweep expire them (TKT-WZ9QM1).
+const VALID_TO =`${new Date().getUTCFullYear() + 2}-01-01`;
 let passed = 0;
 let failed = 0;
 
@@ -79,7 +81,7 @@ async function login() {
       const num = `RTGTEST-LEGACY-${Date.now()}`;
       const r = await request("POST", "/api/contracts", {
         contractNumber: num, carrierCode: "MAEU", status: "Active",
-        validFrom: "2026-01-01", validTo: "2027-01-01",
+        validFrom: "2026-01-01", validTo: VALID_TO,
         legs: [{ pol: "NLRTM", pod: "USNYC" }],
         rates: [{ serviceCode: "OF", amount: 500, currency: "USD", unit: "per_container" }],
       }, token);
@@ -97,7 +99,7 @@ async function login() {
       assert("match carries the contract-wide rate", mine[0].rates.length === 1);
 
       const resaved = await request("PUT", `/api/contracts/${legacyContractId}`, {
-        contractNumber: num, carrierCode: "MAEU", status: "Active", validFrom: "2026-01-01", validTo: "2027-01-01",
+        contractNumber: num, carrierCode: "MAEU", status: "Active", validFrom: "2026-01-01", validTo: VALID_TO,
         legs: [{ pol: "NLRTM", pod: "USNYC" }],
         rates: [{ serviceCode: "OF", amount: 500, currency: "USD", unit: "per_container" }],
       }, token);
@@ -108,7 +110,7 @@ async function login() {
     console.log("\nSide-by-side lanes become separate lines; several pick-up places stay on one line's Pick-up leg (typed legs, 2026-11-07); duplicates are refused");
     {
       const lanes = await request("POST", "/api/contracts", {
-        contractNumber: `RTGTEST-LANES-${Date.now()}`, carrierCode: "HLCU", status: "Active", validFrom: "2026-01-01", validTo: "2027-01-01",
+        contractNumber: `RTGTEST-LANES-${Date.now()}`, carrierCode: "HLCU", status: "Active", validFrom: "2026-01-01", validTo: VALID_TO,
         legs: [
           { pol: "NLRTM", pod: "USLAX" }, { pol: "DEBRE", pod: "USLAX" },
           { pol: "NLRTM", pod: "USNYC", polLocType: "Door", podLocType: "Door", polCarrierHaulage: true, podCarrierHaulage: true,
@@ -123,7 +125,7 @@ async function login() {
         JSON.stringify((lanes.body.legs || []).map(l => [l.legType, l.pol, l.pod])));
 
       const dup = await request("POST", "/api/contracts", {
-        contractNumber: `RTGTEST-DUP-${Date.now()}`, carrierCode: "HLCU", status: "Draft", validFrom: "2026-01-01", validTo: "2027-01-01",
+        contractNumber: `RTGTEST-DUP-${Date.now()}`, carrierCode: "HLCU", status: "Draft", validFrom: "2026-01-01", validTo: VALID_TO,
         routings: [{ name: "Direct" }, { name: "Direct again" }],
         legs: [{ pol: "NLRTM", pod: "USNYC", routingIndex: 0 }, { pol: "NLRTM", pod: "USNYC", routingIndex: 1 }],
       }, token);
@@ -138,7 +140,7 @@ async function login() {
       const num = `RTGTEST-HLCU-${Date.now()}`;
       const r = await request("POST", "/api/contracts", {
         contractNumber: num, carrierCode: "HLCU", namedAccount: "Kuehne+Nagel", status: "Active",
-        validFrom: "2026-01-01", validTo: "2027-01-01",
+        validFrom: "2026-01-01", validTo: VALID_TO,
         routings: [
           { name: "Via Shanghai/Rotterdam",     transitDays: 38 },
           { name: "Via Shanghai/Hamburg",       transitDays: 36 },
@@ -200,7 +202,7 @@ async function login() {
 
       console.log("\nShipment assignment: importContractRates pulls only the assigned routing's rates");
       const rtgIdA = byName["Via Shanghai/Rotterdam"].routingId;
-      const shipRes = await request("POST", "/api/shipments", {
+      const shipRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "CNCKG", pod: "SEGOT", carrierCode: "HLCU", contractType: "Central",
         contractId, contractRoutingId: rtgIdA,
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -284,7 +286,7 @@ async function login() {
       console.log("\nA leg sent without a routing: its own line, or refused when it duplicates one");
       const looseDup = await request("POST", "/api/contracts", {
         contractNumber: `RTGTEST-DRAFT-${Date.now()}`, carrierCode: "HLCU", status: "Draft",
-        validFrom: "2026-01-01", validTo: "2027-01-01",
+        validFrom: "2026-01-01", validTo: VALID_TO,
         routings: [{ name: "Via Rotterdam", transitDays: 30 }],
         legs: [
           { pol: "CNCKG", pod: "SEGOT", routingIndex: 0 },
@@ -296,7 +298,7 @@ async function login() {
       if (looseDup.body.id) cleanupContracts.push(looseDup.body.id);
       const looseOwn = await request("POST", "/api/contracts", {
         contractNumber: `RTGTEST-DRAFT2-${Date.now()}`, carrierCode: "HLCU", status: "Draft",
-        validFrom: "2026-01-01", validTo: "2027-01-01",
+        validFrom: "2026-01-01", validTo: VALID_TO,
         routings: [{ name: "Via Rotterdam", transitDays: 30 }],
         legs: [
           { pol: "CNCKG", pod: "SEGOT", routingIndex: 0 },

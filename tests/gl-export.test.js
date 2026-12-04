@@ -97,7 +97,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     assert("Unmapped control account round-trips", settingsAfter.body.gl_control_account_unmapped === `9999-${rand}`);
 
     console.log("\nScratch shipment with one mapped SELL charge (confirmed invoice) and one unmapped SELL charge");
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: "2026-09-01",
       emoOfficeId, imoOfficeId,
     }, token);
@@ -158,9 +158,9 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     const vatBranch = await request("POST", "/api/branches", { code: `GV${rand}`, name: `GL VAT Entity ${rand}`, countryCode: "NL", currency: "EUR", standardVatRate: 20 }, token);
     const vatOffice = await request("POST", "/api/offices", { unlocode: `NV${rand.slice(0, 3)}`, department: "SE", name: "GL VAT Office", branchId: vatBranch.body.id }, token);
     assert("scratch entity with a 20% standard rate", vatBranch.body.standardVatRate === 20 && !!vatOffice.body.id, JSON.stringify([vatBranch.body, vatOffice.body]));
-    const vShip = (await request("POST", "/api/shipments", {
+    const vShip = (await request("POST", "/api/shipments", { principalName: "Hudson Import Inc", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-GLVAT", etd: "2026-10-05", incoterm: "FOB",
-      emoOfficeId: vatOffice.body.id, imoOfficeId: vatOffice.body.id }, token)).body.id;
+      emoOfficeId: vatOffice.body.id, imoOfficeId }, token)).body.id; // the IMO an import (SI) office: validation phase 2a
     const vLine = body => request("POST", `/api/shipments/${vShip}/cost-lines`, { currency: "USD", exchangeRate: 1, ...body }, token).then(r => r.body.id);
     const sellStd = await vLine({ type: "SELL", chargeCode: "Ocean Freight", amount: 1000, vatRate: 20 });
     const sellZero = await vLine({ type: "SELL", chargeCode: `Customs-${rand}`, amount: 300, vatTreatment: "zero_rated" });

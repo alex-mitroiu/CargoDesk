@@ -61,7 +61,7 @@ async function login() {
 const SAMPLE_HTML = `<html><body><h1>Freight Invoice (test fixture)</h1></body></html>`;
 
 async function scratchShipment(token, emoOfficeId, imoOfficeId) {
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: "2026-09-01",
     emoOfficeId, imoOfficeId,
   }, token);

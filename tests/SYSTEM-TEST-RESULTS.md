@@ -1369,6 +1369,124 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-04: v0.91.20 "Tally" — validation phases 2c–2e and the pre-release audit (TKT-VP6HMB; audit TKT-90NLYC)
+
+The CI replica's empty databases, everything uncommitted. Phase 2c: the route (the legs meet, a sea leg with a vessel names its
+carrier, the save rule on every leg write including DELETE) and saved sailings' dates. 2d: the container import's duplicates and
+the service types. 2e: a document's prerequisites on the server. Then the audit of everything since v0.91.19.
+
+| Check | Result |
+|---|---|
+| Full backend, every file on its own | **152/152 files** (144 in the full run; the 8 that failed were fixtures breaking the new rules, all passing after the fixes below; new: `tests/validation-routes.test.js` 40/40, in the chain after `validation-shipment`) |
+| After the audit fix (A1), the schedule files | `schedule-catalog` 77/77, `schedules` 53/53, `pending-revalidation` 19/19 |
+| Vitest | **708/708 in 70 files** (new: `src/utils/docRequirements.parity.test.js`; `legChain.parity.test.js` now compares the handover kind; `shipmentServicePages.parity.test.js` the service types) |
+| Cypress, every spec in ONE run in Edge | **44/44 specs, 325/325 tests** (10 min 30 s) |
+| Outside the npm chain, touched by the codemod | `tests/office-side-permissions.test.js` 52/52 |
+| Production build | OK, from `c:\…` and from `C:\…` (see the correction below) |
+
+The fixtures that broke the new rules:
+- **A pick-up ending at a port's container yard** while the sea leg starts at the port's terminal (the screen has refused that
+  route since 837e8b1): `sea-leg-terminal`, `carrier-booking-fixes` (3), `dcsa-booking-doors`, `haulage-stops`. The pick-ups now
+  end at the terminal; `sea-leg-terminal` keeps its "a pick-up keeps a container yard" check on a shipment of its own.
+- **Documents generated without their prerequisites:** a CI01 with no container (`document-signing`), a PL01 used as "some
+  other document" (`invoice-reversal`, `receivables-gross`, now an IC01), an FR01 with no SELL line on a credit hold
+  (`workflow-improvements`, now with one SELL line, so the hold is what refuses it).
+
+The audit (everything since v0.91.19: the session check, the PDF signature fix, the stale dates, validation 2a and 2c–2e), read
+path by path against every other writer of the same data:
+- **A1 TKT-OXFS22 (fixed): editing a saved sailing moved the sea legs past the route rules.** PUT `/api/shipments/:id/schedules/:scheduleId`
+  writes the first sea leg's vessel, voyage, ETD and carrier and the last one's ETA directly. A sailing moved to leave before the
+  pick-up arrives saved. It now runs the leg routes' save rule (400 `ROUTE_RULES`); a call that moves no leg isn't judged, since
+  Contracts & Schedules saves the legs first and then the sailing with the same values.
+- **Noted, by design:** the carrier's facts write legs without the rules (accepting the carrier's version, the escalation's rebook,
+  AIS and Track & Trace actual times): a gap they leave shows on Contracts & Schedules, where a fix always saves. Quote conversion
+  is exempt until 2b; the QA import on purpose. The document-template resolve route is behind the global `/api` sign-in.
+- **Sound:** every rule runs before anything is written; Cancelled is never refused; the session check deletes a token only on a
+  refusal; the signature reader takes the DER length.
+
+**Correction: the "intermittent" Vite build failure has a cause.** "[vite:html-inline-proxy] … No matching HTML proxy module
+found" happens every time the working directory's drive letter is lower case (`c:\…`, how the VS Code terminal and this
+session's shell start) and never with `C:\…`: 3 of 3 builds failed from `c:`, the same build passed from `C:` (2026-12-04).
+`vite.config.js` now gives Vite the project root with the drive letter in capitals; both forms build.
+
+### 2026-12-04: validation phase 2a, the shipment's rules on every path (TKT-VP6HMB, epic TKT-H2C02L)
+
+The CI replica's empty databases, everything uncommitted.
+
+| Check | Result |
+|---|---|
+| Full backend, every file on its own | **151/151 files** (new: `tests/validation-shipment.test.js` 32/32, in the chain after `shipment-crud`) |
+| The 25 files using the new contract helper or `helpers/house-bl.mjs`, after its last change | **25/25** |
+| Vitest | **697/697** |
+| Cypress, every spec in ONE run in Edge | **44/44 specs, 325/325 tests** (12 min 36 s) |
+| Production build | OK (an intermittent Vite html-inline-proxy failure once, gone on the retry; see the correction above) |
+
+What it took: the first full run after the rules went in failed 59 files. Every test and spec that creates shipments now sends
+complete data: a codemod added the missing parties, CIF, FAK 9999 and, where the server can't imply one, a principal (341
+payloads in 97 files). A Central one gets a real contract from `ensureContract`. Tests that relied on a gap were rewritten:
+- clearing the commodity, and a blank shipper on a bare booking;
+- a shipment created with the cargo ready after the ETD;
+- an export (SE) office used as the IMO, three times;
+- "a contract typed in" became a SPOT quote, and two specs' Central shipments with no contract became Pending.
+
+Found on the way:
+- Contract numbers are unique across carriers; the helper appends the carrier's code when another carrier holds the number.
+- The helper's contract must allow dangerous goods: the typed reference it replaces checked nothing.
+- A Pending shipment's contract dialog starts at the contract type (one more click to Central).
+
+### 2026-12-03: stale-dated tests (TKT-WZ9QM1), the whole suite with the clock moved forward, and the final runs
+
+The CI replica's empty databases, with `tests/helpers/fake-clock.cjs` loaded into the monolith, the services and every test file
+(`FAKE_CLOCK_OFFSET_DAYS`; pglite's `now()` follows).
+
+| Run | Result |
+|---|---|
+| +400 days (to 2028-01-07) | **147/150 files**: `contract-routings`, the contract service's `contracts-crud`, `contract-service-toggle` published contracts ending 2027-01-01 ("Valid To is already in the past") |
+| +1,600 days (to 2031-04-21), after those fixes | **148/150**: `contract-improvements` revived a contract to 2030-01-01; `customer-statements` filtered lines up to 2030-01-01 and lost every line dated today |
+| +1,600 days, the two again after the fix | **2/2** (39/39, 73/73) |
+| Real clock, every file on its own | **149/150 files**; `document-signing` failed once at verification ("Too few bytes to read ASN.1 value") and passed 6/6 on the rerun. A real bug in our verifier, see below (TKT-8OAN90). After the fix: 3/3 runs |
+| Vitest | **697/697 in 69 files** |
+| Cypress, every spec in ONE run in Edge on the replica's empty databases | **44/44 specs, 324 of 325 tests (1 pending by design), 12 min 23 s** (the six changed specs, and every spec opening the app through the new session check) |
+| Production build | OK |
+
+Fixed: the five files above (validity ends and the statement window worked out when the test runs), and ahead of their dates
+13 more: seven backend files whose whole scenario is written in 2028 or 2029 (`space-holds`, `release-audit-0919`,
+`steering-verdict`, `where-to-book`, `contract-haulage-types`, `contract-typed-legs`, `incoterm-principal`) now run it on the same ISO
+weeks and weekdays of a year still ahead (`scenarioDay`; no change before 2027; checked for every year to 2045), and six Cypress
+specs (`space-holds`, `contract-typed-legs`, `booking-escalation`, `main-vessel-carrier-changes`, `schedules-route-dialogs`,
+`pending-revalidation`) work out their contract ends or scenario year. Every other fixed date in the suite passed at +1,600 days, with
+today already past it, so none of them depends on today. The rule is in TEST-PLAN.md §0.
+
+Found by the real-clock run: `lib/pdf-signing.js` `verifySignedPdf` read the signature with `@signpdf`'s `extractSignature`, which
+trims the placeholder's zero padding with `/(?:00|>)+$/` and so also the signature's own last byte when that is 0x00. Reproduced
+with real signatures: of 740 signed PDFs, 3 ended in 0x00 and the old reading threw on all 3; with the fix (`signatureOf`, the
+length the DER states) all 740 verify. Only the tests call it; the signed PDFs themselves were always correct.
+`document-signing.test.js` now checks a signature ending in 0x00 directly.
+
+### 2026-12-03: the sanity test of the whole app, and its two findings fixed (TKT-NCBN8G)
+
+The CI replica (HEAD 7edefeb) on a copy of the user's databases (mail, carrier connections and AIS switched off in the copy), the
+full stack as `npm run dev` starts it, every page opened in headless Edge.
+
+| Check | Result |
+|---|---|
+| Stack | the monolith (up in about 4 s), the seven services, Vite: all up |
+| Pages | **86 distinct pages, none crashed or blank**: every top-level and Master Data page, all 18 pages of a booked shipment, Pickup/Loading/VGM/Unloading on shipments that have them |
+| Finding 1 | opening #test-cases while the screening lists synced at startup: `/api/auth/me` 502 through Vite's proxy, and the app signed the user out (any failure deleted the token, since v0.19.0). **Fixed** (ARCHITECTURE.md §8.9, TC-129) |
+| Finding 2 | `/favicon.ico` 404 on every page (no icon in `index.html`). **Fixed**: the anchor mark, inline |
+| Not covered | saving or editing anything (the walk only opened pages), the signed-out pages, the Command Center, the AI Assistant drawer |
+
+After the fixes:
+
+| Check | Result |
+|---|---|
+| Vitest | **697/697 in 69 files** (new: `src/utils/sessionRestore.test.js`; four session cases in `src/App.test.jsx`, whose old "any rejection signs out" case is now the 401 case) |
+| In Edge on the replica (session-check, 12 checks) | **12/12**: the server stopped and the page reloaded: "Reaching the server…" at 0.9 s, "Cannot reach the API server" at 16 s (six 502s from Vite's proxy), never the sign-in page, the token and #shipments kept; the server started again: the app opened Shipments by itself 13 s later; a refused token still signs out; no `/favicon.ico` request |
+| Production build | OK. Correction 2026-12-04: the one failed build (Vite's html-inline-proxy, "No matching HTML proxy module found") was not the icon's raw `<svg>` as first thought; a raw `<svg>` builds 3/3, and the same error came back once with the encoded icon. It is an intermittent Vite failure (2 of about 12 builds, gone on the retry). The icon stays URL-encoded, which is harmless |
+
+Found alongside: `src/App.test.jsx` let Home's weather card call open-meteo.com for real; an answer after teardown failed the run
+with "window is not defined" (1 run in 3 on the unchanged code). The file now stubs `fetch`; 4 runs in a row clean.
+
 ### 2026-12-03: v0.91.19 "Laytime" — the release run and the audit (TKT-7BDUTC)
 
 Everything since v0.91.18 (the user's e47f0c6 and 0b418a1) with the audit's fixes A–D, on the CI replica's empty databases (no seed

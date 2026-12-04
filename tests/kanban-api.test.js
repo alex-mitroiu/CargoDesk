@@ -87,7 +87,7 @@ async function login() {
     assert("paginated list returns results/total/limit/offset shape", ["results", "total", "limit", "offset"].every(k => k in listPaged.body));
     assert("paginated results respects the limit", listPaged.body.results.length <= 2);
 
-    const shp = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
+    const shp = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
     const shipmentId = shp.body.id;
     const shipmentTicket = await request("POST", "/api/tickets", { title: "Shipment Fixture Ticket", type: "Task", shipmentId, status: "Ready" }, token);
     const byShipment = await request("GET", `/api/tickets?shipmentId=${shipmentId}`, null, token);

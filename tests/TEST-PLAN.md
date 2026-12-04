@@ -62,8 +62,18 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
   no longer reaches it, and the open dialog hangs the browser for good (`spot-offers.cy.js`, 2026-11-21).
 - The demo carrier's own API (`/dcsa-sim/*`) needs its token: read `accessToken` from
   `GET /api/dcsa-simulator/status` as admin and send it as the Bearer token.
+- **No fixed date may lie ahead of today (TKT-WZ9QM1, 2026-12-03).** A fixed date in the past stays past, so it is fine.
+  A fixed future date rots once today passes it: a contract it ends is expired by the hourly sweep, can't be published
+  and no longer matches. Work it out when the test runs instead: `inDays(n)` for a day near today; `VALID_TO` (the
+  start or end of the year after next) for a validity end; and for a scenario written in a future year, `scenarioDay("2028-03-08")`,
+  which moves it to the same ISO week and weekday of a year still ahead. That keeps weekly space and week numbers
+  as written (`where-to-book.test.js`). Check a change by running the suite with the clock moved forward on a scratch
+  database: `FAKE_CLOCK_OFFSET_DAYS=n NODE_OPTIONS="--require ./tests/helpers/fake-clock.cjs"` on both `npm run dev`
+  and `npm test` moves `Date` for the server, the services and the tests alike (pglite's `now()` follows).
 
-**Latest full run:** 2026-12-03, for v0.91.19 "Laytime": backend 150/150 files (149 in the full run; tests/contract-improvements.test.js, its dates out of date, 39/39 after the fix) on the CI replica (empty database, no seed step; the new `release-audit-0919.test.js` 25/25), Vitest 686/686, Cypress space-holds.cy.js 4/4 and carrier-booking-fixes.cy.js 12/12 in Edge (the specs these changes reach; all 44 specs ran on 0b418a1 after the rebase) (TC-128).
+**Latest full run:** 2026-12-04, v0.91.20 "Tally" (validation phases 2a and 2c–2e, the session check, the stale dates; audit TKT-90NLYC): backend 152/152 files on the CI replica (and `office-side-permissions`, outside the chain, 52/52), Vitest 708/708 in 70 files, Cypress 44/44 specs and 325/325 tests in ONE run in Edge, build OK from `c:` and `C:` (TC-129–TC-131).
+**2026-12-03, after v0.91.19 (the sanity test's fixes TKT-NCBN8G and the stale-dated tests TKT-WZ9QM1, unreleased):** backend 150/150 files on the CI replica (149 in the full run; `document-signing` failed once on a real verifier bug, TKT-8OAN90, then 3/3), also at +400 and +1,600 days with the clock moved forward; Vitest 697/697; Cypress 44/44 specs in ONE run in Edge (324 of 325 tests, 1 pending by design); build OK (TC-129).
+**2026-12-03, for v0.91.19 "Laytime":** backend 150/150 files (149 in the full run; tests/contract-improvements.test.js, its dates out of date, 39/39 after the fix) on the CI replica (empty database, no seed step; the new `release-audit-0919.test.js` 25/25), Vitest 686/686, Cypress space-holds.cy.js 4/4 and carrier-booking-fixes.cy.js 12/12 in Edge (the specs these changes reach; all 44 specs ran on 0b418a1 after the rebase) (TC-128).
 **2026-12-02, the CMA CGM screens and carrier connection errors (released in v0.91.19):** backend 147/147 files on the CI replica (empty database; the new `carrier-connection-errors.test.js` 28/28), Vitest 661/661 (TC-126, TC-127).
 **2026-11-27, the CarrierBooking API Hub and the CMA CGM connector, server side (unreleased): backend 145/145 files on the CI replica (empty database), the new `cmacgm-connector.test.js` 74/74 after the last changes, `cmacgm-spec-drift.test.js` against CMA's live OpenAPI file (1.12.0), Vitest 630/630 (TC-124). Cypress waits for the screens.
 **2026-11-27, earlier, F1–F4’s screens of the carrier booking gap review (unreleased):** backend 143/143 files on the CI replica (142/143 in the full run; the one failure was the new `booking-request-equipment.test.js` leaving a saved sailing on NLRTM → USNYC, fixed, then 26/26 and 41/41 run in order), Vitest 630/630, Cypress `carrier-booking-fixes.cy.js` 12/12 in Edge (TC-123).

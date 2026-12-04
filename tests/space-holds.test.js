@@ -26,6 +26,11 @@ const require = createRequire(import.meta.url);
 const rules = require("../lib/space-holds.js");
 
 const BASE = "http://localhost:3001";
+// The scenario is written in 2028. It runs in the same ISO weeks and on the same weekdays of the year after next
+// (2028 itself until 2026 ends), so its dates never come within reach of today (TKT-WZ9QM1).
+const isoWeek1Monday = y => { const jan4 = Date.UTC(y, 0, 4); return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * 864e5; };
+const SCENARIO_SHIFT = isoWeek1Monday(new Date().getUTCFullYear() + 2) - isoWeek1Monday(2028);
+const scenarioDay = s => new Date(Date.parse(s) + SCENARIO_SHIFT).toISOString().slice(0, 10);
 let passed = 0, failed = 0;
 
 async function request(method, path, body, token) {
@@ -75,12 +80,12 @@ const today = new Date().toISOString().slice(0, 10);
     cleanup.customers.push(shipper.id, consignee.id);
 
     const contract = (await request("POST", "/api/contracts", { contractNumber: `TC-SH-${rand}`, carrierCode: "HLCU", status: "Active",
-      validFrom: "2028-01-01", validTo: "2028-12-31", legs: [{ pol: "NLRTM", pod: "USNYC" }],
+      validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31"), legs: [{ pol: "NLRTM", pod: "USNYC" }],
       rates: [{ serviceCode: "OF", amount: 1850, currency: "USD", unit: "per_container" }] }, token)).body;
     cleanup.contracts.push(contract.id);
     const space = async extra => {
       const r = await request("POST", "/api/allocations", { contractId: contract.id, routingIds: [contract.routings[0].id], allocatedTEU: 4,
-        effectiveDate: "2028-01-01", endDate: "2028-06-30", ...extra }, token);
+        effectiveDate: scenarioDay("2028-01-01"), endDate: scenarioDay("2028-06-30"), ...extra }, token);
       if (r.body?.id) cleanup.allocations.push(r.body.id);
       return r;
     };
@@ -93,11 +98,11 @@ const today = new Date().toISOString().slice(0, 10);
       && released.body.holdCutoffDays === 7 && released.body.holdAction === "release", JSON.stringify(released.body).slice(0, 300));
     const allocId = released.body.id;
     const kept = await request("PUT", `/api/allocations/${allocId}`, { contractId: contract.id, routingIds: [contract.routings[0].id], allocatedTEU: 4,
-      effectiveDate: "2028-01-01", endDate: "2028-06-30", loopCode: "", customerId: "", commodityCode: "" }, token);
+      effectiveDate: scenarioDay("2028-01-01"), endDate: scenarioDay("2028-06-30"), loopCode: "", customerId: "", commodityCode: "" }, token);
     assert("a save that leaves the rule out keeps it", kept.status === 200 && kept.body.holdOwnRule === true && kept.body.holdDays === 0,
       JSON.stringify(kept.body).slice(0, 300));
 
-    const newShipment = async (allocationId, containers = 1, etd = "2028-03-08") => {
+    const newShipment = async (allocationId, containers = 1, etd = scenarioDay("2028-03-08")) => {
       const s = await request("POST", "/api/shipments", {
         pol: "NLRTM", pod: "USNYC", carrierCode: "HLCU", status: "Active", contractType: "Central", contractId: contract.id,
         contractRef: contract.contractNumber, allocationId, etd, eta: etd.replace(/-\d\d$/, "-28"), incoterm: "FOB", commodityCode: "9999",
@@ -145,7 +150,7 @@ const today = new Date().toISOString().slice(0, 10);
 
     console.log("\nSending the booking request takes it again");
     await request("POST", `/api/shipments/${A}/legs`, { legType: "SEA", movementType: "SEA", pol: "NLRTM", pod: "USNYC",
-      etd: "2028-03-08", eta: "2028-03-20", carrierCode: "HLCU", vessel: "HOLD EXPRESS", vesselImo: "9999995", voyage: `SH${rand.slice(0, 3)}W` }, token);
+      etd: scenarioDay("2028-03-08"), eta: scenarioDay("2028-03-20"), carrierCode: "HLCU", vessel: "HOLD EXPRESS", vesselImo: "9999995", voyage: `SH${rand.slice(0, 3)}W` }, token);
     const send = await request("POST", `/api/shipments/${A}/edi-messages/booking-request`, {}, token);
     assert("the request is sent (201)", send.status === 201, JSON.stringify(send.body).slice(0, 300));
     h = await hold(A);
@@ -157,9 +162,9 @@ const today = new Date().toISOString().slice(0, 10);
 
     console.log("\nFlag only");
     // A second configuration on the same line, later in the year (two in the same period would clash).
-    const flagged = await space({ holdOwnRule: true, holdDays: 0, holdCutoffDays: 0, holdAction: "flag", effectiveDate: "2028-07-01", endDate: "2028-12-31" });
+    const flagged = await space({ holdOwnRule: true, holdDays: 0, holdCutoffDays: 0, holdAction: "flag", effectiveDate: scenarioDay("2028-07-01"), endDate: scenarioDay("2028-12-31") });
     assert("the flag-only configuration is saved", flagged.status === 201, JSON.stringify(flagged.body).slice(0, 200));
-    const C = await newShipment(flagged.body.id, 1, "2028-09-06");
+    const C = await newShipment(flagged.body.id, 1, scenarioDay("2028-09-06"));
     const swc = (await request("POST", "/api/space-holds/sweep", { shipmentIds: [C] }, token)).body;
     assert("the sweep flags C", swc.flagged === 1, JSON.stringify(swc));
     assert("C: flagged", (await hold(C)).state === "flagged");

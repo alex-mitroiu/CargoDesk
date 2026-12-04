@@ -56,7 +56,8 @@ const hoursAhead = iso => (Date.parse(iso) - Date.now()) / 36e5;
     const newShipment = async ({ carrierCode = "CMDU", etd = inDays(30), eta = inDays(44) } = {}) => {
       const s = (await request("POST", "/api/shipments", {
         pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "SPOT", contractRef: "",
-        etd, eta, incoterm: "FOB", commodityCode: "9999", cargoReadyDate: inDays(1),
+        // Cargo ready no later than the ETD: refused on create otherwise since validation phase 2a (an ETD in the past is given).
+        etd, eta, incoterm: "FOB", commodityCode: "9999", cargoReadyDate: etd < inDays(1) ? etd : inDays(1),
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId, imoOfficeId,
       }, token)).body;

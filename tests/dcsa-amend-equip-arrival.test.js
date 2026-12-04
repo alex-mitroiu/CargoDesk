@@ -20,6 +20,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { bookThroughCarrier } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, errorsText } = require("../lib/dcsa/validate.js");
@@ -75,7 +76,7 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
     // A complete, booked NLRTM → USNYC shipment on MAEU: sealed 40' HCs, the vessel on its sea leg, milestones.
     const bookedShipment = async (tag, { containers = 2, voyage = `461W${rand}` } = {}) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-0418", etd: inDays(5), eta: inDays(17), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
         masterBlReleaseType: "Original", shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;
@@ -197,7 +198,7 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     assert("every container type has its ISO code, 45' High Cube included (L5G1, 2 TEU)", typeIso("40HC") === "45G1" && typeIso("20DC") === "22G1"
       && typeIso("40TK") === "42T1" && types.find(t => t.code === "45HC")?.isoCode === "L5G1" && types.find(t => t.code === "45HC")?.teu === 2,
       JSON.stringify(types.map(t => `${t.code}:${t.isoCode}`)));
-    const E = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+    const E = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
       contractRef: "MAEU-SC-2026-0418", etd: inDays(6), eta: inDays(18), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
       masterBlReleaseType: "Original", shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;
@@ -333,7 +334,7 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     // ─── Release audit R3, R4 (2026-10-29) ───────────────────────────────────
     console.log("\nOnly the carrier's shipments, only open ones (release audit R3, R4)");
     // R3: a shipment booked elsewhere that names the same Master B/L gets nothing from the demo carrier's notice.
-    const X = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+    const X = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
       contractRef: "MAEU-SC-2026-0418", etd: inDays(5), eta: inDays(17), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
       masterBlNumber: mN.reference, shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
       principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;

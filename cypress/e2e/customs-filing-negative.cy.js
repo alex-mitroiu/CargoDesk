@@ -65,7 +65,7 @@ describe("Customs Filing — Negative / Gated Paths Suite", () => {
     let shipmentId;
 
     before(() => {
-      cy.then(() => api("POST", "/shipments", {
+      cy.then(() => api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
         emoOfficeId, imoOfficeId,
       })).then(res => {
@@ -101,7 +101,7 @@ describe("Customs Filing — Negative / Gated Paths Suite", () => {
     before(() => {
       cy.then(() => api("POST", "/customers", { companyName: "Cypress Test Broker Co" }))
         .then(res => { expect(res.status).to.eq(201); customerId = res.body.id; createdCustomerIds.push(customerId); })
-        .then(() => api("POST", "/shipments", {
+        .then(() => api("POST", "/shipments", { principalName: "Cypress Test Shipper Co", incoterm: "CIF", commodityCode: "9999",
           pol: "DEHAM", pod: "SGSIN", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
           // Shipper/Consignee (USPPI/Ultimate Consignee) must both already be set here — this
           // test's own point is that ONLY cargo is still missing, not parties too.
@@ -134,7 +134,7 @@ describe("Customs Filing — Negative / Gated Paths Suite", () => {
     before(() => {
       cy.then(() => api("POST", "/customers", { companyName: "Cypress Export Broker Co" }))
         .then(res => { customerId = res.body.id; createdCustomerIds.push(customerId); })
-        .then(() => api("POST", "/shipments", {
+        .then(() => api("POST", "/shipments", { principalName: "Cypress Export Shipper Co", incoterm: "CIF", commodityCode: "9999",
           pol: "CNSHA", pod: "USLAX", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
           shipperName: "Cypress Export Shipper Co", consigneeName: "Cypress Export Consignee Co",
           emoOfficeId, imoOfficeId,
@@ -175,7 +175,7 @@ describe("Customs Filing — Negative / Gated Paths Suite", () => {
     before(() => {
       cy.then(() => api("POST", "/customers", { companyName: "Cypress Import Broker Co" }))
         .then(res => { customerId = res.body.id; createdCustomerIds.push(customerId); })
-        .then(() => api("POST", "/shipments", {
+        .then(() => api("POST", "/shipments", { principalName: "Cypress Import Shipper Co", incoterm: "CIF", commodityCode: "9999",
           pol: "SGSIN", pod: "USLAX", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
           shipperName: "Cypress Import Shipper Co", consigneeName: "Cypress Import Consignee Co",
           emoOfficeId, imoOfficeId,

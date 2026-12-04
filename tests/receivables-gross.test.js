@@ -57,7 +57,7 @@ const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
     const customerId = cust.body.id;
     cleanup.customers.push(customerId);
     const newShipment = async () => {
-      const r = await request("POST", "/api/shipments", {
+      const r = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: `SPOT-RCV-${rand}`,
         etd: "2026-10-12", eta: "2026-10-24", incoterm: "FOB", commodityCode: "002001",
         principalId: customerId, principalName: cust.body.companyName, emoOfficeId, imoOfficeId,
@@ -133,9 +133,9 @@ const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
     assert("its charge can be invoiced again once it was voided", draftDoc.status === 201, JSON.stringify(draftDoc.body));
     const delDraft = await request("DELETE", `/api/shipments/${shipC}/documents/${draftDoc.body.id}`, null, token);
     assert("a DRAFT invoice can still be deleted", delDraft.status === 200, JSON.stringify(delDraft.body));
-    const other = await request("POST", `/api/shipments/${shipC}/documents/generate`, { html: SAMPLE_HTML, filename: `PL01-${shipC}.html`, docType: "PL01" }, token);
+    const other = await request("POST", `/api/shipments/${shipC}/documents/generate`, { html: SAMPLE_HTML, filename: `IC01-${shipC}.html`, docType: "IC01" }, token);
     await request("PATCH", `/api/shipments/${shipC}/documents/${other.body.id}`, { status: "confirmed" }, token);
-    assert("other document types are unaffected (a confirmed PL01 deletes)",
+    assert("other document types are unaffected (a confirmed IC01 deletes)",
       (await request("DELETE", `/api/shipments/${shipC}/documents/${other.body.id}`, null, token)).status === 200);
 
     // Deleting a shipment cascade-deletes its cost lines, so an issued invoice would lose its

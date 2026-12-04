@@ -28,6 +28,7 @@ import { createRequire } from "node:module";
 import { ensureOffices } from "./helpers/offices.mjs";
 import { carrierActs, waitForCarrierReference } from "./helpers/dcsa-sim.mjs";
 import { readyHouseBlShipment } from "./helpers/house-bl.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, errorsText } = require("../lib/dcsa/validate.js");
@@ -83,7 +84,7 @@ const ALL_NO = { limitedQuantity: false, exceptedQuantity: false, salvagePacking
     // A complete booking-ready shipment ESBCN → USNYC (Central contract, FOB) with the route given; containers added by the caller.
     const vessel = { carrierCode: "MAEU", vessel: "MAERSK KENSINGTON", vesselImo: "9333022", voyage: `${rand.slice(0, 3)}W` };
     const newShipment = async (route, commodityCode = "9999") => {
-      const s = await request("POST", "/api/shipments", { pol: "ESBCN", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-ES-0412", pol: "ESBCN", pod: "USNYC" })).id, pol: "ESBCN", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-ES-0412", etd, eta, incoterm: "FOB", freightTerms: "Collect", commodityCode,
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: consignee.id, principalName: consignee.companyName, emoOfficeId, imoOfficeId }, token);
@@ -142,7 +143,7 @@ const ALL_NO = { limitedQuantity: false, exceptedQuantity: false, salvagePacking
     console.log("\nB2: a Pick-up leg before the sea leg: the carrier is booked ESBCN → USNYC");
     const B = await newShipment(sea => [
       { legType: "Pick-up", movementType: "Merchant's Haulage", movementBy: "Truck", pol: "ESHOS", polName: "L'Hospitalet de Llobregat", polLocType: "Door",
-        pod: "ESBCN", podLocType: "Container Yard", etd: day(9), eta: day(9) },
+        pod: "ESBCN", podLocType: "Terminal", etd: day(9), eta: day(9) },
       sea,
       { legType: "Delivery", movementType: "Merchant's Haulage", movementBy: "Truck", pol: "USNYC", polLocType: "Terminal", pod: "USEWR", podName: "Newark", podLocType: "Door",
         etd: eta, eta: day(27) }]);
@@ -370,7 +371,7 @@ const ALL_NO = { limitedQuantity: false, exceptedQuantity: false, salvagePacking
     console.log("\nP2: a door pick-up in another country than the shipper's address is refused; \"Pick up at\" names the real door");
     const Q = await newShipment(sea => [
       { legType: "Pick-up", movementType: "Carrier's Haulage", movementBy: "Truck", pol: "PTLEI", polName: "Leixoes", polLocType: "Door", pod: "ESBCN",
-        podLocType: "Container Yard", etd: day(8), eta: day(10) }, sea]);
+        podLocType: "Terminal", etd: day(8), eta: day(10) }, sea]);
     await ctr(Q, { size: "40", type: "RH", setTemperatureC: -18 });
     const refusedQ = await send(Q);
     assert("refused (400): the pick-up is at PTLEI but the shipper's address is in ES; the answer points to \"Pick up at\"",
@@ -431,7 +432,7 @@ const ALL_NO = { limitedQuantity: false, exceptedQuantity: false, salvagePacking
       countryIso2: "ES", phone: "+34 932 98 10 00", email: "ops@transatlantica.example", isNvocc: true, fmcNumber: `0${String(Date.now()).slice(-5)}N` });
     const E = await newShipment(() => [
       { legType: "Pick-up", movementType: "Merchant's Haulage", movementBy: "Truck", pol: "ESHOS", polName: "L'Hospitalet de Llobregat", polLocType: "Door",
-        pod: "ESBCN", podLocType: "Container Yard", etd: day(9), eta: day(9) },
+        pod: "ESBCN", podLocType: "Terminal", etd: day(9), eta: day(9) },
       { legType: "SEA", movementType: "SEA", pol: "ESBCN", pod: "ESALG", etd, eta: day(14), carrierCode: "MAEU", vessel: "SEAGO ISTANBUL", vesselImo: "9313943", voyage: "512S" },
       { legType: "SEA", movementType: "SEA", pol: "ESALG", pod: "USNYC", etd: day(15), eta: day(27), ...vessel }]);
     const party = await request("POST", `/api/shipments/${E}/parties`, { role: "NVOCC", customerId: nvocc.id, customerName: nvocc.companyName }, token);

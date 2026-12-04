@@ -84,7 +84,7 @@ async function login() {
     const { emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId } = await ensureOffices(token);
 
     console.log("\nPublic tracking page — no NVOCC assigned, nvoccName is blank, carrierCode unchanged");
-    const shipPlain = await request("POST", "/api/shipments", {
+    const shipPlain = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -96,7 +96,7 @@ async function login() {
 
     console.log("\nPublic tracking page — an assigned NVOCC party surfaces as nvoccName, carrierCode still the real operator");
     const nvoccCust = await request("POST", "/api/customers", { companyName: "Test NVOCC Carrier Co", isNvocc: true, fmcNumber: "FMC-999999" }, token);
-    const shipNvocc = await request("POST", "/api/shipments", {
+    const shipNvocc = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -109,13 +109,13 @@ async function login() {
     assert("carrierCode is still the real vessel operator (dual identity, not a replacement)", viewNvocc.body?.carrierCode === "MAEU", JSON.stringify(viewNvocc.body));
 
     console.log("\nMaster B/L Release Type — a genuinely separate release event from B/L Release Type (TKT-IB5IEX)");
-    const badRelease = await request("POST", "/api/shipments", {
+    const badRelease = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       masterBlReleaseType: "Not A Real Type",
     }, token);
     assert("invalid masterBlReleaseType rejected on create", badRelease.status >= 400, JSON.stringify(badRelease.body));
 
-    const shipRelease = await request("POST", "/api/shipments", {
+    const shipRelease = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       masterBlNumber: "MAEU987654321", masterBlReleaseType: "Telex Release", blReleaseType: "",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -134,7 +134,7 @@ async function login() {
 
     console.log("\nCo-Loading NVOCC party role — resolves via the existing shipment_parties mechanism, zero new party infrastructure");
     const coloadCust = await request("POST", "/api/customers", { companyName: "Test Co-Load NVOCC Partner", isNvocc: true, fmcNumber: "FMC-888888" }, token);
-    const shipCoload = await request("POST", "/api/shipments", {
+    const shipCoload = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -152,7 +152,7 @@ async function login() {
     assert("primary NVOCC role can coexist alongside Co-Loading NVOCC on the same shipment", primaryNvoccOnCoload.status === 201, JSON.stringify(primaryNvoccOnCoload.body));
 
     console.log("\nCo-Load Tariff Reference — free-text field, round-trips independently of the primary contract");
-    const shipTariff = await request("POST", "/api/shipments", {
+    const shipTariff = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       coloadTariffReference: "COLOAD-TARIFF-00123",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -160,7 +160,7 @@ async function login() {
     assert("create returns 201", shipTariff.status === 201, JSON.stringify(shipTariff.body));
     assert("coloadTariffReference round-trips on create", shipTariff.body?.coloadTariffReference === "COLOAD-TARIFF-00123", JSON.stringify(shipTariff.body));
 
-    const shipTariffBlank = await request("POST", "/api/shipments", {
+    const shipTariffBlank = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);

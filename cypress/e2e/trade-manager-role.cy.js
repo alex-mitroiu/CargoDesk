@@ -19,6 +19,7 @@
  */
 
 import { ensureOffices } from "../support/offices";
+import { ensureContract } from "../support/contracts";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
@@ -102,7 +103,7 @@ describe("Trade Manager Role Suite", () => {
     });
 
     it("shipment write → 403 (unchanged pre-existing behavior)", () => {
-      api("POST", "/shipments", {}, tmTok).then(res => {
+      api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",}, tmTok).then(res => {
         expect(res.status).to.eq(403);
       });
     });
@@ -112,12 +113,16 @@ describe("Trade Manager Role Suite", () => {
       // "shipment not found" (TKT-K1RODK, e47f0c6) the URL guard answers a missing id with 404 before any role gate.
       const stamp = Date.now();
       const shipper = `TM Finance Shipper ${stamp} BV`, consignee = `TM Finance Consignee ${stamp} Inc`;
-      let emoOfficeId, imoOfficeId;
+      let emoOfficeId, imoOfficeId, centralId;
+      // Dates worked out today (a fixed 2028 would run into today, TKT-WZ9QM1); a Central shipment needs its contract
+      // (validation phase 2a, TKT-VP6HMB).
+      const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       ensureOffices(api).then(r => { emoOfficeId = r.emoOfficeId; imoOfficeId = r.imoOfficeId; })
+        .then(() => ensureContract(api, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).then(c => { centralId = c.id; })
         .then(() => api("POST", "/customers", { companyName: shipper })).then(r => { financeShipperId = r.body.id; })
         .then(() => api("POST", "/customers", { companyName: consignee })).then(r => { financeConsigneeId = r.body.id; })
-        .then(() => api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
-          etd: "2028-03-08", eta: "2028-03-20", incoterm: "FOB", commodityCode: "9999",
+        .then(() => api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractId: centralId,
+          etd: day(60), eta: day(72), incoterm: "FOB", commodityCode: "9999",
           shipperId: financeShipperId, shipperName: shipper, consigneeId: financeConsigneeId, consigneeName: consignee,
           principalId: financeShipperId, principalName: shipper, emoOfficeId, imoOfficeId }))
         .then(r => { expect(r.status, JSON.stringify(r.body)).to.eq(201); financeShipId = r.body.id; })

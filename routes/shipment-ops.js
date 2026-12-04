@@ -1,8 +1,11 @@
 "use strict";
 
 const { cleanMatchers } = require("../lib/milestone-events");
-const { sideProblem } = require("../lib/service-types");
+const { sideProblem, typeProblem } = require("../lib/service-types");
 const { MILESTONE_DCSA } = require("../lib/dcsa/codes");
+const scheduleRules = require("../lib/validation/schedule");
+const docRules = require("../lib/validation/documents");
+const { routeProblems, routeVerdict, refusal: routeRefusal } = require("../lib/route-rules");
 
 module.exports = function shipmentOpsRoutes(app, ctx) {
   const { query, transaction, ok, err, uid, auth, requireRole, validCoord, GPS_LOC_TYPE,
@@ -638,6 +641,10 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
             requestedDate = '', notes = '' } = req.body;
     if (!side || !serviceType) return err(res, "side, serviceType required");
     if (!['Export', 'Import'].includes(side)) return err(res, "side must be Export or Import");
+    // A type there is (validation phase 2d, K2).
+    const unknownType = typeProblem(serviceType);
+    if (unknownType) return res.status(400).json({ code: "VALIDATION", error: unknownType,
+      problems: [{ field: "serviceType", rule: "known", page: "Services", message: unknownType }] });
     // Pickup, Loading and VGM are Export only, Delivery and Unloading Import only (audit A6, lib/service-types.js).
     const wrongSide = sideProblem(side, serviceType);
     if (wrongSide) return err(res, wrongSide);
@@ -701,6 +708,9 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     // A side or type change must still be a pairing the screens offer (audit A6); a row that already isn't keeps its other edits.
     if ((req.body.side !== undefined && req.body.side !== existing.side) || (req.body.serviceType !== undefined && req.body.serviceType !== existing.service_type)) {
       if (!['Export', 'Import'].includes(side)) return err(res, "side must be Export or Import");
+      const unknownType = req.body.serviceType !== undefined && req.body.serviceType !== existing.service_type ? typeProblem(serviceType) : "";
+      if (unknownType) return res.status(400).json({ code: "VALIDATION", error: unknownType,
+        problems: [{ field: "serviceType", rule: "known", page: "Services", message: unknownType }] });
       const wrongSide = sideProblem(side, serviceType);
       if (wrongSide) return err(res, wrongSide);
     }
@@ -1229,6 +1239,26 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     return { companyName: c.companyName, override: withinGrace ? latest : null };
   }
 
+  // What a document needs before it is generated (validation phase 2e, D1): the Documents page's own rules
+  // (lib/validation/documents.js), from what the shipment holds now. A House B/L laid out by a document template skips them,
+  // as on the page (the template's placed fields are its requirements).
+  const docRequirementsMissing = async (shipmentId, docType) => {
+    if (!docType) return [];
+    const [row] = await query("SELECT * FROM shipments WHERE id=$1", [shipmentId]);
+    if (!row) return [];
+    if (docType === "BL01" && ctx.resolveDocumentTemplate && await ctx.resolveDocumentTemplate("BL01", row.emo_office_id || "", row.carrier_code || "")) return [];
+    const containers = (await query("SELECT hs_code, is_dg FROM containers WHERE shipment_id=$1", [shipmentId]))
+      .map(c => ({ hsCode: c.hs_code || "", isDg: !!c.is_dg }));
+    const [shipper, consignee] = await Promise.all([getCustomerRow(row.shipper_id), getCustomerRow(row.consignee_id)]);
+    const parties = (await query("SELECT role, customer_name FROM shipment_parties WHERE shipment_id=$1", [shipmentId]))
+      .map(p => ({ role: p.role, customerName: p.customer_name }));
+    const [booking] = await query("SELECT status FROM carrier_bookings WHERE shipment_id=$1", [shipmentId]);
+    const [si] = await query("SELECT status FROM shipping_instructions WHERE shipment_id=$1 ORDER BY created_at DESC LIMIT 1", [shipmentId]);
+    const costLines = (docType === "FR01" || docType === "FR02")
+      ? await query("SELECT id FROM shipment_cost_lines WHERE shipment_id=$1 AND type='SELL'", [shipmentId]) : [];
+    return docRules.missingDocRequirements(docType, { shipment: mapShipment(row), containers, shipper, consignee, costLines, parties, booking, si });
+  };
+
   app.post("/api/shipments/:id/documents/generate", shipmentWrite, documentActionRateLimit, async (req, res) => {
     const { html, filename, docType, containerId = '', responsibleParty = '', sourceCostLineIds = null, relatedDocId = null, vgmDeclarationId = '' } = req.body;
     if (!html || !filename) return err(res, "html and filename are required");
@@ -1237,6 +1267,10 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     if (docType === "MB01")
       return err(res, "A Master B/L is the carrier's document: print it from the carrier's data, or upload the carrier's PDF (Documents → Carrier's Master B/L)", 409);
     if (await blockIfWrongSideForDocType(req, res, req.params.id, docType)) return;
+    {
+      const missing = await docRequirementsMissing(req.params.id, docType);
+      if (missing.length) return res.status(400).json(docRules.refusal(docType, missing));
+    }
     const vgmDecl = await vgmDeclarationFor(res, req.params.id, docType, vgmDeclarationId);
     if (vgmDecl === null) return;
     // House B/L draft (TKT-C7EBU3, gap G8): what it prints about loading; a typed on-board date is checked.
@@ -1979,6 +2013,9 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const { carrier = "", vesselName = "", vesselImo = "", voyageNumber = "", service = "",
             pol = "", pod = "", etd = "", eta = "", transitDays = 0, isMock = false,
             templateId = null, legs = null, routingReference = "" } = req.body;
+    // The sailing's dates (validation phase 2c, L4): no ETA before its ETD, its own or a leg's.
+    const dateProblems = scheduleRules.scheduleProblems({ etd, eta, legs });
+    if (dateProblems.length) return res.status(400).json(scheduleRules.refusal(dateProblems));
     const id = `SCHED-${uid()}`;
     const savedAt = new Date().toISOString();
     const savedBy = req.user?.name || req.user?.email || "";
@@ -2033,6 +2070,28 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     if (await blockIfWrongSide(req, res, shipmentRow, 'export')) return;
     const { vesselName = existing.vessel_name, voyageNumber = existing.voyage_number,
             etd = existing.etd, eta = existing.eta, carrier = existing.carrier } = req.body;
+    const dateProblems = scheduleRules.scheduleProblems({ etd, eta });
+    if (dateProblems.length) return res.status(400).json(scheduleRules.refusal(dateProblems));
+    // The edit moves the sea legs too (below: the first takes vessel, voyage, ETD and carrier, the last the ETA), so the route
+    // runs the leg routes' save rule first (pre-release audit 2026-12-04, A1): an ETD before the pick-up arrives is refused
+    // here as it is on Contracts & Schedules, and a route that already had problems saves only a change that fixes one.
+    // Contracts & Schedules saves the legs first and then this sailing with the same values: a call that moves no leg is
+    // not judged (the legs' own save was).
+    {
+      const storedLegs = await query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order ASC, created_at ASC", [req.params.id]);
+      const seaIds = storedLegs.filter(l => l.leg_type === 'SEA').map(l => l.id);
+      const before = storedLegs.map(row => ctx.mapShipmentLeg(row));
+      const after = before.map(l => ({ ...l,
+        ...(l.id === seaIds[0] ? { vessel: vesselName || '', voyage: voyageNumber || '', etd: etd || null, carrierCode: carrier || '' } : {}),
+        ...(l.id === seaIds[seaIds.length - 1] ? { eta: eta || null } : {}) }));
+      const same = (k, a, b) => (k === "etd" || k === "eta" ? String(a ?? '').slice(0, 10) === String(b ?? '').slice(0, 10) : String(a ?? '') === String(b ?? ''));
+      const moves = after.some((l, i) => ["vessel", "voyage", "etd", "eta", "carrierCode"].some(k => !same(k, l[k], before[i][k])));
+      if (seaIds.length && moves) {
+        const ids = storedLegs.map(l => l.id);
+        const verdict = routeVerdict(routeProblems(before), ids, routeProblems(after), ids);
+        if (!verdict.ok) return res.status(400).json(routeRefusal(verdict.added.length ? verdict.added : routeProblems(after), { fixFirst: !verdict.added.length }));
+      }
+    }
     const actor = req.user?.name || req.user?.email || "";
 
     const changes = [
@@ -2122,6 +2181,8 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const { carrier = "", vesselImo = "", vesselName = "", voyageNumber = "", service = "",
             pol = "", pod = "", etd = "", atd = "", eta = "", ata = "",
             legs = null } = req.body;
+    const dateProblems = scheduleRules.scheduleProblems({ etd, eta, legs });
+    if (dateProblems.length) return res.status(400).json(scheduleRules.refusal(dateProblems));
     if (carrier && !(await mdmCarrierExists(carrier)))
       return err(res, `Unknown carrier code: ${carrier}`, 400);
     if (vesselImo && !(await mdmVesselExists(vesselImo)))

@@ -9,6 +9,7 @@
 
 import { ensureOffices } from "./offices.mjs";
 import { bookThroughCarrier } from "./dcsa-sim.mjs";
+import { ensureContract } from "./contracts.mjs";
 
 const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 const asList = b => (Array.isArray(b) ? b : (b?.results ?? []));
@@ -70,7 +71,7 @@ export async function readyHouseBlShipment(request, token, { tag = "", releaseTy
   const consignee = await customer(`Hudson Home Imports ${rand} Inc`, "250 Port Jersey Blvd", "07305", "Jersey City", "US");
   await request("POST", `/api/customers/${consignee.id}/identifiers`, { idType: "LEI", idCode: `5493001KJTIIGC8Y1R${String(Date.now()).slice(-2)}`, countryIso2: "US" }, token);
 
-  const shipment = (await request("POST", "/api/shipments", {
+  const shipment = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id,
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418",
     etd: inDays(3), eta: inDays(14), incoterm: "FOB", commodityCode: "9999", cargoReadyDate: inDays(1),
     blReleaseType: releaseType, freightTerms, vessel: "MAERSK KENSINGTON", voyage: "443W",

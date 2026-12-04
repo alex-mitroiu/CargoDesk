@@ -77,11 +77,11 @@ async function login() {
 
     console.log("\ncontractType — server-side enum validation");
     {
-      let r = await request("POST", "/api/shipments", {
+      let r = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "Not A Real Type",
       }, token);
       assert("bogus contractType rejected", r.status === 400);
-      r = await request("POST", "/api/shipments", {
+      r = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT",
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, token);
@@ -144,7 +144,7 @@ async function login() {
     {
       // Create a scratch Central shipment against this contract, which auto-imports rates
       // into shipment_cost_lines via generateCostLinesFromSnapshot.
-      const shipRes = await request("POST", "/api/shipments", {
+      const shipRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "Central", contractId,
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
       }, token);
@@ -244,7 +244,7 @@ async function login() {
       // untouched current value) — must still auto-revive to Active.
       const stale = await request("POST", "/api/contracts", { contractNumber: `TC-EXP-REVIVE-${Date.now()}`, carrierCode: "MAEU", status: "Expired", validTo: "2020-01-01" }, token);
       expireReviveId = stale.body.id;
-      const revived = await request("PUT", `/api/contracts/${expireReviveId}`, { contractNumber: stale.body.contractNumber, carrierCode: "MAEU", status: "Expired", validTo: "2030-01-01" }, token);
+      const revived = await request("PUT", `/api/contracts/${expireReviveId}`, { contractNumber: stale.body.contractNumber, carrierCode: "MAEU", status: "Expired", validTo: VALID_TO }, token);
       assert("a stale auto-expired contract still auto-revives once validTo moves into the future", revived.body.status === "Active", JSON.stringify(revived.body));
     }
 

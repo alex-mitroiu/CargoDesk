@@ -184,7 +184,7 @@ describe("Kanban Suite", () => {
 
   context("Tickets filtered by shipmentId", () => {
     before(() => {
-      api("POST", "/shipments", {
+      api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "CNSHA", pod: "DEHAM", carrierCode: "CMDU",
         status: "Active", contractType: "SPOT", etd: "2026-11-01",
         emoOfficeId, imoOfficeId,

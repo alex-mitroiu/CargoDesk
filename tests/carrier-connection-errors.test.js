@@ -19,6 +19,7 @@
 import http from "node:http";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { carrierActs, waitForCarrierReference } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 let passed = 0, failed = 0;
 function assert(label, condition, detail = "") {
@@ -68,7 +69,7 @@ const REF = /^CE-[A-Z0-9]{6}$/;
 
     let n = 0;
     const shipment = async (tag, carrierCode = "MAEU", vessel = { vessel: "MAERSK KENSINGTON", vesselImo: "9333022" }) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: carrierCode, contractNumber: `${carrierCode}-SC-2026-0418`, pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "Central",
         contractRef: `${carrierCode}-SC-2026-0418`, etd: inDays(6), eta: inDays(18), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;

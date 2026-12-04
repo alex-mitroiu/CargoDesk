@@ -59,7 +59,7 @@ describe("Schedule Leg-Removal Cascade Suite", () => {
     cy.request({
       method: "POST", url: "/api/shipments",
       headers: { Authorization: `Bearer ${tok}` },
-      body: { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
+      body: { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
               emoOfficeId, imoOfficeId },
       failOnStatusCode: false,
     }).then(res => {

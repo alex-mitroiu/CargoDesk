@@ -54,7 +54,7 @@ describe("Carrier Booking — Negative / Gated Paths Suite", () => {
     let shipmentId;
 
     before(() => {
-      cy.then(() => api("POST", "/shipments", {
+      cy.then(() => api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "DEHAM", pod: "SGSIN", carrierCode: "MAEU", status: "Active", contractType: "Pending",
         emoOfficeId, imoOfficeId,
       })).then(res => {
@@ -87,7 +87,7 @@ describe("Carrier Booking — Negative / Gated Paths Suite", () => {
     let shipmentId;
 
     before(() => {
-      cy.then(() => api("POST", "/shipments", {
+      cy.then(() => api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "CNSHA", pod: "USNYC", carrierCode: "MAEU", status: "Active",
         contractType: "SPOT", contractRef: "CY-NEG-REF", etd: "2026-10-01",
         emoOfficeId, imoOfficeId,

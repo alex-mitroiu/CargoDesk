@@ -51,7 +51,7 @@ describe("Shipment Schedules API", () => {
   let scheduleId;
 
   before(() => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "NLRTM", carrierCode: "MAEU",
       status: "Active", contractType: "SPOT", etd: "2026-09-10",
       emoOfficeId, imoOfficeId,
@@ -133,7 +133,7 @@ describe("GET /api/tickets?shipmentId=", () => {
   let ticketId;
 
   before(() => {
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "DEHAM", pod: "SGSIN", carrierCode: "CMDU",
       status: "Active", contractType: "SPOT", etd: "2026-10-15",
       emoOfficeId, imoOfficeId,

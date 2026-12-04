@@ -65,7 +65,7 @@ describe("Shipment Detail Walkthrough Suite", () => {
     cy.request({
       method: "POST", url: "/api/shipments",
       headers: { Authorization: `Bearer ${tok}` },
-      body: { pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
+      body: { incoterm: "CIF", commodityCode: "9999", pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
               status: "Active", contractType: "SPOT", etd: "2026-10-01",
               shipperId: customers[0].id, shipperName: customers[0].companyName,
               consigneeId: customers[1].id, consigneeName: customers[1].companyName,

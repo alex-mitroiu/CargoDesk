@@ -112,7 +112,7 @@ describe("Shipment Edit + Delete Suite", () => {
     let shipmentId;
 
     before(() => {
-      cy.then(() => api("POST", "/shipments", {
+      cy.then(() => api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "DEHAM", pod: "SGSIN", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId,
       })).then(res => {
         expect(res.status).to.eq(201);

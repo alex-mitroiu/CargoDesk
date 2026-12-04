@@ -62,8 +62,9 @@ async function login(email, password) {
 
 const inDays = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// What Contracts & Schedules' "Save and remove the contract" sends (ShipmentSchedulesPage.jsx commitDraft).
-const dropOf = s => ({ ...s, contractType: "Central", contractId: "", contractRef: "", contractRoutingId: "", allocationId: "",
+// What Contracts & Schedules' "Save and remove the contract" sends (ShipmentSchedulesPage.jsx commitDraft): the type becomes
+// Pending since validation phase 2a (a Central shipment needs its contract; the user, 2026-12-04).
+const dropOf = s => ({ ...s, contractType: "Pending", contractId: "", contractRef: "", contractRoutingId: "", allocationId: "",
   spaceSkipReason: "", spaceOverageReason: "", spaceSelection: "", steeringReason: "" });
 
 (async () => {
@@ -147,7 +148,10 @@ const dropOf = s => ({ ...s, contractType: "Central", contractId: "", contractRe
     assert("changing to another contract still works (unchanged)", r.status === 200 && r.body?.contractId === c2.id, `${r.status} ${JSON.stringify(r.body?.error || "")}`);
     const notSent = await shipment(c1, "2");
     r = await request("PUT", `/api/shipments/${notSent}`, dropOf(await get(notSent)), admin);
-    assert("before the booking is sent, the contract comes off as before", r.status === 200 && !r.body?.contractId, `${r.status} ${JSON.stringify(r.body?.error || "")}`);
+    assert("before the booking is sent, the contract comes off as before, the shipment Pending", r.status === 200 && !r.body?.contractId && r.body?.contractType === "Pending", `${r.status} ${JSON.stringify(r.body?.error || "")}`);
+    const notSent2 = await shipment(c1, "3");
+    r = await request("PUT", `/api/shipments/${notSent2}`, { ...dropOf(await get(notSent2)), contractType: "Central" }, admin);
+    assert("…but kept Central with no contract: refused (400 VALIDATION, validation phase 2a)", r.status === 400 && r.body?.code === "VALIDATION", `${r.status} ${JSON.stringify(r.body?.error || "")}`);
 
     console.log("\nA2 — the creator keeps seeing what they create");
     // The other export office: the first port with at most one active export office (with several, none is picked for

@@ -163,7 +163,7 @@ async function confirmDoc(shipmentId, docId, token) {
       name: countryOriginal.name, unMember: countryOriginal.unMember, invoiceAlertBusinessDays: 7, invoiceEscalationBusinessDays: 12,
     }, token);
 
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: cust.body.id, principalName: "Test Collections Co", emoOfficeId: officeId,
       imoOfficeId: defaultImoOfficeId,
@@ -225,7 +225,7 @@ async function confirmDoc(shipmentId, docId, token) {
     console.log("\nMissing — a shipment delivered past its invoice deadline with no confirmed invoice");
     const custMissing = await request("POST", "/api/customers", { companyName: "Test Missing Co", invoiceDeadlineDays: 5 }, token);
     cleanup.customers.push(custMissing.body.id);
-    const shipMissing = await request("POST", "/api/shipments", {
+    const shipMissing = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custMissing.body.id, principalName: "Test Missing Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -244,7 +244,7 @@ async function confirmDoc(shipmentId, docId, token) {
     // TKT-SQVGJ2 audit (2026-10-09): a shipment billed through a confirmed consolidated statement has
     // no FR01/FR02 of its own and used to be flagged as never invoiced in all three checks.
     console.log("\nNot Missing — the same situation, but billed through a confirmed statement");
-    const shipStmt = await request("POST", "/api/shipments", {
+    const shipStmt = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custMissing.body.id, principalName: "Test Missing Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -269,7 +269,7 @@ async function confirmDoc(shipmentId, docId, token) {
     console.log("\nPaid — outstanding fully settled");
     const custPaid = await request("POST", "/api/customers", { companyName: "Test Paid Co" }, token);
     cleanup.customers.push(custPaid.body.id);
-    const shipPaid = await request("POST", "/api/shipments", {
+    const shipPaid = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custPaid.body.id, principalName: "Test Paid Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -286,7 +286,7 @@ async function confirmDoc(shipmentId, docId, token) {
     console.log("\nCancelled — an invoice reversed via the existing v0.53.0 Debit/Credit Note mechanism");
     const custCancel = await request("POST", "/api/customers", { companyName: "Test Cancelled Co" }, token);
     cleanup.customers.push(custCancel.body.id);
-    const shipCancel = await request("POST", "/api/shipments", {
+    const shipCancel = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custCancel.body.id, principalName: "Test Cancelled Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -304,7 +304,7 @@ async function confirmDoc(shipmentId, docId, token) {
     // TKT-SQVGJ2 audit (2026-10-09): the report used to show only a shipment's most recent invoice,
     // while the collections sweep chases every confirmed one — an older unpaid invoice was invisible.
     console.log("\nReport — a shipment billed through two invoices shows both");
-    const shipTwo = await request("POST", "/api/shipments", {
+    const shipTwo = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       principalId: custCancel.body.id, principalName: "Test Cancelled Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

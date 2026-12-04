@@ -81,7 +81,7 @@ async function login(email, password) {
       emoOfficeId, imoOfficeId,
     };
     const create = async extra => {
-      const res = await request("POST", "/api/shipments", { ...payload, ...extra }, token);
+      const res = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...payload, ...extra }, token);
       if (res.body?.id) shipmentIds.push(res.body.id);
       return res;
     };

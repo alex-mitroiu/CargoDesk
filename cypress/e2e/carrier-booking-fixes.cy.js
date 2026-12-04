@@ -14,6 +14,7 @@
  */
 
 import { ensureOffices } from "../support/offices";
+import { ensureContract } from "../support/contracts";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
@@ -21,7 +22,7 @@ const FACTS = ["marinePollutant", "limitedQuantity", "exceptedQuantity", "salvag
   "competentAuthorityApprovalRequired", "reportableQuantity"];
 
 describe("Carrier booking fixes: dangerous goods facts, the carrier's update request and roll", () => {
-  let tok, shipmentId, shipperId, consigneeId, dgId, reqRef;
+  let tok, shipmentId, shipperId, consigneeId, dgId, reqRef, centralId;
   let emoOfficeId, imoOfficeId;
   const stamp = Date.now();
   const rand = String(stamp).slice(-6);
@@ -46,8 +47,10 @@ describe("Carrier booking fixes: dangerous goods facts, the carrier's update req
       .then(() => api("POST", "/customers", { companyName: `Atlantic Paint Supply ${rand} LLC`, address1: "500 Port Jersey Blvd", postalCode: "07305",
         city: "Jersey City", countryIso2: "US", phone: "+1 201 555 0177" }))
       .then(res => { consigneeId = res.body.id; })
+      // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+      .then(() => ensureContract(api, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).then(c => { centralId = c.id; })
       .then(() => api("POST", "/shipments", {
-        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418",
+        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418", contractId: centralId,
         etd: day(12), eta: day(24), incoterm: "FOB", freightTerms: "Collect", commodityCode: "9999",
         shipperId, shipperName: `Van Wijk Coatings ${rand} BV`, consigneeId, consigneeName: `Atlantic Paint Supply ${rand} LLC`,
         principalId: consigneeId, principalName: `Atlantic Paint Supply ${rand} LLC`, emoOfficeId, imoOfficeId,
@@ -158,7 +161,7 @@ describe("Carrier booking fixes: dangerous goods facts, the carrier's update req
       incoterm: "FOB", freightTerms: "Collect", commodityCode: "9999", emoOfficeId, imoOfficeId };
     const sea = { legType: "SEA", movementType: "SEA", pol: "NLRTM", pod: "USNYC", etd: day(13), eta: day(25), carrierCode: "MAEU",
       vessel: "MAERSK KENSINGTON", vesselImo: "9333022", voyage: `${rand.slice(0, 3)}X` };
-    cy.then(() => api("POST", "/shipments", { ...base, pol: "NLRTM", pod: "USNYC", shipperId, shipperName: `Van Wijk Coatings ${rand} BV`,
+    cy.then(() => api("POST", "/shipments", { incoterm: "CIF", commodityCode: "9999", ...base, contractId: centralId, pol: "NLRTM", pod: "USNYC", shipperId, shipperName: `Van Wijk Coatings ${rand} BV`,
       consigneeId, consigneeName: `Atlantic Paint Supply ${rand} LLC`, principalId: consigneeId, principalName: `Atlantic Paint Supply ${rand} LLC` }))
       .then(res => { expect(res.status).to.eq(201); shipmentB = res.body.id; })
       .then(() => api("PUT", `/shipments/${shipmentB}/legs`, { legs: [sea] })).then(res => expect(res.status).to.eq(200))
@@ -171,7 +174,9 @@ describe("Carrier booking fixes: dangerous goods facts, the carrier's update req
       .then(() => api("POST", "/customers", { companyName: coldStore, address1: "Koningin Wilhelminahaven NZ 2", postalCode: "3134 KH",
         city: "Vlaardingen", countryIso2: "NL", phone: "+31 10 460 3300", email: "planning@koelhuisvlaardingen.example" }))
       .then(res => { expect(res.status).to.eq(201); coldStoreId = res.body.id; })
-      .then(() => api("POST", "/shipments", { ...base, pol: "NLVLA", pod: "USNYC", shipperId, shipperName: `Van Wijk Coatings ${rand} BV`,
+      // A SPOT quote: the shared helper contract covers NLRTM → USNYC by sea only, not this carrier's pick-up at a door (a
+      // Central shipment needs its contract since validation phase 2a; this test edits the route, it books nothing).
+      .then(() => api("POST", "/shipments", { incoterm: "CIF", commodityCode: "9999", ...base, contractType: "SPOT", contractRef: `SPOT-Q-VLA-${rand}`, pol: "NLVLA", pod: "USNYC", shipperId, shipperName: `Van Wijk Coatings ${rand} BV`,
         consigneeId, consigneeName: `Atlantic Paint Supply ${rand} LLC`, principalId: consigneeId, principalName: `Atlantic Paint Supply ${rand} LLC` }))
       .then(res => { expect(res.status).to.eq(201); shipmentC = res.body.id; })
       .then(() => api("PUT", `/shipments/${shipmentC}/legs`, { legs: [
@@ -263,7 +268,8 @@ describe("Carrier booking fixes: dangerous goods facts, the carrier's update req
       .then(() => api("POST", "/contracts", { contractNumber: `MAEU-SC-V3-${rand}`, carrierCode: "MAEU", status: "Active", validFrom: day(-1), validTo: day(90),
         legs: [{ pol: "NLRTM", pod: "USNYC" }], rates: [{ serviceCode: "OF", amount: 2350, currency: "USD", unit: "per_container" }] }))
       .then(res => { expect(res.status).to.eq(201); contractV3 = res.body; })
-      .then(() => api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418",
+      .then(() => ensureContract(api, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).then(c => { centralId = c.id; })
+      .then(() => api("POST", "/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractRef: "MAEU-SC-2026-0418", contractId: centralId,
         etd: day(15), eta: day(27), incoterm: "FOB", freightTerms: "Collect", commodityCode: "9999", shipperId, shipperName: `Van Wijk Coatings ${rand} BV`,
         consigneeId, consigneeName: `Atlantic Paint Supply ${rand} LLC`, principalId: consigneeId, principalName: `Atlantic Paint Supply ${rand} LLC`, emoOfficeId, imoOfficeId }))
       .then(res => { expect(res.status).to.eq(201); shipmentD = res.body.id; })

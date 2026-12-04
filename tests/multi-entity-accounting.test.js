@@ -66,7 +66,7 @@ async function addLine(shipmentId, token, type, amount, chargeCode = "OFR") {
   // Declared outside the try so the finally block can always clean up whatever got created,
   // even if a later step throws — same "don't leave orphans on a mid-run crash" concern this
   // project has hit before with other test suites.
-  let admin, branchA, branchB, officeA, officeB, shipA, shipB, scopedUserId;
+  let admin, branchA, branchB, officeA, officeB, officeC, shipA, shipB, scopedUserId;
   try {
     console.log("Logging in as admin…");
     admin = await login("claudeagent@localhost", "TestFixture!2026Zq");
@@ -109,15 +109,18 @@ async function addLine(shipmentId, token, type, amount, chargeCode = "OFR") {
     // to officeB) — every downstream assertion about branch B's totals is unaffected. This does
     // mean the literal EMO-absent code path in the byEntity resolver is no longer exercised by
     // this test (it may now be dead code for any post-fix shipment) — flagged, not silently fixed.
-    shipA = await request("POST", "/api/shipments", {
+    shipA = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
       emoOfficeId: officeA.body.id, imoOfficeId: officeB.body.id,
     }, admin);
     assert("shipment A created", !!shipA.body.id, JSON.stringify(shipA.body));
     assert("shipment A resolves EMO office", shipA.body.emoOfficeId === officeA.body.id);
-    shipB = await request("POST", "/api/shipments", {
+    // Its export office belongs to no legal entity, so the entity comes from the import office (the fallback under test). The
+    // EMO must be an active export (SE) office since validation phase 2a; it used to be office B (SI) itself.
+    officeC = await request("POST", "/api/offices", { unlocode: `NX${rand}`, department: "SE", name: "Test Office With No Entity" }, admin);
+    shipB = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
-      emoOfficeId: officeB.body.id, imoOfficeId: officeB.body.id,
+      emoOfficeId: officeC.body.id, imoOfficeId: officeB.body.id,
     }, admin);
     assert("shipment B created (IMO only)", !!shipB.body.id, JSON.stringify(shipB.body));
 
@@ -184,6 +187,7 @@ async function addLine(shipmentId, token, type, amount, chargeCode = "OFR") {
       if (shipB?.body?.id)  await request("DELETE", `/api/shipments/${shipB.body.id}`, null, admin).catch(() => {});
       if (officeA?.body?.id) await request("DELETE", `/api/offices/${officeA.body.id}`, null, admin).catch(() => {});
       if (officeB?.body?.id) await request("DELETE", `/api/offices/${officeB.body.id}`, null, admin).catch(() => {});
+      if (officeC?.body?.id) await request("DELETE", `/api/offices/${officeC.body.id}`, null, admin).catch(() => {});
       if (branchA?.body?.id) await request("DELETE", `/api/branches/${branchA.body.id}`, null, admin).catch(() => {});
       if (branchB?.body?.id) await request("DELETE", `/api/branches/${branchB.body.id}`, null, admin).catch(() => {});
     }

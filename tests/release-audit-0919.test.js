@@ -20,8 +20,14 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { ensureOffices } from "./helpers/offices.mjs";
 import { carrierActs, waitForCarrierReference } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 let passed = 0, failed = 0;
+// The scenario is written in 2028. It runs in the same ISO weeks and on the same weekdays of the year after next
+// (2028 itself until 2026 ends), so its dates never come within reach of today (TKT-WZ9QM1).
+const isoWeek1Monday = y => { const jan4 = Date.UTC(y, 0, 4); return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * 864e5; };
+const SCENARIO_SHIFT = isoWeek1Monday(new Date().getUTCFullYear() + 2) - isoWeek1Monday(2028);
+const scenarioDay = s => new Date(Date.parse(s) + SCENARIO_SHIFT).toISOString().slice(0, 10);
 function assert(label, condition, detail = "") {
   if (condition) { console.log(`  ✓ ${label}`); passed++; }
   else { console.error(`  ✗ ${label}${detail ? ` — ${detail}` : ""}`); failed++; }
@@ -63,7 +69,7 @@ const waitFor = async (fn, ms = 8000) => { const until = Date.now() + ms; while 
     const consignee = await customer(`Hudson Home Imports ${rand} Inc`, "250 Port Jersey Blvd", "07305", "Jersey City", "US");
     let n = 0;
     const shipment = async (tag, carrierCode, extra = {}, { etd = inDays(6), eta = inDays(18), containers = 2 } = {}) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: carrierCode, contractNumber: `${carrierCode}-SC-2026-0418`, pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode, status: "Active", contractType: "Central",
         contractRef: `${carrierCode}-SC-2026-0418`, etd, eta, incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId, imoOfficeId, ...extra }, token)).body;
@@ -112,17 +118,17 @@ const waitFor = async (fn, ms = 8000) => { const until = Date.now() + ms; while 
     // ─── C: a failed send doesn't hold the space for good ─────────────────────────────────────────────────────────────────────
     console.log("\nC  Space holds: a booking request whose send failed is not with the carrier");
     const contract = (await request("POST", "/api/contracts", { contractNumber: `TC-AU19-${rand}`, carrierCode: "HLCU", status: "Active",
-      validFrom: "2028-01-01", validTo: "2028-12-31", legs: [{ pol: "NLRTM", pod: "USNYC" }],
+      validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31"), legs: [{ pol: "NLRTM", pod: "USNYC" }],
       rates: [{ serviceCode: "OF", amount: 1850, currency: "USD", unit: "per_container" }] }, token)).body;
     if (!contract?.id) throw new Error(`contract: ${JSON.stringify(contract)}`);
     cleanup.contracts.push(contract.id);
     // Its own rule: 0 days, so the hold is due the day it is taken.
     const space = (await request("POST", "/api/allocations", { contractId: contract.id, routingIds: [contract.routings[0].id], allocatedTEU: 10,
-      effectiveDate: "2028-01-01", endDate: "2028-06-30", holdOwnRule: true, holdDays: 0, holdCutoffDays: 7, holdAction: "release" }, token)).body;
+      effectiveDate: scenarioDay("2028-01-01"), endDate: scenarioDay("2028-06-30"), holdOwnRule: true, holdDays: 0, holdCutoffDays: 7, holdAction: "release" }, token)).body;
     if (!space?.id) throw new Error(`space configuration: ${JSON.stringify(space)}`);
     cleanup.allocations.push(space.id);
     const H = await shipment("H", "HLCU", { contractId: contract.id, contractRef: contract.contractNumber, allocationId: space.id },
-      { etd: "2028-03-08", eta: "2028-03-20" }); // 2 × 40HC = 4 TEU
+      { etd: scenarioDay("2028-03-08"), eta: scenarioDay("2028-03-20") }); // 2 × 40HC = 4 TEU
     cleanup.shipments.push(H); // on the scratch contract, which goes afterwards
     const hold = async () => (await request("GET", `/api/shipments/${H}/space-hold`, null, token)).body;
     const alloc = async () => list((await request("GET", "/api/allocations", null, token)).body).find(a => a.id === space.id);

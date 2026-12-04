@@ -55,7 +55,7 @@ describe("Containers Suite", () => {
     cy.request({
       method: "POST", url: "/api/shipments",
       headers: { Authorization: `Bearer ${tok}` },
-      body: { pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
+      body: { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
               status: "Active", contractType: "SPOT", etd: "2026-10-01",
               emoOfficeId, imoOfficeId },
       failOnStatusCode: false,
@@ -83,7 +83,7 @@ describe("Containers Suite", () => {
       cy.request({
         method: "POST", url: "/api/shipments",
         headers: { Authorization: `Bearer ${tok}` },
-        body: {
+        body: { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
           pol: "CNSHA", pod: "USNYC",
           carrierCode: central.carrierCode || "CMDU",
           status: "Active", contractType: "Central",

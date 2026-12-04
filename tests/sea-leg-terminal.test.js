@@ -73,7 +73,7 @@ const seaLeg = extra => ({ legType: "SEA", mot: "SEA", movementType: "SEA", pol:
     console.log("  ✓ Logged in");
     const { emoOfficeId, imoOfficeId } = await ensureOffices(token);
     const scratch = async () => {
-      const r = await request("POST", "/api/shipments", { pol: "CNSHA", pod: "USLAX", carrierCode: "HLCU",
+      const r = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "CNSHA", pod: "USLAX", carrierCode: "HLCU",
         status: "Active", contractType: "SPOT", emoOfficeId, imoOfficeId }, token);
       if (r.status !== 201) throw new Error(`Shipment create failed (${r.status}): ${JSON.stringify(r.body)}`);
       shipments.push(r.body.id);
@@ -105,10 +105,14 @@ const seaLeg = extra => ({ legType: "SEA", mot: "SEA", movementType: "SEA", pol:
     assert("former pick-up now starts at Terminal", turned.body.polLocType === "Terminal", turned.body.polLocType);
 
     console.log("\nPick-up and Delivery legs keep a container yard");
-    const s2 = await scratch();
-    const yard = await request("POST", `/api/shipments/${s2}/legs`,
+    // A pick-up that ends at a container yard is its own route here: the SEA leg starts at the terminal, so a route
+    // going on from the yard needs the move between them (the legs meet, validation phase 2c).
+    const s3 = await scratch();
+    const yard = await request("POST", `/api/shipments/${s3}/legs`,
       pickUp({ movementType: "Merchant's Haulage", podLocType: "Container Yard" }), token);
     assert("pick-up to a container yard keeps it", yard.body.podLocType === "Container Yard", yard.body.podLocType);
+    const s2 = await scratch();
+    await request("POST", `/api/shipments/${s2}/legs`, pickUp({ movementType: "Merchant's Haulage" }), token);
     await request("POST", `/api/shipments/${s2}/legs`, seaLeg({ polLocType: "Container Yard" }), token);
     const del = await request("POST", `/api/shipments/${s2}/legs`, { legType: "Delivery", mot: "ROAD",
       movementType: "Carrier's Haulage", movementBy: "Truck", pol: "USLAX", pod: "USLGB", polLocType: "Terminal", podLocType: "Container Yard" }, token);

@@ -63,7 +63,7 @@ async function getDefaultOffices(token) {
 
 async function scratchShipment(token) {
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU",
     status: "Active", contractType: "SPOT", etd: "2026-09-01",
     emoOfficeId, imoOfficeId,
@@ -123,7 +123,7 @@ async function confirmDoc(shipmentId, docId, token) {
 
     console.log("\nReversing a non-invoice doc type is rejected");
     const otherDoc = await request("POST", `/api/shipments/${shipmentId}/documents/generate`, {
-      html: SAMPLE_HTML, filename: `PL01-${shipmentId}.html`, docType: "PL01",
+      html: SAMPLE_HTML, filename: `IC01-${shipmentId}.html`, docType: "IC01",
     }, token);
     await confirmDoc(shipmentId, otherDoc.body.id, token);
     const otherReverse = await request("POST", `/api/shipments/${shipmentId}/documents/${otherDoc.body.id}/reverse`, {}, token);

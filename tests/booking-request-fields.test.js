@@ -160,10 +160,12 @@ const specProblems = b => { if (!b) return "no body"; const v = validateOutbound
       JSON.stringify(driftA).slice(0, 300));
 
     // ─── B: merchant's haulage, no notify party, no contract: nothing extra is made up ─────────────────────────────────────────
-    console.log("\nNothing is made up: merchant's haulage, no notify party, a contract typed in");
+    // A carrier's quote typed in (SPOT): a Central shipment needs its contract from the registry on every path since
+    // validation phase 2a (TKT-VP6HMB), so "no linked contract" is a SPOT booking now.
+    console.log("\nNothing is made up: merchant's haulage, no notify party, a carrier's quote typed in");
     const B = await shipment(sea => [
       { legType: "Pick-up", movementType: "Merchant's Haulage", movementBy: "Truck", pol: "ESZAZ", polLocType: "Door", pod: "ESBCN", podLocType: "Terminal",
-        etd: day(11), eta: day(12) }, sea], { contractId: "", contractRef: "MAEU-SC-2026-ES-0412" });
+        etd: day(11), eta: day(12) }, sea], { contractType: "SPOT", contractId: "", contractRef: "MAEU-Q-2026-ES-0412" });
     await ctr(B, { hsCode: "200570", cargoDescription: "Canned olives" });
     const sentB = await send(B);
     const b = parse((await lastOut(B))?.rawPayload);

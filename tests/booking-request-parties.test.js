@@ -24,6 +24,7 @@
 import http from "node:http";
 import { createRequire } from "node:module";
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, errorsText } = require("../lib/dcsa/validate.js");
@@ -89,7 +90,7 @@ const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.to
       phone: "+31 10 400 2200", isNvocc: true, fmcNumber: `0${String(Date.now()).slice(-5)}N` });
 
     const newShipment = async ({ commodityCode = "9999", cargo = ["Glazed ceramic floor tiles", "Ceramic wall tiles", "Glazed ceramic floor tiles"] } = {}) => {
-      const s = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-NL-0318", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-NL-0318", etd, eta, incoterm: "FOB", freightTerms: "Collect", commodityCode, serviceType: "Port-to-Port",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: consignee.id, principalName: consignee.companyName, emoOfficeId, imoOfficeId }, token);

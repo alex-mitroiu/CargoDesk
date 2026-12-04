@@ -92,7 +92,7 @@ function rowFor(rows, chargeCode) { return rows.find(r => r.chargeCode === charg
     contractId = contract.body.id;
 
     console.log("\nDOC and BL/BLF must resolve to distinct labels (the actual live bug)");
-    const ship1 = await request("POST", "/api/shipments", {
+    const ship1 = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "Central", contractId, status: "Active",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -158,7 +158,7 @@ function rowFor(rows, chargeCode) { return rows.find(r => r.chargeCode === charg
     assert("action=ignore still creates a real snapshot (audit trail)", !!ignoreRes.body.snapshotId);
 
     console.log("\naction=overwrite (fresh scratch shipment): reaches manual overrides deliberately, refreshes stale prices");
-    const ship2 = await request("POST", "/api/shipments", {
+    const ship2 = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "Central", contractId, status: "Active",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
@@ -196,7 +196,7 @@ function rowFor(rows, chargeCode) { return rows.find(r => r.chargeCode === charg
       ],
     }, token);
     assert("contract now has OF/DOC/BL/THC", threeRates.status === 200, JSON.stringify(threeRates.body));
-    const ship3 = await request("POST", "/api/shipments", {
+    const ship3 = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "Central", contractId, status: "Active",
       principalId: custId, principalName: "Rate Reconciliation Test Co", movementType: "FCL",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -248,7 +248,7 @@ function rowFor(rows, chargeCode) { return rows.find(r => r.chargeCode === charg
     assert("ignore adds nothing for locked charges", ignore3.status === 200 && ignore3.body.imported === 0, JSON.stringify(ignore3.body));
 
     console.log("\nReset to Contract: reverts edits without duplicating, never touches posted/CCD/hand-added lines");
-    const ship4 = await request("POST", "/api/shipments", {
+    const ship4 = await request("POST", "/api/shipments", { shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "Central", contractId, status: "Active",
       principalId: custId, principalName: "Rate Reconciliation Test Co", movementType: "FCL",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -275,7 +275,7 @@ function rowFor(rows, chargeCode) { return rows.find(r => r.chargeCode === charg
     console.log("\nValidation — bad action value, non-Central shipment");
     const badAction = await request("POST", `/api/shipments/${ship2Id}/cost-lines/update-carrier-costs`, { action: "delete-everything" }, token);
     assert("invalid action rejected", badAction.status >= 400);
-    const spot = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
+    const spot = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", contractType: "SPOT", status: "Active", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, token);
     cleanupShipments.push(spot.body.id);
     const previewNotCentral = await request("GET", `/api/shipments/${spot.body.id}/cost-lines/reconcile-preview?mode=update`, null, token);
     assert("preview rejected on a non-Central shipment", previewNotCentral.status >= 400 && /not linked to a Central contract/i.test(previewNotCentral.body.error || ""));

@@ -27,6 +27,7 @@
 import http from "node:http";
 import { createRequire } from "node:module";
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, errorsText } = require("../lib/dcsa/validate.js");
@@ -90,7 +91,7 @@ const madridOffset = date => {
 
     // A complete booking-ready shipment ESBCN → USNYC (Central contract, FOB, 2 × 40HC of ceramic tiles) with the route given.
     const newShipment = async (route, { shipperRow = shipper, serviceType = "Port-to-Port" } = {}) => {
-      const s = await request("POST", "/api/shipments", { pol: "ESBCN", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-ES-0412", pol: "ESBCN", pod: "USNYC" })).id, pol: "ESBCN", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-ES-0412", etd, eta, incoterm: "FOB", freightTerms: "Collect", commodityCode: "9999", serviceType,
         shipperId: shipperRow.id, shipperName: shipperRow.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: consignee.id, principalName: consignee.companyName, emoOfficeId, imoOfficeId }, token);
@@ -106,7 +107,7 @@ const madridOffset = date => {
       return { id, ctrs };
     };
     const pickUp = movementType => ({ legType: "Pick-up", movementType, movementBy: "Truck", pol: "ESHOS", polName: "L'Hospitalet de Llobregat", polLocType: "Door",
-      pod: "ESBCN", podLocType: "Container Yard", etd: pickUpDay, eta: pickUpDay });
+      pod: "ESBCN", podLocType: "Terminal", etd: pickUpDay, eta: pickUpDay });
     const sendBooking = id => request("POST", `/api/shipments/${id}/edi-messages/booking-request`, {}, token);
     const sentBody = async id => {
       const msgs = (await request("GET", `/api/shipments/${id}/edi-messages`, null, token)).body || [];

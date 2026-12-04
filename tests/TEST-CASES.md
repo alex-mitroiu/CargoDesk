@@ -1619,6 +1619,78 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-131: The route, sailings, containers, services and documents on every path (2026-12-04, TKT-VP6HMB, phases 2c–2e)
+**Feature:** lib/route-rules.js (`routeVerdict`, handover and carrier problems) on POST/PUT/DELETE …/legs; lib/validation/schedule.js on the schedule routes; the container import's duplicate check; lib/service-types.js `typeProblem`; lib/validation/documents.js on POST …/documents/generate; ARCHITECTURE.md §8.64
+**Precondition:** an admin; a shipment with a pick-up NLAMS → NLRTM, a sea leg NLRTM → USNYC and a delivery USNYC → USCHI; one container MSCU1234565 on it
+**Steps:**
+1. Change the delivery's From to USEWR through the API (PUT the leg)
+2. Remove the sea leg (DELETE)
+3. Add a sea leg with a vessel and voyage but no carrier
+4. Save a sailing (POST …/schedules) whose ETA is before its ETD; then a Schedule Generator template the same way
+5. Import containers (preview, then commit) with MSCU1234565 in the file
+6. Add a service of type "Lashing"; change an existing service's type to it
+7. Generate a CI01 on a shipment with no containers, then an FR01 with no SELL lines, then a House B/L on an office with a BL01 template
+8. On a route that already ends at the wrong place (e.g. a QA import), change only a date; then make the legs meet
+
+**Expected Result:**
+- 1, 2: refused (400, ROUTE_RULES): the leg before it ends at one place and the next starts at another; nothing changes
+- 3: refused: the sea leg has a vessel or voyage but no carrier
+- 4: both refused (400, VALIDATION): the ETA is before the ETD
+- 5: the preview flags MSCU1234565 as already on the shipment; the commit refuses it
+- 6: both refused (400, VALIDATION): not a service type
+- 7: CI01 "Cannot generate CI01: missing At least one container"; FR01 "missing At least one valid SELL charge line"; the templated House B/L generates
+- 8: the date change is refused ("The route has problems to fix first"); making the legs meet saves
+
+**Status:** PASS (2026-12-04, automated: tests/validation-routes.test.js, src/utils/legChain.parity.test.js, src/utils/docRequirements.parity.test.js, src/shipmentServicePages.parity.test.js)
+
+---
+
+### TC-130: A shipment's rules on every path, and fixing an older shipment one page at a time (2026-12-04, TKT-VP6HMB)
+**Feature:** the shipment's rules (lib/validation/shipment.js), POST and PUT /api/shipments, Contracts & Schedules' "Save and remove the contract"; ARCHITECTURE.md §8.64
+**Precondition:** an admin; an older shipment with no consignee and no commodity (e.g. a QA import of one); a Central shipment whose route you can change so its contract no longer fits
+**Steps:**
+1. Create a shipment through the API with no shipper, no Incoterm or no commodity; then a Central one with no contract; then one with the ETA before the ETD; then one with the cargo ready after the ETD
+2. On a complete shipment, clear the carrier (or the consignee) and save
+3. On the older shipment, change only the vessel and save
+4. On Parties & Offices, add the consignee and save; then change the vessel again
+5. On Conditions, set the commodity and save; then change the vessel
+6. Cancel an incomplete shipment
+7. On the Central shipment, change the route so the contract no longer fits, Save route, then Save and remove the contract
+
+**Expected Result:**
+- 1: each refused (400, code VALIDATION) naming what is missing or wrong and the page that holds it
+- 2: refused: "This change can't be saved: The carrier is missing"; nothing changes
+- 3: refused: the shipment "has 2 problems to fix first", listing the consignee and the commodity
+- 4: the consignee saves (a fix goes through); the vessel change is still refused, naming only the commodity
+- 5: the commodity saves; now the vessel change saves
+- 6: cancelled, whatever is missing
+- 7: the route saves, the contract and its space come off, the contract type is Pending and the card reads "No contract yet"
+
+**Status:** PASS (2026-12-04, automated: tests/validation-shipment.test.js 32/32, tests/release-audit-0913.test.js, cypress/e2e/schedules-route-dialogs.cy.js)
+
+---
+
+### TC-129: Opening the app while the server can't be reached keeps you signed in (2026-12-03, the sanity test, TKT-N1JSCF + TKT-BW4XON)
+**Feature:** the session check on opening (src/utils/sessionRestore.js, App.jsx), the `auth()` middleware (server.js), the page icon (index.html); ARCHITECTURE.md §8.9
+**Precondition:** signed in; the app open on Shipments
+**Steps:**
+1. Stop the server (System Health → Shut down, or `POST /internal/dev/shutdown`) and reload the page
+2. Wait about 20 seconds
+3. Start the server again
+4. Put a token the server refuses in place of the stored one (or let the 8-hour token expire) and reload
+5. Look at the browser tab, and at the network log for a request for `/favicon.ico`
+
+**Expected Result:**
+- 1: "Reaching the server…" under the loading spinner; never the sign-in page
+- 2: "Cannot reach the API server" with the reason (e.g. HTTP 502); the address is still #shipments and the token is still stored
+- 3: within about 15 seconds the app opens Shipments by itself, signed in
+- 4: the sign-in page; the token is gone
+- 5: the tab shows the anchor icon; no `/favicon.ico` request
+
+**Status:** PASS (2026-12-03, automated: src/utils/sessionRestore.test.js, src/App.test.jsx; in Edge on the CI replica, session-check: 12/12)
+
+---
+
 ### TC-128: The 0.91.19 audit: a secret stays with its address, a failed send holds no space (2026-12-03, epic TKT-7BDUTC)
 **Feature:** Carrier Integrations (routes/carrier-integrations.js, MdmCarrierIntegrationsPage.jsx), space holds (lib/space-holds.js), withdrawing an amendment (routes/edi.js), the archive (lib/archive.js); ARCHITECTURE.md §8.62, §8.63
 **Precondition:** an admin; MAEU played by the demo carrier; a carrier connection with a saved API key and an OAuth2 client secret; a space configuration with its own rule (hold days 0)

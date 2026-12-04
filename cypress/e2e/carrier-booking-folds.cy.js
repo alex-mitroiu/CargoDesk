@@ -16,6 +16,7 @@
  */
 
 import { ensureOffices } from "../support/offices";
+import { ensureContract } from "../support/contracts";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
@@ -35,7 +36,7 @@ describe("Carrier Booking Folds Suite", () => {
     cy.request({ method, url: `/api${path}`, headers: { Authorization: `Bearer ${tok}` }, failOnStatusCode: false, ...(body !== undefined && { body }) });
 
   before(() => {
-    let offices;
+    let offices, centralId;
     cy.request("POST", "/api/auth/login", { email: ADMIN_EMAIL, password: ADMIN_PASSWORD })
       .then(res => { tok = res.body.token; })
       .then(() => api("POST", "/carriers", { code: carrierCode, name: `Cypress Folds Carrier ${rand}` }))
@@ -47,6 +48,8 @@ describe("Carrier Booking Folds Suite", () => {
       .then(res => { coverageId = res.body.id; });
     // After the login above (Cypress runs queued commands in order; api() reads the token when it's called).
     cy.then(() => ensureOffices(api)).then(res => { offices = res; });
+    // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+    cy.then(() => ensureContract(api, { carrierCode, contractNumber: "HLAG-SC-2026-ES-0412", pol: "ESBCN", pod: "USNYC" })).then(c => { centralId = c.id; });
     cy.then(() => api("POST", "/customers", { companyName: `Ceramicas del Llobregat ${rand} SA`, address1: "Carrer de la Botanica 112", postalCode: "08908",
       city: "L'Hospitalet de Llobregat", countryIso2: "ES" }))
       .then(shipper => {
@@ -55,7 +58,7 @@ describe("Carrier Booking Folds Suite", () => {
           city: "Secaucus", countryIso2: "US" }).then(consignee => {
           created.customers.push(consignee.body.id);
           return api("POST", "/shipments", { pol: "ESBCN", pod: "USNYC", carrierCode, status: "Active", contractType: "Central",
-            contractRef: "HLAG-SC-2026-ES-0412", incoterm: "FOB", freightTerms: "Collect", etd, eta, commodityCode: "9999",
+            contractRef: "HLAG-SC-2026-ES-0412", contractId: centralId, incoterm: "FOB", freightTerms: "Collect", etd, eta, commodityCode: "9999",
             shipperId: shipper.body.id, shipperName: shipper.body.companyName, consigneeId: consignee.body.id, consigneeName: consignee.body.companyName,
             principalId: consignee.body.id, principalName: consignee.body.companyName, emoOfficeId: offices.emoOfficeId, imoOfficeId: offices.imoOfficeId });
         });

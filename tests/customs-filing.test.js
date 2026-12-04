@@ -73,7 +73,7 @@ async function getDefaultOffices(token) {
 
 async function scratchShipment(token) {
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Test Fixture Shipper Co", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU",
     status: "Active", contractType: "SPOT", etd: "2026-09-01",
     // Shipper (USPPI) / Consignee (Ultimate Consignee) — TKT-6A7J45 story 7 added these to the

@@ -69,7 +69,7 @@ async function getDefaultOffices(token) {
 
 async function scratchShipment(token) {
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT",
     emoOfficeId, imoOfficeId,
   }, token);

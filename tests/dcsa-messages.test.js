@@ -25,6 +25,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { carrierActs } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateOutbound, errorsText } = require("../lib/dcsa/validate.js");
@@ -89,7 +90,9 @@ const checkOutbound = (method, apiPath, key, body) => { const v = validateOutbou
     cleanup.carrierOffice = carrierOffice?.id;
 
     const newShipment = async ({ contractType = "Central", contractRef = "MAEU-SC-2026-0418", etd = "2026-11-02", leg = true } = {}) => {
-      const s = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType, contractRef,
+      // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB): the one numbered as the typed reference.
+      const contractId = contractType === "Central" ? (await ensureContract(token, { carrierCode: "MAEU", contractNumber: contractRef, pol: "NLRTM", pod: "USNYC" })).id : "";
+      const s = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType, contractRef, contractId,
         ...(etd ? { etd, eta: "2026-11-14" } : {}), incoterm: "FOB", commodityCode: "9999",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token);

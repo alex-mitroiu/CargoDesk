@@ -63,7 +63,10 @@ const req = async (method, path, body) => {
     }
     localStorage.removeItem(TOKEN_KEY);
     window.dispatchEvent(new Event("cargodesk:logout"));
-    throw new Error("Session expired — please sign in again");
+    // The status rides along (App.jsx's session restore tells a refused session from a server it couldn't reach by it).
+    const expired = new Error("Session expired — please sign in again");
+    expired.status = 401;
+    throw expired;
   }
 
   if (!res.ok) {

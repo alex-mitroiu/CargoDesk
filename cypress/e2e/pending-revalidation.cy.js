@@ -20,6 +20,8 @@ import { ensureOffices } from "../support/offices";
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
 const CONTRACT_NUMBER = "CMDU-CH-EUN-NAM";
+// The contract runs to the end of the year after next: a fixed end let the hourly sweep expire it (TKT-WZ9QM1).
+const VALID_TO = `${new Date().getUTCFullYear() + 2}-12-31`;
 
 let authToken, contractId;
 let emoOfficeId, imoOfficeId;
@@ -44,7 +46,7 @@ before(() => {
     authToken = res.body.token;
   }).then(() => api("POST", "/contracts", {
     contractNumber: CONTRACT_NUMBER, carrierCode: "CMDU", status: "Active",
-    validFrom: "2020-01-01", validTo: "2030-01-01",
+    validFrom: "2020-01-01", validTo: VALID_TO,
   })).then(res => {
     expect(res.status).to.eq(201);
     contractId = res.body.id;
@@ -144,7 +146,7 @@ describe("Pending revalidation — shipment upgrade via API", () => {
 
   before(() => {
     // Create a Pending shipment with a contractRef that matches CMDU-CH-EUN-NAM
-    api("POST", "/shipments", {
+    api("POST", "/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
       pol: "CNSHA", pod: "USNYC",
       carrierCode: "CMDU",
       status: "Active",

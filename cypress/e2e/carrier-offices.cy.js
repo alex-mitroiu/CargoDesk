@@ -15,6 +15,7 @@
  */
 
 import { ensureOffices } from "../support/offices";
+import { ensureContract } from "../support/contracts";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
@@ -123,13 +124,15 @@ describe("Carrier Offices Suite", () => {
   });
 
   it("shows the shipment's four carrier offices and lets the export side pick another", () => {
-    let offices;
+    let offices, centralId;
     ensureOffices(api).then(res => { offices = res; });
+    // A Central shipment needs its contract (validation phase 2a, TKT-VP6HMB).
+    cy.then(() => ensureContract(api, { carrierCode, contractNumber: "HLAG-SC-2026-ES-0412", pol: "ESBCN", pod: "USNYC" })).then(c => { centralId = c.id; });
     cy.then(() => {
       return api("POST", "/customers", { companyName: `Ceramicas del Llobregat ${rand} SA`, address1: "Carrer de la Botanica 112", postalCode: "08908",
         city: "L'Hospitalet de Llobregat", countryIso2: "ES" }).then(c => {
         created.customers.push(c.body.id);
-        return api("POST", "/shipments", { pol: "ESBCN", pod: "USNYC", carrierCode, status: "Active", contractType: "Central", contractRef: "HLAG-SC-2026-ES-0412",
+        return api("POST", "/shipments", { pol: "ESBCN", pod: "USNYC", carrierCode, status: "Active", contractType: "Central", contractRef: "HLAG-SC-2026-ES-0412", contractId: centralId,
           incoterm: "CIF", freightTerms: "Prepaid", etd: "2026-12-04", eta: "2026-12-18", commodityCode: "9999",
           shipperId: c.body.id, shipperName: c.body.companyName, principalId: c.body.id, principalName: c.body.companyName,
           consigneeName: "Hudson Tile Distributors Inc", emoOfficeId: offices.emoOfficeId, imoOfficeId: offices.imoOfficeId });

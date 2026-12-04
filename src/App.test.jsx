@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import App from "./App";
 
@@ -24,6 +24,12 @@ vi.mock("./api", async () => {
 
 import { api } from "./api";
 
+// Nothing here may reach the network: Home's weather card fetched open-meteo.com for real, and an answer that came
+// after the test environment was torn down failed the run now and then ("window is not defined", seen 2026-12-03).
+// A fetch that never answers keeps every direct fetch (the weather, /api/health's dev-mode check) quiet.
+beforeEach(() => { vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {}))); });
+afterEach(() => { vi.unstubAllGlobals(); });
+
 describe("App — core shell / auth gating", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -38,14 +44,73 @@ describe("App — core shell / auth gating", () => {
     expect(api.auth.me).not.toHaveBeenCalled();
   });
 
-  it("clears a stale token and falls back to the login page when auth.me rejects", async () => {
+  it("clears a stale token and falls back to the login page when the server refuses the session (401)", async () => {
     localStorage.setItem("cargodesk_token", "stale-token");
-    api.auth.me.mockRejectedValueOnce(new Error("invalid token"));
+    api.auth.me.mockRejectedValueOnce(Object.assign(new Error("Session expired — please sign in again"), { status: 401 }));
 
     render(<App />);
 
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(localStorage.getItem("cargodesk_token")).toBeNull();
+  });
+
+  it("signs out too when the account is gone or inactive (404 from /auth/me)", async () => {
+    localStorage.setItem("cargodesk_token", "old-token");
+    api.auth.me.mockRejectedValueOnce(Object.assign(new Error("User not found or inactive"), { status: 404 }));
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(localStorage.getItem("cargodesk_token")).toBeNull();
+  });
+
+  // The 2026-12-03 sanity test: a 502 through Vite's proxy while the server was busy at startup signed the user out.
+  it("keeps the session when the server can't be reached and opens the app once it answers", async () => {
+    localStorage.setItem("cargodesk_token", "valid-token");
+    localStorage.setItem("cargodesk_license_accepted", "1");
+    window.location.hash = "shipments";
+    api.auth.me
+      .mockRejectedValueOnce(Object.assign(new Error("Bad Gateway"), { status: 502 }))
+      .mockResolvedValueOnce({
+        id: "USR-1", name: "Test Admin", email: "admin@test.local",
+        roles: ["admin"], allOffices: true, offices: [], passwordExpired: false,
+      });
+
+    render(<App />);
+
+    expect(await screen.findByText("Reaching the server…")).toBeInTheDocument();
+    expect(localStorage.getItem("cargodesk_token")).toBe("valid-token");
+    // The second answer (a second later) restores the session where it was, never via the login page.
+    expect(await screen.findByText("Dashboard", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+    expect(api.auth.me).toHaveBeenCalledTimes(2);
+    expect(window.location.hash).toBe("#shipments");
+  });
+
+  it("shows 'Cannot reach the API server' after the quick retries, still signed in, and goes on asking", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      localStorage.setItem("cargodesk_token", "valid-token");
+      window.location.hash = "dashboard";
+      api.auth.me.mockRejectedValue(new Error("Network error — check your connection and try again"));
+
+      render(<App />);
+
+      // 1 + 2 + 4 + 8 seconds of retries behind the loading screen, then the error screen.
+      await vi.advanceTimersByTimeAsync(15500);
+      expect(await screen.findByText(/Cannot reach the API server/)).toBeInTheDocument();
+      expect(screen.getByText("Network error — check your connection and try again")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+      expect(localStorage.getItem("cargodesk_token")).toBe("valid-token");
+      expect(window.location.hash).toBe("#dashboard");
+      const calls = api.auth.me.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(15500);
+      expect(api.auth.me.mock.calls.length).toBeGreaterThan(calls);
+    } finally {
+      api.auth.me.mockReset();
+      api.auth.me.mockResolvedValue([]);
+      vi.useRealTimers();
+    }
   });
 
   it("renders the main app shell once a stored token resolves to a real user", async () => {

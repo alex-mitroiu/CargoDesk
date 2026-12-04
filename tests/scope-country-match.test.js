@@ -68,9 +68,9 @@ async function login(email, password) {
     // podOnly: POD is in the scoped country, POL is not — the exact gap this fix closes.
     // polOnly: POL is in the scoped country, POD is not — already worked before the fix.
     // neither: neither end is in the scoped country — proves the fix isn't over-broad.
-    const podOnlyRes = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
-    const polOnlyRes  = await request("POST", "/api/shipments", { pol: "USLAX", pod: "DEHAM", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
-    const neitherRes  = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "DEHAM", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
+    const podOnlyRes = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
+    const polOnlyRes  = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "USLAX", pod: "DEHAM", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
+    const neitherRes  = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "DEHAM", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
     assert("POD-only scratch shipment created", podOnlyRes.status === 200 || podOnlyRes.status === 201);
     assert("POL-only scratch shipment created", polOnlyRes.status === 200 || polOnlyRes.status === 201);
     assert("neither-end scratch shipment created", neitherRes.status === 200 || neitherRes.status === 201);

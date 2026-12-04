@@ -91,7 +91,7 @@ const near = (a, b) => Math.abs(a - b) < 0.01;
     officeId = office.body.id;
 
     const newShipment = async () => {
-      const s = await request("POST", "/api/shipments", {
+      const s = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: "GBFXT", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", etd: "2026-10-15",
         emoOfficeId: officeId, imoOfficeId,
       }, token);

@@ -111,7 +111,7 @@ async function login(email, password) {
     assert("POST .../access-configs no longer exists (404)", legacyCreate.status === 404, JSON.stringify(legacyCreate.body));
 
     console.log("\n── TKT-6MLBG2 — deactivation releases a held shipment edit lock ──");
-    const scratchShipment = await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
+    const scratchShipment = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId }, adminToken);
     const shipmentId = scratchShipment.body.id;
     cleanup.push(() => request("DELETE", `/api/shipments/${shipmentId}`, null, adminToken));
 

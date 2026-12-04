@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.19";
-export const BUILD     = "2026-12-03";
-export const CODENAME  = "Laytime";
-export const BUILD_FINGERPRINT = "9d99adbd";
+export const VERSION   = "0.91.20";
+export const BUILD     = "2026-12-04";
+export const CODENAME  = "Tally";
+export const BUILD_FINGERPRINT = "0af73c95";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.20",
+    date:     "2026-12-04",
+    codename: "Tally",
+    summary:  "One rule set on every path — a shipment's required fields (ports, carrier, contract type and a Central shipment's contract, shipper, consignee, principal, Incoterm, commodity, an active export and import office, dates in order), the route (legs that meet, a carrier for every sea leg that names a vessel, dates in order, removing a leg included), saved sailings, container numbers on import, service types and a document's prerequisites are now refused by the server exactly as the screens refuse them, and a save that fixes a problem always goes through; taking a contract off makes a shipment Pending. Opening the app while the server is down keeps you signed in (\"Reaching the server…\", then \"Cannot reach the API server\") and only a refused session signs out. A PDF signature ending in a zero byte is read whole, the tests no longer age out with the calendar, vite build works from a lower-case drive letter, and the pre-release audit's finding (editing a saved sailing moved the sea legs past the route's rules) is fixed.",
+  },
   {
     version:  "0.91.19",
     date:     "2026-12-03",

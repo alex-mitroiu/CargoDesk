@@ -22,6 +22,7 @@
 import http from "node:http";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
 import { carrierActs, waitForCarrierReference } from "./helpers/dcsa-sim.mjs";
+import { ensureContract } from "./helpers/contracts.mjs";
 
 let passed = 0, failed = 0;
 function assert(label, condition, detail = "") {
@@ -75,7 +76,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     // A complete NLRTM → USNYC shipment on MAEU: real parties, FOB, dates, commodity, two sealed 40' HCs on the vessel's sea leg.
     let n = 0;
     const shipment = async (tag, { book = true } = {}) => {
-      const s = (await request("POST", "/api/shipments", { pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
+      const s = (await request("POST", "/api/shipments", { contractId: (await ensureContract(token, { carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", pol: "NLRTM", pod: "USNYC" })).id, pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central",
         contractRef: "MAEU-SC-2026-0418", etd: inDays(6), eta: inDays(18), incoterm: "FOB", commodityCode: "9999", freightTerms: "Prepaid",
         shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
         principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: office.id, imoOfficeId }, token)).body;

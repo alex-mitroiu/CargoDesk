@@ -6,7 +6,7 @@
  *   - Contracts & Schedules: a held shipment says until when and offers the booking; one whose hold ended says
  *     its TEU went back to the pool;
  *   - Space Configurations: the Holds column.
- * Dated 2028 (own contract, own configurations) so no other space is in the way; everything is removed afterwards.
+ * Dated two years ahead (own contract, own configurations) so no other space is in the way; everything is removed afterwards.
  *
  * Prerequisites:
  *   - npm run dev (Express :3001, Vite :5173)
@@ -18,6 +18,8 @@ import { ensureOffices } from "../support/offices";
 
 const ADMIN_EMAIL    = "claudeagent@localhost";
 const ADMIN_PASSWORD = "TestFixture!2026Zq";
+// Two years ahead, worked out when the spec runs: a fixed 2028 would have run into today (TKT-WZ9QM1).
+const Y = new Date().getUTCFullYear() + 2;
 
 describe("Space holds", () => {
   let tok, shipperId, consigneeId, emoOfficeId, imoOfficeId, contract, heldSpace, releasedSpace, heldId, releasedId;
@@ -53,16 +55,16 @@ describe("Space holds", () => {
     api("POST", "/customers", { companyName: `Space Hold UI Shipper ${stamp} BV` }).then(res => { shipperId = res.body.id; })
       .then(() => api("POST", "/customers", { companyName: `Space Hold UI Consignee ${stamp} Inc` })).then(res => { consigneeId = res.body.id; })
       .then(() => api("POST", "/contracts", { contractNumber: `SH-UI-${stamp}`, carrierCode: "HLCU", status: "Active",
-        validFrom: "2028-01-01", validTo: "2028-12-31", legs: [{ pol: "NLRTM", pod: "USNYC" }],
+        validFrom: `${Y}-01-01`, validTo: `${Y}-12-31`, legs: [{ pol: "NLRTM", pod: "USNYC" }],
         rates: [{ serviceCode: "OF", amount: 1850, currency: "USD", unit: "per_container" }] }))
       .then(res => { expect(res.status, JSON.stringify(res.body)).to.eq(201); contract = res.body; })
       // Held: its own rule holds for 3 days. Released: 0 days, so the sweep ends it today.
-      .then(() => space({ effectiveDate: "2028-01-01", endDate: "2028-06-30", holdOwnRule: true, holdDays: 3, holdCutoffDays: 7, holdAction: "release" }))
+      .then(() => space({ effectiveDate: `${Y}-01-01`, endDate: `${Y}-06-30`, holdOwnRule: true, holdDays: 3, holdCutoffDays: 7, holdAction: "release" }))
       .then(a => { heldSpace = a; })
-      .then(() => space({ effectiveDate: "2028-07-01", endDate: "2028-12-31", holdOwnRule: true, holdDays: 0, holdCutoffDays: 7, holdAction: "release" }))
+      .then(() => space({ effectiveDate: `${Y}-07-01`, endDate: `${Y}-12-31`, holdOwnRule: true, holdDays: 0, holdCutoffDays: 7, holdAction: "release" }))
       .then(a => { releasedSpace = a; })
-      .then(() => shipment(heldSpace.id, "2028-03-08", 1)).then(id => { heldId = id; })
-      .then(() => shipment(releasedSpace.id, "2028-09-06", 2)).then(id => { releasedId = id; })
+      .then(() => shipment(heldSpace.id, `${Y}-03-08`, 1)).then(id => { heldId = id; })
+      .then(() => shipment(releasedSpace.id, `${Y}-09-06`, 2)).then(id => { releasedId = id; })
       .then(() => api("POST", "/space-holds/sweep", { shipmentIds: [releasedId] }))
       .then(res => expect(res.body.released, JSON.stringify(res.body)).to.eq(1));
   });

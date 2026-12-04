@@ -38,7 +38,8 @@ describe("» Advance bar", () => {
       // A Central FCL export, Rotterdam to New York, 1 × 40' HC of furniture, with an export VGM and an
       // import delivery ordered — so the tree has an Export Services row and a Delivery Service row.
       .then(() => api("POST", "/shipments", {
-        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractId: "",
+        // Pending: no contract decided yet (a Central shipment needs its contract since validation phase 2a), so Carrier Booking stays locked.
+        pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Pending", contractId: "",
         etd: day(10), eta: day(22), incoterm: "FOB", commodityCode: "9999", cargoReadyDate: day(7),
         shipperId, shipperName: `Advance Bar Shipper ${stamp} BV`, consigneeId, consigneeName: `Advance Bar Consignee ${stamp} Inc`,
         principalId: shipperId, principalName: `Advance Bar Shipper ${stamp} BV`, emoOfficeId, imoOfficeId,

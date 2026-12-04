@@ -82,7 +82,7 @@ async function login(email, password) {
     const setManager = await request("PUT", `/api/offices/${offB.body.id}`, { managerUserId: manager.body.id }, admin);
     assert("import office manager set", setManager.status === 200, JSON.stringify(setManager.body));
 
-    const ship = await request("POST", "/api/shipments", {
+    const ship = await request("POST", "/api/shipments", { principalName: "OSP Consignee Co",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418",
       etd: "2026-06-01", eta: "2026-06-25", incoterm: "FOB", commodityCode: "001404",
       emoOfficeId: offA.body.id, imoOfficeId: offB.body.id,
@@ -238,7 +238,7 @@ async function login(email, password) {
     // A second shipment whose IMO office has NO manager set — proves "unassigned, not skipped."
     const offC = await request("POST", "/api/offices", { name: `OSP Import No-Manager ${rand}`, unlocode: `W${rand.slice(0, 4).toUpperCase()}`, countryCode: "US", department: "SI" }, admin);
     created.offices.push(offC.body.id);
-    const ship2 = await request("POST", "/api/shipments", {
+    const ship2 = await request("POST", "/api/shipments", { principalName: "Hudson Import Inc", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc",
       pol: "NLRTM", pod: "USLAX", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418",
       etd: "2026-06-01", eta: "2026-06-27", incoterm: "FOB", commodityCode: "001404",
       emoOfficeId: offA.body.id, imoOfficeId: offC.body.id,
@@ -250,7 +250,7 @@ async function login(email, password) {
     await request("PUT", `/api/shipments/${ship2.body.id}/milestones/${va2.id}`, { completedAt: "2026-06-21" }, admin);
 
     // A third shipment left with vessel_arrived incomplete — proves no premature ticket.
-    const ship3 = await request("POST", "/api/shipments", {
+    const ship3 = await request("POST", "/api/shipments", { principalName: "Hudson Import Inc", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc",
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418",
       etd: "2026-06-01", eta: "2026-06-28", incoterm: "FOB", commodityCode: "001404",
       emoOfficeId: offA.body.id, imoOfficeId: offB.body.id,

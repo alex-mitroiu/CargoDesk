@@ -56,7 +56,7 @@ describe("Document Generation & Signing Suite", () => {
         return cy.request({
           method: "POST", url: "/api/shipments",
           headers: { Authorization: `Bearer ${tok}` },
-          body: { pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
+          body: { incoterm: "CIF", commodityCode: "9999", pol: "CNSHA", pod: "USNYC", carrierCode: "CMDU",
                   status: "Active", contractType: "SPOT", etd: "2026-10-01",
                   shipperId: scratchCustomerId, shipperName: "Cypress Doc Gen Test Customer Co",
                   consigneeId: scratchCustomerId, consigneeName: "Cypress Doc Gen Test Customer Co",

@@ -218,7 +218,7 @@ async function login() {
     // allocationId — loadTeuBuckets groups purely by allocation_id + carrier_bookings.status,
     // with no pol/pod matching required, so a bare carrierCode is enough here.
     async function bucketShipment(status) {
-      const s = await request("POST", "/api/shipments", {
+      const s = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: portA, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418",
         etd: "2026-02-01", allocationId: allocId,
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
@@ -267,9 +267,9 @@ async function login() {
       pol: portA, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "Central", contractId,
       etd: "2026-02-01", allocationId: allocId, emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     };
-    const badSel = await request("POST", "/api/shipments", { ...selPayload, spaceSelection: "guessed" }, token);
+    const badSel = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...selPayload, spaceSelection: "guessed" }, token);
     assert("an unknown spaceSelection is rejected", badSel.status === 400 && /spaceSelection/.test(badSel.body.error || ""), JSON.stringify(badSel.body));
-    const selShip = await request("POST", "/api/shipments", { ...selPayload, spaceSelection: "suggested" }, token);
+    const selShip = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...selPayload, spaceSelection: "suggested" }, token);
     const selId = selShip.body.id;
     const selGet = async () => (await request("GET", `/api/shipments/${selId}`, null, token)).body.spaceSelection;
     assert("a shipment booked through the suggestion is recorded as 'suggested'", await selGet() === "suggested");
@@ -297,7 +297,7 @@ async function login() {
     }, token);
     const overflowAllocId = overflowAlloc.body.id;
     async function overflowShipment() {
-      const s = await request("POST", "/api/shipments", {
+      const s = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
         pol: portB, pod: "USNYC", carrierCode: "MAEU", status: "Active", contractType: "SPOT", contractRef: "SPOT-Q-2026-0418",
         etd: "2026-02-01", allocationId: overflowAllocId,
         emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,

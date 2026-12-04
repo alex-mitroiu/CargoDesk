@@ -12,7 +12,8 @@
  */
 
 import http from "node:http";
-import { verifySignedPdf } from "../lib/pdf-signing.js";
+import { verifySignedPdf, signatureOf } from "../lib/pdf-signing.js";
+import { extractSignature } from "@signpdf/utils";
 import { ensureOffices } from "./helpers/offices.mjs";
 
 const BASE = "http://localhost:3001";
@@ -88,11 +89,14 @@ async function getDefaultOffices(token) {
 
 async function scratchShipment(token) {
   const { emoOfficeId, imoOfficeId } = await getDefaultOffices(token);
-  const res = await request("POST", "/api/shipments", {
+  const res = await request("POST", "/api/shipments", { principalName: "Rijnmond Export BV", shipperName: "Rijnmond Export BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
     pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU",
     status: "Active", contractType: "SPOT", etd: "2026-09-01",
     emoOfficeId, imoOfficeId,
   }, token);
+  // A Commercial Invoice needs a container (validation phase 2e: the server checks what the Documents page does).
+  await request("POST", "/api/containers", { shipmentId: res.body.id, containerNumber: `MSKU${String(Date.now()).slice(-6)}5`, size: "40", type: "HC",
+    hsCode: "940360", cargoDescription: "Wooden dining furniture, flat-packed", grossWeightKg: 11850, numberOfPackages: 120, packageCode: "CT" }, token);
   return res.body.id;
 }
 
@@ -108,6 +112,20 @@ const SAMPLE_HTML = `<html><head><style>
 
 (async () => {
   try {
+    // A signature whose own last byte is 0x00 (about 1 in 256): @signpdf's extractSignature trims zero padding and took
+    // that byte too, so verifying threw "Too few bytes to read ASN.1 value" now and then (2026-12-03). signatureOf reads
+    // the length the DER states. The PDF here is only the parts the reader looks at: a ByteRange and the <hex> between.
+    console.log("A signature ending in a zero byte is read whole");
+    {
+      const pre = "%PDF-1.7 /ByteRange [0 AAAA BBBB CCCC] /Contents ", gap = "<3003020100" + "00".repeat(12) + ">", post = " %%EOF";
+      const pad = n => String(n).padStart(4, "0");
+      const pdf = Buffer.from((pre + gap + post).replace("AAAA", pad(pre.length)).replace("BBBB", pad(pre.length + gap.length))
+        .replace("CCCC", pad(post.length)), "latin1");
+      const sig = signatureOf(pdf).signature;
+      assert("signatureOf keeps the last 0x00 byte (5 bytes: 30 03 02 01 00)", sig.length === 5 && sig.charCodeAt(4) === 0, JSON.stringify([...sig].map(ch => ch.charCodeAt(0))));
+      assert("(@signpdf's own extractSignature loses it: the case this guards)", extractSignature(pdf).signature.length === 4);
+    }
+
     console.log("Logging in...");
     const token = await login();
     console.log("  ✓ Logged in");
