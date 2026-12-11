@@ -73,8 +73,8 @@ async function login(email = "claudeagent@localhost", password = "TestFixture!20
     }, token);
     assert("scratch shipment created", shp.status === 201);
     const shipmentId = shp.body.id;
-    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "BUY", chargeCode: "OFR", currency: "USD", amount: 1000 }, token);
-    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 1600 }, token);
+    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "BUY", chargeCode: "Ocean Freight", currency: "USD", amount: 1000 }, token);
+    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", currency: "USD", amount: 1600 }, token);
 
     console.log("\nDefault call — groupBy=country (default), json, no date range");
     const byCountry = await request("GET", "/api/reports/gp-by-geo", null, token);

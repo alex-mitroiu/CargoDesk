@@ -6,7 +6,7 @@ Full-stack freight management app. React 18 + Vite frontend, Express + dual-back
 `lib/db.js`) backend.
 - Path: `C:\Users\alexm\Desktop\Git-CargoDesk\CargoDesk\`
 - GitHub: github.com/alex-mitroiu/CargoDesk (public)
-- Version: **v0.91.21 "Survey"**
+- Version: **v0.91.22 "Tariff"**
 - First-time setup: none (2026-11-22, ARCHITECTURE.md §8.57). The server's first start creates the schema and
   loads the reference data from `data/` itself (`lib/reference-data.js`: ports, carriers, countries + lanes,
   regions, commodities, HS codes, and the mock vessels outside production), then downloads the SMDG terminal
@@ -121,7 +121,7 @@ routes/
                      Defaults (v0.91.8, Master Data → Finance): a setup scopes by optional
                      Principal/Movement Type + a Location dimension (Global, or exactly one of
                      Region/Country/Location per side, validated server-side). validateLines()
-                     enforces the fixed BUY/SELL charge-code vocabulary and a non-negative amount
+                     takes charge names from the Charge Codes list (K1, §8.70) and a non-negative amount
   gl-account-mappings.js /api/gl-account-mappings/* (CRUD, trade_manager+ writes) — GL Export
                      (v0.91.9, Master Data → Finance): Charge Code + Type (BUY/SELL) -> GL Account,
                      UNIQUE(charge_code, type) since the same code posts to a different account per
@@ -178,6 +178,15 @@ routes/
                      Pickup/Delivery stops (§8.56); every write answers with the whole plan. Rules in lib/haulage-stops.js
   facilities.js      /api/facilities (+ /status, /import-smdg before /:id) — Master Data → Facilities (§8.56); admin imports,
                      admin/operator add depots. Rules in lib/facilities.js
+  shipment-split.js  GET/POST /api/shipments/:id/split, GET/POST /api/shipments/:id/put-back, GET /api/shipments/:id/parts (§8.67);
+                     routes only, rules in lib/shipment-split.js
+  booking-notices.js GET/PUT /api/offices/:id/booking-notices (admins: the office's switch), GET/POST/DELETE
+                     /api/shipments/:id/notify-recipients(/:recipientId) (the export side) — e-mails when the carrier answers a
+                     booking (C2, §8.68); routes only, rules in lib/booking-notices.js
+  shipment-copy.js   GET/POST /api/shipments/:id/copy — copying a shipment (C3, §8.69); routes only, rules in lib/shipment-copy.js
+  charge-code-list.js /api/charge-codes (the list, everyone reads; admin + trade_manager write), /names-to-correct (+ /shipments?name=,
+                     admin/trade_manager/operator) — the Charge Codes list (K1, §8.70). NOT routes/charge-codes.js (the automated charge
+                     definitions and charge sides). The line correction is PUT …/cost-lines/:id/charge-code in shipment-ops.js
   shipment-transfer.js GET/POST /api/shipments/:id/qa-export (what goes in / the file), GET /api/shipment-import/status,
                      POST /api/shipment-import/preview and /api/shipment-import — a shipment as one JSON file for QA,
                      imported into a test system as an IMPORTED shipment (§8.50). Admins only; rules in lib/shipment-transfer.js
@@ -253,6 +262,34 @@ lib/
                      determine/refresh (a shipment's copy, picked again only when its carrier or a sea port changes), pick,
                      effective (the billing fallback), view, forBooking (carrierBookingOffice at its own location,
                      identifyingCodes ZZZ, payableAt), capabilityGaps, issuerDefault (Freight Audit), migrateFromCarrierAgents
+  test-tools-scope.js  Test Tools' demo-carrier lists filtered by the user's shipment access (audit R6, TKT-58E1KT, §8.44):
+                     createTestToolsScope({ query, mapShipment, applyShipmentAccessFilter }) → visibleIds, byShipment,
+                     byReference (a carrier reference looked up to its shipment), eventBooking, eventContainer; used by
+                     routes/dcsa-simulator.js, ebl.js and cma-simulator.js. A new Test Tools list goes through it
+  shipment-split.js  Splitting a shipment (C1, §8.67), built once as ctx.shipmentSplit: options (the dialog's answer), split
+                     (POST …/split: the containers move to a new linked shipment), partsOf, locksOf (event / VGM sent / SI or
+                     House B/L out), copyRow + NOT_COPIED (the shipments columns a copy leaves out; C3 reuses them); putting
+                     a part back: putBackOptions, putBack, onCarrierState (called last in applyCarrierState), openPutBackOf
+  booking-notices.js E-mails when the carrier answers a booking (C2, §8.68), built once as ctx.bookingNotices: EVENTS (seven
+                     answers; changed_after_confirming is OPT_IN: never in DEFAULT_KEYS / the stored ''), eventOf (which answer a carrier message is; pure), onCarrierAnswer (called last in
+                     applyCarrierState, not awaited: the export office's switch, the shipment's addresses, once per message
+                     via booking_notices, the BC01 generated + saved + attached on a confirmation, Cc the requester),
+                     generateBc01, compose, recipientsView / addRecipient / removeRecipient, officeView / setOffice
+  shipment-copy.js   Copying a shipment (C3, §8.69), built once as ctx.shipmentCopy: options (the dialog's seven groups, locked or
+                     optional, the contract's state), copy (1–10 copies: the shipments row through ctx.shipmentSplit.copyRow minus
+                     NOT_COPIED + COPY_SKIP, parties, side offices, notify addresses, legs without vessel/dates; containers minus
+                     CONTAINER_SKIP with their packing list; services as Requested with their shared stops)
+  charge-codes.js    The Charge Codes list (K1, §8.70), built once as ctx.chargeCodes: index (cached; refills ctx.SERVICE_CODE_MAP: code,
+                     alias or name → the name), seed (22 codes, once, on an empty table), list/create/update/remove, namesToCorrect,
+                     shipmentsWith, checkTyped (what a person typed: a listed name or a refusal with suggest), fromCarrierCode (an
+                     automatic path: unknown → Other), offList, suggestFor (THC by side). Pure exports: indexOf, isListed, checkTyped,
+                     fromCarrierCode, suggestFor, describe, needNames. Identical copy of the pure part: src/utils/chargeCodes.js
+                     (chargeCodes.parity.test.js)
+  documents/booking-confirmation.js  The server's copy of the browser's BC01 builder (buildBookingConfirmationHtml + its helpers),
+                     for lib/booking-notices.js; src/utils/bookingConfirmation.parity.test.js keeps the two equal
+  contract-removed.js  Why a contract came off (validation phase 2b, §8.64): nextContractRemoved(before row, after { contractId,
+                     contractType }, why) → the JSON to store in shipments.contract_removed, null (settled: a contract, SPOT or
+                     Customer Own) or undefined (unchanged); REASONS route | dates | carrier | edit. Pure
   incoterm-principal.js  The principal an incoterm implies (§8.51): payerOf (C/D → Shipper, E/F → Consignee), impliedPrincipal,
                      follows (empty or implied; a name with no id is someone's choice), followPrincipal(before, after). Used by
                      POST/PUT /api/shipments and quote conversion. Identical copy src/utils/incotermPrincipal.js (+ the screens'
@@ -273,6 +310,8 @@ lib/
                         schedule save routes (a shipment's sailing, its edit, the Schedule Generator's template)
   validation/check.js    Re-check on open (phase 4): shipmentCheck({ shipment, offices, legs, sailing }) → the save rules over the saved
                         shipment, its route and its current sailing, each problem with field and page (GET /api/shipments/:id/check)
+  validation/cost-lines.js  Charges off the Charge Codes list (K1, §8.70): costLineProblems(lines, idx) → one problem per page,
+                        rule charge-off-list: buy lines on Cost Entry (field costLines), sell lines on Invoice Entry (invoiceLines)
   validation/documents.js What a document needs before it is generated (phase 2e, D1): missingDocRequirements = the Documents
                         page's getMissingDocRequirements (docRequirements.parity.test.js), refusal; checked by POST
                         …/documents/generate (a templated House B/L skips it, ctx.resolveDocumentTemplate)
@@ -400,6 +439,8 @@ tests/helpers/
                      office, creating a fixed fixture office (FX-FXFIX-SE / FX-FXFIX-SI) only when a
                      department has none. A fresh CI database has NO offices, so any test that
                      creates a shipment must call this rather than hand-rolling an /api/offices lookup
+  charge-codes.mjs   ensureChargeNames(token, names): adds to the Charge Codes list a name a test's cost lines need (K1: a line
+                     named off the list is refused); use the list's names (Ocean Freight, not OFR) everywhere else
   fake-clock.cjs     FAKE_CLOCK_OFFSET_DAYS moves "now" for any process it is --require'd into (TKT-WZ9QM1): run the
                      server and the tests with it on a scratch database to find dates that will run into today
   contracts.mjs      ensureContract(token, { carrierCode, contractNumber, pol, pod }): the Active contract a test's Central
@@ -588,12 +629,16 @@ src/
                                    EmptyRouteHero, RouteRail, RouteCard, ContractCard, SpacePanel,
                                    SpaceFigures/spaceBuckets (total, used, pending = awaiting + not
                                    booked, remaining), SteeringBlock (Where to book's answer),
-                                   SailingCard, CarrierOfficeTile; styles are functions), RouteGlobe.jsx
+                                   SailingCard, CarrierOfficeTile, ContractRemovedBanner (why the contract came off, phase 2b);
+                                   styles are functions), RouteGlobe.jsx
                                    (canvas dotted globe from port coordinates), usePorts.js (cached
                                    api.ports.get). Tests: SchedulesParts.test.jsx.
     ShipmentMilestonesPage.jsx     "Milestones" nav page — MilestonePanel stepper.
     ShipmentAccountingCostsPage.jsx / ShipmentAccountingInvoicesPage.jsx / ShipmentAccountingGpPage.jsx
-                                   "Accounting" nested nav (Cost Entry / Invoice Entry / GP Overview).
+                                   "Accounting" nested nav (Cost Entry / Invoice Entry / GP Overview). Cost Entry is Trade Horizon
+                                   Next since 2026-12-09 (K1, §8.70): pill nav, ＋ Add cost line glows, the Cost lines frame, Contract
+                                   rates (Central); a line off the Charge Codes list is flagged and corrected on the line (CostLineRow
+                                   onCorrect, here and on Invoice Entry), its dialogs keep their look.
     ShipmentTicketsPage.jsx        "Tickets" nav page — linked Integration Board tickets.
     ShipmentHistoryPage.jsx        "History" nav page (bottom of sidebar) — paginated shipment event
                                    log, global {results,total,limit,offset} contract.
@@ -714,6 +759,10 @@ src/
                                    ONE tabbed edit modal (Details + Rotation) and the rotation is
                                    two columns, Eastbound and Westbound, each independently
                                    ordered with its own transit days — a port may appear in both
+      MdmChargeCodeListPage.jsx    Master Data → Finance → Charge Codes (K1, §8.70; page mdm-charge-code-list, Trade Horizon Next): the list
+                                   (Edit in its own column), the code dialog (ChargeCodeForm: aliases, sides, group, retire, remove when
+                                   unused), Names to correct (a row expands to its shipments → Cost Entry / Invoice Entry). The older
+                                   MdmChargeCodesPage (page mdm-charge-codes) is "Automated Charges" in the sidebar and the Finance hub
       MdmHsCodesPage.jsx           HS Codes registry (v0.91.5) — its own nav item under Master Data.
                                    Search + 2-digit chapter filter, admin/operator CRUD, and a
                                    "Look up in EU TARIC" helper that queries tariffnumber.com live
@@ -746,6 +795,22 @@ src/
       WhereToBook.jsx              Where to book (§8.39): WhereToBookPanel (the contract picker, Lane Steering's Check),
                                    steeringCheck + SteeringWarningDialog (a reason before booking against the
                                    steering), steeringChipOf (the Schedules page's verdict chip), spaceOf, allocFromOption
+      SplitShipmentModal.jsx       Split a shipment (C1, §8.67): the containers (a locked row says why), the sailing (same / next /
+                                   later), "What happens"; from Cargo's Split shipment… and Carrier Booking → Review's partial
+                                   confirmation ("Book the other N separately", preselect). ShipmentHeaderBar's PartsStrip links the parts
+      ChargeCodePicker.jsx         The cost line form's charge (K1, §8.70): type a name, code or alias, pick from the list (portaled); a
+                                   typed alias is refused with the name one click away; without the list the text goes to the server.
+                                   The list is src/hooks/useChargeCodes.js (fetched once, reloadChargeCodes after a change)
+      CopyShipmentModal.jsx        Copy a shipment (C3, §8.69): the seven groups (what every shipment needs ticked and locked;
+                                   containers and services optional), 1–10 copies; from the header's Copy icon and the Shipments
+                                   list's row menu; portaled. copiesOf / copyButtonText exported for tests
+      BookingNoticesFold.jsx       Carrier Booking → Details → "Told when the carrier answers" (C2, §8.68): the shipment's addresses
+                                   (＋ Add, ×), the export office's switch in words (officeLine), the Cc, the last five sends
+      OfficeBookingNotices.jsx     Organization → Offices → Email Settings → "When the carrier answers a booking" (C2): the switch and the six
+                                   answers (each saves at once; Switch), the facts; Trade Horizon Next inside the classic dialog
+      ConvertQuoteModal.jsx        Converting a quote (validation phase 2b, §8.64): what the quote gives (ticked), a field for each
+                                   thing it lacks (GET /api/quotes/:id/conversion), the principal following the Incoterm, the
+                                   offices (AUTO / QUOTE or a picker), "Still needed" beside Convert; then "Shipment created" with Open
       SpotOffers.jsx               SPOT rates (§8.38): SpotOfferCard (Schedules page), AddSpotOfferModal (type it in,
                                    pick one, get offers from the carrier), QuoteSpotOffer (buy/sell/margin, the margin
                                    rule), useShipmentSpotOffer, sellLinesFromRule, equipmentOfContainers/QuoteLines
@@ -835,7 +900,7 @@ src/
                                    Overview + every promoted sub-page (gated by SHIPMENT_SUBPAGE_LABELS[page]
                                    being truthy — the component itself has no page-awareness at all).
                                    horizonNext (App.jsx: the pages in src/utils/horizonNextPages.js — Contracts &
-                                   Schedules, both Carrier Booking pages since 2026-11-18, Pickup and Delivery since 2026-11-20, Parties & Offices and Conditions since 2026-12-04; first: Contracts & Schedules only, the user's decision
+                                   Schedules, both Carrier Booking pages since 2026-11-18, Pickup and Delivery since 2026-11-20, Parties & Offices and Conditions since 2026-12-04, Cost Entry since 2026-12-09; first: Contracts & Schedules only, the user's decision
                                    2026-11-06, until the design is approved for every page) — Row 1: ID,
                                    screening, the route strip (POL + ETD/ATD, a track ETD → ETA with
                                    "via X · N days transit" under it, POD + ETA/ATA), the DG class with
@@ -944,10 +1009,13 @@ The original inline routes remain in server.js as **dead code** (route files reg
 Express uses first-match). They act as a fallback and can be deleted once the extracted routes
 are fully validated.
 
-## Database — 80 tables listed below (144 total, remeasured 2026-12-02 after carrier_call_errors and carrier_connection_health via `grep -c "CREATE TABLE IF NOT EXISTS" lib/schema.js`; plus the archive database's archived_records, lib/archive.js — see the About page's Architectural Details tab, or `ARCHITECTURE.md` §6, for the full domain-grouped list)
+## Database — 84 tables listed below (148 total, remeasured 2026-12-09 after charge_codes; 147 after shipment_notify_recipients and booking_notices; 145 after shipment_put_backs; 144 on 2026-12-02 after carrier_call_errors and carrier_connection_health via `grep -c "CREATE TABLE IF NOT EXISTS" lib/schema.js`; plus the archive database's archived_records, lib/archive.js — see the About page's Architectural Details tab, or `ARCHITECTURE.md` §6, for the full domain-grouped list)
 | Table | Purpose |
 |---|---|
-| shipments | Core shipment records (+ `imported_from`/`imported_meta`: imported from another system's QA export, §8.50 — such a shipment sends nothing; + `steering_line_id`/`steering_verdict`/`steering_rank`/`steering_pick`/`steering_reason`/`steering_checked_at`: whether its contract followed the Lane Steering, §8.39); `bl_number_source` (SERIES or TYPED) and `bl_to_order` for the House B/L, §8.40); `booking_request_options` (JSON: the transport document and loading stated for the DCSA booking, NULL = nothing stated, §8.58); `carrier_extensions` (JSON by extension name, a carrier's own booking fields beside the DCSA booking, §8.60) |
+| shipments | Core shipment records (+ `imported_from`/`imported_meta`: imported from another system's QA export, §8.50 — such a shipment sends nothing; + `steering_line_id`/`steering_verdict`/`steering_rank`/`steering_pick`/`steering_reason`/`steering_checked_at`: whether its contract followed the Lane Steering, §8.39); `bl_number_source` (SERIES or TYPED) and `bl_to_order` for the House B/L, §8.40); `booking_request_options` (JSON: the transport document and loading stated for the DCSA booking, NULL = nothing stated, §8.58); `carrier_extensions` (JSON by extension name, a carrier's own booking fields beside the DCSA booking, §8.60); `split_from` / `split_part` (a part of a split order: the order's first shipment, the part's number, §8.67); `contract_removed` (JSON: why its contract came off while it is Pending, the Contracts & Schedules banner, §8.64 phase 2b, lib/contract-removed.js) |
+| shipment_put_backs | A split part going back into the order's first shipment (§8.67): part_id, into_id, container_ids, status amending / cancelling (open) → done / declined / stuck, into_booking_status (Pending = an update, Confirmed = an amendment). lib/shipment-split.js; moved on by the carrier's answers (onCarrierState in applyCarrierState) |
+| shipment_notify_recipients | The addresses e-mailed when the carrier answers a shipment's booking (C2, §8.68): email, name, added_by; unique per shipment and LOWER(email). Typed on Carrier Booking → Details only (the user's answer 9 B: no customer-contact tick) |
+| booking_notices | One row per carrier message e-mailed (C2, §8.68): edi_message_id UNIQUE (claimed before sending, so once per message), event, office_id, recipients (JSON), cc, subject, document_id (the BC01 attached), status sending / sent / failed, error. The office's switch is office_mail_settings.booking_notify_enabled + booking_notify_events ('' = the six usual answers; the seventh, changed after confirming, only when ticked) |
 | containers | Container-level cargo detail, plus VGM/CY-cutoff/Demurrage-Detention compliance fields (v0.30.0); House B/L fields `number_of_packages`/`package_code`/`package_description` and `dg_un_number`/`dg_proper_shipping_name` (§8.40); `dg_details` (JSON, the DCSA DG facts, `lib/dangerous-goods.js`, §8.59); `is_shipper_owned` + `tare_weight_kg` (a SOC), `is_non_operating_reefer`, `reefer_settings` (JSON, `lib/reefer-settings.js`), F3/F4 2026-11-25; `dg_details.netWeightKg` (DCSA netWeight) and `carrier_extensions` (JSON, a carrier's own booking fields, §8.60), 2026-11-27 |
 | allocations | Space configurations: one contract reference, a TEU pool shared by the ticked routing lines, plus `loop_code`/`customer_id`/`customer_name`/`commodity_code` (ARCHITECTURE.md §8.33) and `space_basis` (`period` = TEU for the period, `week` = TEU every ISO week; §8.39) |
 | allocation_routings | Routing lines a space configuration ticks (allocation_id + routing_id, cascades on delete). A ticked line can't be removed from its contract (409 via `routingsInUse`) |
@@ -974,6 +1042,7 @@ are fully validated.
 | charge_default_setups | Charge Defaults (v0.91.8) — a predefined BUY/SELL charge-line bundle scoped by optional `principal_id`/`movement_type` + a location dimension (`location_global` boolean, or exactly one of origin/dest region/country/location, enforced on save) |
 | charge_default_lines | The setup's own charge/cost lines (type, charge_code from the fixed vocabulary, description, currency, amount, sort_order) — copied into `shipment_cost_lines` (`source='principal_default'`) on first match, never referenced live afterward |
 | shipment_charge_defaults_applied | One row per shipment (`shipment_id` PRIMARY KEY, FK'd, ON DELETE CASCADE) — idempotency marker so a shipment's defaults are computed and applied at most once, even from concurrent requests (claimed atomically via `INSERT ... ON CONFLICT DO NOTHING`, see `lib/charge-defaults.js`) |
+| charge_codes | The Charge Codes list (K1, 2026-12-09, §8.70): code (PK), name (unique, any case), sides both / BUY / SELL, grp, aliases (JSON: carriers' codes and other names), retired_at. A cost line stores the NAME in `shipment_cost_lines.charge_code`; a line whose name isn't on the list is flagged (worked out, no column) and can't be posted, invoiced, adjusted, put on a statement or sent to the GL until corrected on the line |
 | gl_account_mappings | GL Export (v0.91.9) — Charge Code + Type (BUY/SELL) → GL Account, `UNIQUE(charge_code, type)`. The 3 standing control accounts (AR/AP/Unmapped) live on `app_settings` instead — 3 fixed keys don't earn a table |
 | gl_export_batches | One row per completed GL export run (v0.91.9) — permanent audit trail (date range, row count, total debit/credit, unmapped count); never deleted, a re-export of the same range is a new batch, not an overwrite |
 | customer_statements | Consolidated Statement Billing (v0.91.9) — one billing document spanning several shipments for the same customer; `customer_id` plain TEXT, no FK (matches `shipments.principal_id`'s own convention). Carries its own `filename`/`stored_name`/`size_bytes` — `shipment_documents` is hard-FK'd to one shipment so couldn't be reused Since 2026-09-30: issued by ONE legal entity (`entity_id`/`entity_name`, TKT-1E55AR); `total_amount` = NET, plus `vat_amount` and `gross_amount`; GL stamp `gl_exported_at`/`gl_export_batch_id` and Mark-as-Paid FX trio `paid_amount_original`/`paid_currency`/`paid_exchange_rate` (TKT-02776W). Since 2026-10-09 (TKT-IRH7WX) chased like an invoice: `owner_id` (whoever confirmed it), `last_reminder_sent_at`, `collections_alerted_at`, `collections_escalated_at` |
@@ -1032,9 +1101,12 @@ are fully validated.
 | customs_filings | Simulated AES/EEI (export) + ISF/AMS (import) regulatory filings, UNIQUE(shipmentId, filingType) so both coexist independently — Epic TKT-XW6TQK. `carrier_code`/`vessel_name`/`voyage_number`/`export_date`/`cargo_snapshot` (v0.72.0) — a snapshot of routing + priced cargo captured at Submit time, compared against the shipment's live values to flag a Filed/Accepted filing as stale if either has since changed. `cancelled_at`/`cancelled_by`/`cancel_reason` (2026-10-09): a Filed or Accepted filing can be cancelled with a reason (`POST .../customs-filings/:filingId/cancel`, status `Cancelled`) and reset to Draft from there, like a Rejected one |
 
 ## Key patterns
-- **The shipment's rules are one rule set, on every path (validation phase 2a, 2026-12-04, ARCHITECTURE.md §8.64, epic TKT-H2C02L)**: `lib/validation/shipment.js` `shipmentProblems` is what POST and PUT /api/shipments check; never add a shipment field rule to one path only. Required on every path (the user's answer A): ports, carrier, contract type, a Central shipment's contract, shipper, consignee, principal, Incoterm, commodity, an active SE export office and SI import office; refused (B): ETA before ETD, and cargo ready after ETD on create. **A fix always goes through** (the user, 2026-12-04): `saveVerdict` refuses an edit that adds a problem, or one on a broken shipment that fixes none; Cancelled is never refused. Refusal: 400 `{ code: "VALIDATION", error, problems: [{ field, rule, page, message, added }] }`. Exempt: the QA import (on purpose) and quote conversion (until phase 2b's dialog). Phases 2c–2e (§8.64): every leg write (DELETE too) runs lib/route-rules.js with the same save rule (`routeVerdict`: legs meet, a SEA leg with a vessel names its carrier); saved sailings refuse ETA before ETD (lib/validation/schedule.js); the container import refuses a number already on the shipment; a service type must be in `SERVICE_TYPES`; document generation checks the Documents page's prerequisites (lib/validation/documents.js). Taking a contract off makes the shipment **Pending** (Contracts & Schedules' "Save and remove the contract", the cargo-date guard); BOOKING_WITH_CARRIER covers Pending too. **Tests: every shipment a test creates is complete** (parties, Incoterm, commodity; a Central one gets a real contract from `ensureContract`, tests/helpers/contracts.mjs / cypress/support/contracts.js).
+- **The shipment's rules are one rule set, on every path (validation phase 2a, 2026-12-04, ARCHITECTURE.md §8.64, epic TKT-H2C02L)**: `lib/validation/shipment.js` `shipmentProblems` is what POST and PUT /api/shipments check; never add a shipment field rule to one path only. Required on every path (the user's answer A): ports, carrier, contract type, a Central shipment's contract, shipper, consignee, principal, Incoterm, commodity, an active SE export office and SI import office; refused (B): ETA before ETD, and cargo ready after ETD on create. **A fix always goes through** (the user, 2026-12-04): `saveVerdict` refuses an edit that adds a problem, or one on a broken shipment that fixes none; Cancelled is never refused. Refusal: 400 `{ code: "VALIDATION", error, problems: [{ field, rule, page, message, added }] }`. Exempt: the QA import (on purpose). Quote conversion runs the same rules since phase 2b (2026-12-06): `GET /api/quotes/:id/conversion` says what the quote gives and lacks, the conversion dialog (`src/components/shared/ConvertQuoteModal.jsx`) asks only for that, and `POST …/convert` takes the fills (they go on the shipment only, never the quote); tests that convert fill the offices the rule leaves empty with `officeFills` (tests/helpers/quotes.mjs). Phases 2c–2e (§8.64): every leg write (DELETE too) runs lib/route-rules.js with the same save rule (`routeVerdict`: legs meet, a SEA leg with a vessel names its carrier); saved sailings refuse ETA before ETD (lib/validation/schedule.js); the container import refuses a number already on the shipment; a service type must be in `SERVICE_TYPES`; document generation checks the Documents page's prerequisites (lib/validation/documents.js). Taking a contract off makes the shipment **Pending** (Contracts & Schedules' "Save and remove the contract", the cargo-date guard); BOOKING_WITH_CARRIER covers Pending too. Why it came off is kept in `shipments.contract_removed` (`lib/contract-removed.js` nextContractRemoved: reasons route / dates / carrier / edit; Save route sends `contractRemovedWhy`) and shown on Contracts & Schedules as a banner (`ContractRemovedBanner`) until a contract is picked or the type is SPOT or Customer Own; **a new path that takes a contract off or settles it calls nextContractRemoved** (the PUT, the escalation rebook, attaching a spot offer do). **Tests: every shipment a test creates is complete** (parties, Incoterm, commodity; a Central one gets a real contract from `ensureContract`, tests/helpers/contracts.mjs / cypress/support/contracts.js).
+- **A split part copies the shipment row column by column (C1, 2026-12-08, ARCHITECTURE.md §8.67)**: `lib/shipment-split.js` copies every `shipments` column except `NOT_COPIED`, so **a new column is copied to a split part unless you add it there** (add it when it is a number, a state or a hold that belongs to one booking). A copy (C3, §8.69, lib/shipment-copy.js) skips NOT_COPIED plus its own COPY_SKIP (dates, sailing, space, steering verdict, quote, declared value): a new column is copied by a copy too unless listed in one of them. The part's sailing is saved through `ctx.saveSailingFor` (the body of POST …/schedules) and its sea legs through the escalation's `replaceSeaLegs`; a new path that saves a sailing uses them. Putting a part back sends the first shipment's booking through `ctx.sendBookingUpdate` (the body of Send update) and waits for the carrier in `ctx.shipmentSplit.onCarrierState`, called last in `applyCarrierState`: **a new path that sends a booking update uses `ctx.sendBookingUpdate`**, and Send update refuses while a put-back is open on the shipment (409 `PUT_BACK_OPEN`). `ctx.carrierSailings({ …, all: true })` merges the catalog with the carrier's or demo sailings; without `all` the catalog alone answers when it has any.
+- **A charge is a name from the Charge Codes list (K1, 2026-12-09, ARCHITECTURE.md §8.70)**: `lib/charge-codes.js` (`ctx.chargeCodes`). **A new path where a person types or picks a charge calls `ctx.chargeCodes.checkTyped`** (refuses an alias with `suggest`, 400 `CHARGE_NOT_ON_LIST`); **a new automatic path names a charge through `ctx.SERVICE_CODE_MAP[code] || "Other"` or `fromCarrierCode`** (the map is refilled from the list); **a new path that posts, bills, reverses, puts on a statement or exports a line refuses lines off the list** (`offList` + `needNames`, 409 `CHARGE_NOT_ON_LIST`). A line keeps the name (GL mappings, Charge Defaults and `charge_code_sides` key by it), so a name can't be renamed while lines use it. Screens pick from `useChargeCodes` (never a hard-coded list); `src/utils/chargeCodes.js` = the pure part of lib/charge-codes.js (parity test). Tests name charges by the list's names; `ensureChargeNames` (tests/helpers/charge-codes.mjs) adds one a test needs.
+- **The BC01 is built in two places (C2, 2026-12-08, ARCHITECTURE.md §8.68)**: `src/utils/documentBuilders.js` (Generate Document) and `lib/documents/booking-confirmation.js` (the e-mail when the carrier confirms, `lib/booking-notices.js`); **change both together**, `src/utils/bookingConfirmation.parity.test.js` fails otherwise. The e-mails are sent from the end of `applyCarrierState`, not awaited; **a new carrier answer path goes through `applyCarrierState`** (or calls `ctx.bookingNotices.onCarrierAnswer` with the carrier message's own `edi_messages` id, which keeps it to one e-mail per message). A carrier's booking notifications are applied one at a time per booking (`inLane`, routes/carrier-webhooks.js), the out-of-order check on a fresh read inside the turn (2026-12-08: two at once could both pass it, and a late "amendment received" undid an "amendment confirmed").
 - **Only a refusal signs out (2026-12-03, the sanity test; ARCHITECTURE.md §8.9)**: the app's check of a stored token (`restoreSession`, `src/utils/sessionRestore.js`) deletes it only when the server refuses the session (`sessionRefused`: a 4xx other than 408/429); no answer or a 5xx keeps it and asks again, behind "Reaching the server…" and then the "Cannot reach the API server" screen. Keep it that way: a new place that clears `cargodesk_token` on an error must check the status first. On the server, `auth()` answers 401 only for the token itself; a failure of its own lookup is 503, never 401 (the app reads 401 as "sign in again").
-- **Completed and Cancelled shipments are locked (TKT-SPXTGR, 2026-10-09)**: `server.js` `shipmentStatusLock` is an `app.param("id"|"shipmentId")` guard that refuses every write to `/api/shipments/:id/<section>` on a Completed/Cancelled shipment with 409 `{code: "SHIPMENT_LOCKED"}`, so a NEW shipment section is locked without touching its route. Open sections are listed once in `LOCK_OPEN_SECTIONS` (cost-lines, credit-override, documents, messages, milestones, container-events, edit-lock, share-token, screen, screening) plus `containers/:id/events` and the carrier's Master B/L panel's `master-bl/custody/steps|undo`, `master-bl/pdf(/check)`, `master-bl/print` (2026-11-12, kept for the record; the rest of `master-bl` stays locked); add a section there only if it must stay writable after close. Routes that reach the shipment through the body or a child id call `ctx.lockedShipmentError(shipmentId)` themselves (`POST /api/containers`, `DELETE /api/schedules/:id`). `PUT /api/shipments/:id` refuses any change, status included (Cancelled is final; Completed can't be left either). Client mirror: `src/utils/shipmentLock.js` `isShipmentLocked`, folded into `canEditShipmentSide` (every side-gated page) and checked by Parties & Offices, Conditions and the header (no Edit action, a "{status} · locked" badge, a banner on Overview).
+- **Completed and Cancelled shipments are locked (TKT-SPXTGR, 2026-10-09)**: `server.js` `shipmentStatusLock` is an `app.param("id"|"shipmentId")` guard that refuses every write to `/api/shipments/:id/<section>` on a Completed/Cancelled shipment with 409 `{code: "SHIPMENT_LOCKED"}`, so a NEW shipment section is locked without touching its route. Open sections are listed once in `LOCK_OPEN_SECTIONS` (cost-lines, credit-override, documents, messages, milestones, container-events, edit-lock, share-token, screen, screening, qa-export, copy: the last two only read the shipment) plus `containers/:id/events` and the carrier's Master B/L panel's `master-bl/custody/steps|undo`, `master-bl/pdf(/check)`, `master-bl/print` (2026-11-12, kept for the record; the rest of `master-bl` stays locked); add a section there only if it must stay writable after close. Routes that reach the shipment through the body or a child id call `ctx.lockedShipmentError(shipmentId)` themselves (`POST /api/containers`, `DELETE /api/schedules/:id`). `PUT /api/shipments/:id` refuses any change, status included (Cancelled is final; Completed can't be left either). Client mirror: `src/utils/shipmentLock.js` `isShipmentLocked`, folded into `canEditShipmentSide` (every side-gated page) and checked by Parties & Offices, Conditions and the header (no Edit action, a "{status} · locked" badge, a banner on Overview).
 - **Cancelling a shipment needs its booking and filings cancelled first (2026-10-09)**: `PUT /api/shipments/:id` with `status: "Cancelled"` is refused with 409 `{code: "ACTIVE_ITEMS", activeItems: [{kind: "booking"|"filing", id, label, status}]}` while the carrier booking is Pending/Confirmed or a customs filing is Filed/Accepted (`activeItemsBlockingCancel`, routes/shipments.js). A Rejected booking doesn't block; the cancellation closes it out. `src/api.js` now puts `.status`/`.code`/`.body` on the thrown Error, and `App.jsx` shows the list in a pop-up (`cancelBlocked`) from both `handleUpdateShipment` and the Edit Shipment form.
 - **Space Exceeded badge counts pending (TKT-4JU8C8, 2026-10-09)**: `recomputeSpaceBadge` measures a shipment not yet confirmed against everything else in its configuration's pool (confirmed + pending, the contract picker's `availableTEU` rule) and a confirmed one against the other confirmed bookings only, so a later pending booking flags itself rather than the shipment already holding confirmed space. Because one shipment now moves its pool-mates' badges, container add/edit/delete/bulk import, quote conversion and booking confirm/cancel/carrier response call `recomputeSpacePool(shipmentId)` (the whole pool), not `recomputeSpaceBadge`.
 - **Dashboard consumption counts every booking on an active configuration (TKT-8RC5E2, 2026-10-09)**: Contract Consumption's bars/breakdown and the Overview's TEU-by-Carrier chart take the configurations active in the selected range and ALL shipments booked on them, whatever their ETD — the Space Configurations page's and the picker's numbers. Only the weekly trend is by ETD.
@@ -1192,6 +1264,36 @@ are fully validated.
 - **Document system**: `DOC_TYPES` in App.jsx (~line 56: BL01/MB01/CI01/CI02/FR01/FR02/PL01/CO01/CD01/IC01/DG01/OT) — `MB01` (Master Bill of Lading, v0.71.0) is the vessel-operator-to-NVOCC document, a genuinely separate build from `BL01` (NVOCC-to-shipper House B/L), not a mode flag on it — a full document-tracking system with draft/confirmed status per doc type, opened via the "📄 Documents" sidebar button (App.jsx:1484/2382) → `docsOpen` modal, generates HTML docs server-uploaded through `api.documents.upload` (base64 JSON, `shipment_documents` table). (The earlier client-side-jsPDF `DocumentsMenu` component this note used to distinguish from was removed as dead code — it had zero references anywhere in the app.)
 - **Lifecycle-stage stepper precedent**: no dedicated stepper component exists yet; `MilestonePanel` (ShipmentDetailPage.jsx 1593-~1870) is the closest analog — linear progress bar (1734-1738, `width: ${progress}%`) plus per-step state coloring via `milestoneState()`/`stateColor()` (1666-1676: completed/overdue/current/upcoming) driven by `shipment_milestones` rows (`id, label, estimatedDate, note, completedAt, completedBy`, fixed step keys `booking_confirmed, si_submitted, cargo_gated_in, vessel_departed, bl_issued, vessel_arrived, customs_cleared, cargo_released, delivered`). Any new per-container lifecycle/stage UI should reuse this state-coloring pattern rather than inventing a new visual language
 - **Drawer pattern** (MessagesDrawer/EdiMessagesDrawer, ShipmentDetailPage.jsx 954-1578): fixed backdrop + fixed right panel (width 420) with header/close/list/composer; WS-subscribe-while-open with 10s polling fallback (`ws.onerror` → `setInterval(loadRef.current, 10_000)`, cleared on `ws.onclose`/unmount); trigger buttons are adjacent icon buttons in the page header (✉️/📩 messages, 📡 EDI). Reuse this exact shape for any new slide-out panel (e.g. a Tickets drawer)
+
+## Recent changes (v0.91.22 "Tariff")
+Everything built since v0.91.21, uncommitted until this release: validation phase 2b and K1 (epic TKT-H2C02L, ARCHITECTURE.md §8.64,
+§8.70), C1–C3 of the carrier booking gap review (epic TKT-K7ICYT, §8.67–§8.69), R6/R7 of the 0.91.12 audit, the webhook lane
+(TKT-OM8V4W) and the pre-release audit TKT-T391WX (six findings fixed, §11). Still open in TKT-H2C02L: phases 5–7.
+- **Phase 2b (TKT-VP6HMB)** — quote conversion runs the shipment's rules: `GET /api/quotes/:id/conversion` says what the quote gives
+  and lacks, `ConvertQuoteModal` asks only for that, the fills go on the shipment only; why a contract came off is kept
+  (`shipments.contract_removed`, `lib/contract-removed.js`) and shown as `ContractRemovedBanner` on Contracts & Schedules.
+- **R6/R7** — Test Tools' demo-carrier lists by the user's shipment access (`lib/test-tools-scope.js`); two unused exports removed.
+- **C1, splitting a shipment and putting a part back (TKT-7ZSQ0F, §8.67)** — `lib/shipment-split.js` (copyRow + NOT_COPIED, locks,
+  the sailing same/next/later; put-back through `ctx.sendBookingUpdate`, `shipment_put_backs`, `onCarrierState`);
+  `SplitShipmentModal`, `PutBackModal`, the header's parts strip.
+- **C2, e-mails when the carrier answers (TKT-0AOCS3, §8.68)** — `lib/booking-notices.js` from the end of `applyCarrierState`, the
+  BC01 built on the server (`lib/documents/booking-confirmation.js`, parity test), `OfficeBookingNotices`, `BookingNoticesFold`; the
+  seventh answer (a change after confirming) only when ticked.
+- **C3, copying a shipment (TKT-2MNSST, §8.69)** — `lib/shipment-copy.js` (COPY_SKIP, CONTAINER_SKIP), `CopyShipmentModal` from the
+  header and the Shipments list; "copy" is open on a locked shipment.
+- **TKT-OM8V4W** — a carrier's booking notifications are applied one at a time per booking (`inLane`, routes/carrier-webhooks.js).
+- **K1, the Charge Codes list (TKT-ZHPZ3B, §8.70)** — `lib/charge-codes.js` (`ctx.chargeCodes`, the table `charge_codes`, 22 codes
+  seeded once), `routes/charge-code-list.js`, the line correction `PUT …/cost-lines/:id/charge-code`, `lib/validation/cost-lines.js`,
+  `ChargeCodePicker` + `useChargeCodes`, Master Data → Finance → Charge Codes; Cost Entry in Trade Horizon Next.
+- **Audit TKT-T391WX** — A1 put-back on an imported shipment → 409 IMPORTED_SHIPMENT; A2 a BC01 that can't be rendered no longer stops
+  the e-mail; A3 GL Export's held-back report per run; A4 a name a Charge Default line or GL mapping uses can't be renamed; A5 an office
+  save without `enabled` keeps the switch; A6 recipient names cleaned for the To header. `tests/release-audit-0922.test.js`.
+- **Tests** — new tests/booking-notices, charge-codes, contract-removed, shipment-copy, shipment-put-back, shipment-split,
+  test-tools-scope, release-audit-0922 (+ helpers/charge-codes.mjs, helpers/quotes.mjs); Vitest BookingNoticesFold, ConvertQuoteModal,
+  CopyShipmentModal, PutBackModal, SplitShipmentModal, MdmChargeCodeListPage, chargeCodes.parity, bookingConfirmation.parity.
+  tests/definitions-registries.test.js adds its labels to the list first (the full run found it still creating off-list ones).
+- Verified on the CI replica's emptied databases: backend 161/161 files (159/161 in the full run: definitions-registries, not updated for K1, and the audit test's own check, both fixed, then 28/28 and 20/20) (tests/office-side-permissions.test.js, outside the chain,
+  52/52); Vitest 783/783 in 81 files; Cypress 339/340 in one run of all 46 specs (the one failure: every request answered 502 for a moment late in the run; leave-page-registry alone 10/10); vite build OK.
 
 ## Recent changes (v0.91.21 "Survey")
 Validation phases 3 and 4 (epic TKT-H2C02L, ARCHITECTURE.md §8.64), Parties & Offices and Conditions in Trade Horizon Next (§8.65) and

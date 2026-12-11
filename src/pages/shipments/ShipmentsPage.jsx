@@ -9,6 +9,7 @@ import { ConfirmModal } from "../../components/primitives/Modal";
 import { inputBase } from "../../components/primitives/Form";
 import { useResizableColumns, ColResizer } from "../../components/primitives/useResizableColumns";
 import ActionMenu from "../../components/primitives/ActionMenu";
+import CopyShipmentModal from "../../components/shared/CopyShipmentModal";
 import ColumnFilter from "../../components/shared/ColumnFilter";
 import EntityHistoryModal from "../../components/shared/EntityHistoryModal";
 import ExportFieldsModal, { ALL_EXPORT_FIELDS } from "../../components/shared/ExportFieldsModal";
@@ -16,7 +17,7 @@ import Pagination from "../../components/primitives/Pagination";
 import PageSizeSelect, { getStoredPageSize } from "../../components/primitives/PageSizeSelect";
 import { ImportedChip } from "../../components/shared/ShipmentQaExport";
 import { PageSpinner } from "../../components/primitives/Spinner";
-import { IconRefresh, IconDownload, IconClose, IconWarning, IconEye, IconClipboard }
+import { IconRefresh, IconDownload, IconClose, IconWarning, IconEye, IconClipboard, IconCopy }
   from "../../components/primitives/Icon";
 
 const SORT_OPTIONS = [
@@ -69,10 +70,11 @@ const sinceText = iso => {
 // disabled check. The actual table rows come from this page's own self-fetched, server-filtered/
 // sorted/paginated slice, so the browser never has to hold or render more than one page's worth
 // of shipments at a time — the thing this pass exists to fix.
-const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, financeEnabled = true }) => {
+const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, onCopied, financeEnabled = true }) => {
   const { canEditShipments: canEdit } = useAuth();
   const [confirm,         setConfirm]         = useState(null);
   const [historyShipment, setHistoryShipment] = useState(null);
+  const [copying,         setCopying]         = useState(null); // C3: the row whose Copy… is open
   const [filters,         setFilters]         = useState(() => {
     try {
       const pending = sessionStorage.getItem("cc_filter");
@@ -415,6 +417,12 @@ const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, financ
                 <span style={{ fontFamily: T.mono, fontSize: 11.5, color: T.textCode, fontWeight: 700 }}>{s.id}</span>
                 {/* Imported from another system's QA export (2026-11-13): it sends nothing. */}
                 {s.importedFrom && <ImportedChip style={{ fontSize: 9.5, padding: "1px 6px" }} />}
+                {/* A part of a split order (C1): its number of the order's parts. */}
+                {s.splitPart != null && s.splitParts > 1 && (
+                  <span data-testid={`shipments-list-part-${s.id}`} title={s.splitFrom ? `Split from ${s.splitFrom}` : "The order's first shipment"}
+                    style={{ fontFamily: T.mono, fontSize: 9.5, fontWeight: 700, padding: "1px 6px", borderRadius: 4, color: T.accent,
+                      border: `1px solid ${T.accent}55`, whiteSpace: "nowrap" }}>{s.splitPart} of {s.splitParts}</span>
+                )}
               </span>
               <div style={{ display: "flex", flexDirection: "column", gap: 1 }}
                 title={s.seaPol && s.seaPol !== s.pol ? `Door pickup: ${s.pol}${s.polName ? ` (${s.polName})` : ""}` : undefined}>
@@ -500,6 +508,7 @@ const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, financ
                 <ActionMenu items={[
                   { icon: IconEye,       label: "Open",    onClick: () => window.open(`#shipments/${s.id}`, "_blank") },
                   { icon: IconClipboard, label: "History", onClick: () => setHistoryShipment(s) },
+                  ...(canEdit ? [{ icon: IconCopy, label: "Copy…", onClick: () => setCopying(s.id) }] : []),
                   ...(canEdit ? [{ icon: IconClose, label: "Delete", variant: "danger", onClick: () => setConfirm(s.id) }] : []),
                 ]} />
               </div>
@@ -515,6 +524,7 @@ const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, financ
         </div>
       </div>
 
+      {copying && <CopyShipmentModal shipmentId={copying} onClose={() => setCopying(null)} onDone={r => { setCopying(null); onCopied?.(r); }} />}
       {confirm && (
         <ConfirmModal
           message={`Remove shipment ${confirm} and all its containers? This cannot be undone.`}

@@ -104,6 +104,7 @@ import MdmUNLocationCodesPage  from "./pages/mdm/MdmUNLocationCodesPage";
 import MdmCommoditiesPage     from "./pages/mdm/MdmCommoditiesPage";
 import MdmHsCodesPage         from "./pages/mdm/MdmHsCodesPage";
 import MdmChargeCodesPage     from "./pages/mdm/MdmChargeCodesPage";
+import MdmChargeCodeListPage  from "./pages/mdm/MdmChargeCodeListPage";
 import MdmChargeDefaultsPage  from "./pages/mdm/MdmChargeDefaultsPage";
 import MdmGlAccountMappingsPage from "./pages/mdm/MdmGlAccountMappingsPage";
 import MdmDutyRatesPage       from "./pages/mdm/MdmDutyRatesPage";
@@ -716,6 +717,26 @@ function App() {
   // back every created container in one response; this just merges them into the same shared
   // `containers` array handleAddContainer maintains, so both entry points stay in sync.
   const handleImportContainers = created => { setContainers(p => [...p, ...created]); };
+  // A split (C1, lib/shipment-split.js): the moved containers leave this shipment, the new part joins the list, and this
+  // shipment is read again (its part number, the header's parts strip, its TEU).
+  // A copy (C3): the first copy goes into the list and opens on Contracts & Schedules to pick its sailing; the others are
+  // fetched into the list (lib/shipment-copy.js answers with the first one only).
+  const handleCopied = async result => {
+    if (result?.shipment) setShipments(p => [result.shipment, ...p.filter(x => x.id !== result.shipment.id)]);
+    for (const id of (result?.ids || []).slice(1)) {
+      try { const s = await api.shipments.get(id); setShipments(p => [s, ...p.filter(x => x.id !== s.id)]); } catch { /* the list refresh catches up */ }
+    }
+    if (result?.ids?.[0]) navigate("shipment-schedules", result.ids[0]);
+  };
+  const handleSplit = async result => {
+    const moved = new Set(result.movedIds || []);
+    setContainers(p => p.filter(c => !moved.has(c.id)));
+    if (result.shipment) setShipments(p => [result.shipment, ...p.filter(x => x.id !== result.shipment.id)]);
+    try {
+      const fresh = await api.shipments.get(selectedId);
+      setShipments(p => p.map(s => (s.id === fresh.id ? { ...s, ...fresh } : s)));
+    } catch { /* the list refresh catches up */ }
+  };
   // Both handlers only ever fire from within a shipment-detail context (ShipmentDetailPage/
   // ShipmentContainersPage, neither renders without a selected shipment), so selectedId is
   // reliably the right scope — matches handleAddContainer's own explicit shipmentId param
@@ -839,7 +860,7 @@ function App() {
   }, [authLoading, user, page, sessionUnreachable]);
 
   // kanban is top-level, not MDM
-  const MDM_PAGES = ["mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
+  const MDM_PAGES = ["mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-code-list", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
   const ORG_PAGES = ["org-country", "org-branch", "org-office", "org-bl-terms"];
   const ALL_PAGES = [...MDM_PAGES, ...ORG_PAGES, "manual"];
   const isMdmActive = MDM_PAGES.includes(page);
@@ -852,7 +873,8 @@ function App() {
   const horizonPage = !!user && !authLoading && (page === "detail" || page === "dashboard" || (page === "home" && ccActive)
     || Object.values(SHIPMENT_SUBPAGES).includes(page) || Object.values(ACCOUNTING_SUBPAGES).includes(page)
     || Object.values(CARRIER_BOOKING_SUBPAGES).includes(page) || Object.values(CUSTOMS_FILING_SUBPAGES).includes(page)
-    || SERVICE_PAGE_KEYS.includes(page) || page === "mdm-facilities" || page === "mdm-carrier-integrations" || page === "test-tools");
+    || SERVICE_PAGE_KEYS.includes(page) || page === "mdm-facilities" || page === "mdm-carrier-integrations" || page === "test-tools"
+    || page === "mdm-charge-code-list");
   if (T.hz !== horizonPage) applyTheme(isDark, horizonPage);
   if (horizonPage) loadHorizonFonts();
 
@@ -941,7 +963,8 @@ function App() {
     "mdm-margin-rules": "Master Data — Margin Rules",
     "rate-benchmark":   "Rate Benchmarking",
     "mdm-finance": "Master Data — Finance",
-    "mdm-charge-codes": "Master Data — Automated Charge Codes",
+    "mdm-charge-code-list": "Master Data — Charge Codes",
+    "mdm-charge-codes": "Master Data — Automated Charges",
     "mdm-charge-defaults": "Master Data — Charge Defaults",
     "mdm-gl-account-mappings": "Master Data — GL Account Mappings",
     "mdm-duty-rates": "Master Data — Duty Rate Chapters",
@@ -2248,7 +2271,8 @@ function App() {
                     foldable open={financeNavOpen} onToggleFold={() => setFinanceNavOpen(o => !o)} />
                   {financeNavOpen && (
                     <>
-                      <NavBtn pageKey="mdm-charge-codes" icon={IconTag} label="Charge Codes"    subIndent />
+                      <NavBtn pageKey="mdm-charge-code-list" icon={IconTag} label="Charge Codes" subIndent />
+                      <NavBtn pageKey="mdm-charge-codes" icon={IconTag} label="Automated Charges" subIndent />
                       <NavBtn pageKey="mdm-charge-defaults" icon={IconReceipt} label="Charge Defaults" subIndent />
                       <NavBtn pageKey="mdm-gl-account-mappings" icon={IconCoin} label="GL Account Mappings" subIndent />
                       <NavBtn pageKey="mdm-duty-rates" icon={IconCoin} label="Duty Rate Chapters" subIndent />
@@ -2309,6 +2333,7 @@ function App() {
           <ShipmentHeaderBar shipment={selectedShipment} containers={containers} horizonNext={isHorizonNextPage(page)}
             onNavigateToSchedules={() => navigate("shipment-schedules", selectedShipment.id)}
             onNavigateToParties={() => navigate("shipment-parties", selectedShipment.id)}
+            onCopied={handleCopied}
             onUpdate={handleUpdateShipment}
             onEdit={() => navigate("shipment-edit", selectedShipment.id)}
             onRefresh={async () => {
@@ -2365,6 +2390,7 @@ function App() {
             shipments={shipments} containers={containers} carriers={carriers}
             financeEnabled={appSettings.finance_view_enabled !== 'false' && (effectiveRoles.includes('admin') || !!(user?.canViewFinance))}
             onSelect={id => navigate("detail", id)}
+            onCopied={handleCopied}
             onDelete={async id => {
               try {
                 await api.shipments.remove(id);
@@ -2483,7 +2509,8 @@ function App() {
             onAddContainer={handleAddContainer}
             onEditContainer={handleEditContainer}
             onDeleteContainer={handleDeleteContainer}
-            onImportContainers={handleImportContainers} />
+            onImportContainers={handleImportContainers}
+            onSplit={handleSplit} />
         )}
 
         {page === "shipment-parties" && selectedShipment && (
@@ -2582,6 +2609,7 @@ function App() {
             shipment={selectedShipment}
             initialTab={page === "shipment-carrier-booking-review" ? "review" : "details"}
             navigate={navigate}
+            onSplit={handleSplit}
             onBack={() => navigate("detail", selectedShipment.id)}
             onRefresh={async () => {
               const fresh = await api.shipments.get(selectedShipment.id);
@@ -2722,6 +2750,7 @@ function App() {
         {page === "mdm-hs-codes"&&                                    <MdmHsCodesPage />}
         {page === "mdm-finance"&&                                     <MdmFinancePage navigate={navigate} />}
         {page === "mdm-locations"&&                                   <MdmLocationsPage navigate={navigate} />}
+        {page === "mdm-charge-code-list"&&                            <MdmChargeCodeListPage navigate={navigate} />}
         {page === "mdm-charge-codes"&&                                <MdmChargeCodesPage />}
         {page === "mdm-charge-defaults"&&                             <MdmChargeDefaultsPage />}
         {page === "mdm-gl-account-mappings"&&                         <MdmGlAccountMappingsPage />}

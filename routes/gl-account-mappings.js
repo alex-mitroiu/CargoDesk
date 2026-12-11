@@ -5,10 +5,8 @@
 // GET/PUT /api/settings (see server.js's gl_control_account_* SETTING_DEFAULTS), not worth a
 // whole extra table for.
 
-// Same fixed vocabulary charge-default-setups.js's own CHARGE_CODES duplicates from CostLineForm
-// — same page-scoped-duplication precedent, so a GL mapping change never risks the unrelated
-// Cost Entry modal.
-const CHARGE_CODES = ["Ocean Freight", "Origin THC", "Destination THC", "B/L Fee", "Customs", "Inland", "Haulage", "Other"];
+// The charge names come from the Charge Codes list (K1, lib/charge-codes.js; this file used to keep its own copy of the
+// cost form's 8 names, as charge-default-setups.js did).
 const TYPES = ["BUY", "SELL"];
 
 module.exports = function glAccountMappingsRoutes(app, ctx) {
@@ -21,8 +19,10 @@ module.exports = function glAccountMappingsRoutes(app, ctx) {
   });
 
   app.post("/api/gl-account-mappings", write, async (req, res) => {
-    const { chargeCode, type, glAccountCode = "", glAccountName = "" } = req.body || {};
-    if (!CHARGE_CODES.includes(chargeCode)) return err(res, `chargeCode must be one of: ${CHARGE_CODES.join(", ")}`);
+    let { chargeCode, type, glAccountCode = "", glAccountName = "" } = req.body || {};
+    const picked = await ctx.chargeCodes.checkTyped(chargeCode, { type });
+    if (!picked.ok) return err(res, picked.error);
+    chargeCode = picked.name;
     if (!TYPES.includes(type)) return err(res, "type must be BUY or SELL");
     if (!glAccountCode.trim()) return err(res, "glAccountCode is required");
     const id = `GAM-${uid()}`;

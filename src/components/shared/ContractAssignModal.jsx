@@ -26,9 +26,12 @@ import { HZ, HZ_BODY, useHorizonFonts } from "../../pages/shipments/shipmentDeta
 // space-config/contract search the shipment form already uses.
 // Non-Central types resolve inline on the type step via a free-text ref field.
 
-const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, containers = [], loopCode = "", onUpdate, onDone, onClose }) => {
-  const [type, setType] = useState(shipment.contractType === "Central" ? "Central" : (shipment.contractType || "Central"));
-  const [step, setStep] = useState(shipment.contractType === "Central" ? "contract" : "type");
+// start ({ type, step }, optional): where to open instead. The "contract came off" banner (validation phase 2b) opens the
+// contract search straight away ("Pick a contract that fits", { type: "Central", step: "contract" }), without the type
+// step a Pending shipment otherwise starts at, or the SPOT form ("Make it SPOT", { type: "SPOT", step: "type" }).
+const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, containers = [], loopCode = "", start = null, onUpdate, onDone, onClose }) => {
+  const [type, setType] = useState(start?.type || (shipment.contractType === "Central" ? "Central" : (shipment.contractType || "Central")));
+  const [step, setStep] = useState(start?.step || (shipment.contractType === "Central" ? "contract" : "type"));
   const [refVal, setRefVal] = useState(shipment.contractRef || "");
   const [carrierVal, setCarrierVal] = useState(shipment.contractType === "Central" ? "" : (shipment.carrierCode || ""));
   const [validFrom, setValidFrom] = useState(shipment.contractValidFrom || "");

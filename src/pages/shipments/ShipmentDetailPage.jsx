@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, forwardRef, useImperativeHandle } from "react";
 import { withFollowedPrincipal, principalHintText } from "../../utils/incotermPrincipal";
 import useSaving from "../../hooks/useSaving";
 import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
@@ -22,6 +22,9 @@ import { dgPolicyConflict } from "../../utils/dgPolicy";
 import { isShipmentLocked } from "../../utils/shipmentLock";
 import { CATEGORIES as PAYMENT_CATEGORIES, categoryOf as paymentCategoryOf, termsOf as paymentTermsOf } from "../../utils/paymentTerms";
 import { onLegsScheduleChanged } from "../../legsScheduleBus";
+import ChargeCodePicker from "../../components/shared/ChargeCodePicker";
+import useChargeCodes from "../../hooks/useChargeCodes";
+import { indexOf as chargeIndexOf, isListed as chargeIsListed, checkTyped as chargeCheckTyped, pickable as chargePickable } from "../../utils/chargeCodes";
 import Btn from "../../components/primitives/Btn";
 import Spinner from "../../components/primitives/Spinner";
 import Badge from "../../components/primitives/Badge";
@@ -781,6 +784,8 @@ const StatusTimeline = ({ log, currentStatus, open, onToggle }) => (
 // EntityHistoryModal.jsx has its own, separate, same-named EVENT_CONFIG — not this one.
 export const EVENT_CONFIG = {
   SHIPMENT_CREATED:  { icon: IconShip,    label: "Shipment created",       color: () => HZ.good  },
+  // A split (C1, lib/shipment-split.js): on the original, which containers left for which part.
+  SHIPMENT_SPLIT:    { icon: IconLink,    label: "Shipment split",         color: () => HZ.cyan  },
   STATUS_CHANGED:    { icon: IconRefresh, label: "Status changed",          color: () => HZ.cyan   },
   FIELD_UPDATED:     { icon: IconPencil,  label: "Field updated",           color: () => HZ.info     },
   CONTAINER_ADDED:   { icon: "➕",  label: "Container added",         color: () => HZ.good  },
@@ -868,7 +873,11 @@ const EventRow = ({ ev }) => {
   const field = ev.field ? (FIELD_LABELS[ev.field] || ev.field) : null;
 
   let summary = "";
-  if (ev.eventType === "SHIPMENT_CREATED") {
+  if (ev.eventType === "SHIPMENT_CREATED" && ev.meta?.source === "split") {
+    summary = splitCreatedSummary(ev.meta);
+  } else if (ev.eventType === "SHIPMENT_SPLIT") {
+    summary = splitSummary(ev.meta || {}, ev.newValue);
+  } else if (ev.eventType === "SHIPMENT_CREATED") {
     const m = ev.meta || {};
     summary = [m.pol, m.pod].filter(Boolean).join(" → ");
     if (m.carrier) summary += `  ·  ${m.carrier}`;
@@ -973,8 +982,13 @@ const EventRow = ({ ev }) => {
   );
 };
 
+// A split (C1): the part says where it came from and what it took; the original, what left and where to.
+const splitCreatedSummary = m => `Split from ${m.splitFrom}, part ${m.part}: ${(m.containers || []).join(", ")}${m.vessel ? `  ·  ${m.vessel}` : m.sailing === "later" ? "  ·  sailing to pick" : ""}`;
+const splitSummary = (m, partId) => `${(m.containers || []).length} container${(m.containers || []).length === 1 ? "" : "s"} moved to ${m.partId || partId} (part ${m.part}): ${(m.containers || []).join(", ")}`;
 export const getEventSummary = ev => {
   const field = ev.field ? (FIELD_LABELS[ev.field] || ev.field) : null;
+  if (ev.eventType === "SHIPMENT_CREATED" && ev.meta?.source === "split") return splitCreatedSummary(ev.meta);
+  if (ev.eventType === "SHIPMENT_SPLIT") return splitSummary(ev.meta || {}, ev.newValue);
   if (ev.eventType === "SHIPMENT_CREATED") {
     const m = ev.meta || {};
     let s = [m.pol, m.pod].filter(Boolean).join(" → ");
@@ -2795,7 +2809,6 @@ export const ContainerEventsSteppers = ({ shipment, containers }) => {
 
 // ─── Operational Accounting ───────────────────────────────────────────────────
 
-const CHARGE_CODES = ["Ocean Freight", "Origin THC", "Destination THC", "B/L Fee", "Customs", "Inland", "Haulage", "Other"];
 const CURRENCIES   = ["USD", "EUR", "GBP", "CNY", "SGD", "JPY", "AED", "CHF"];
 
 const marginColor  = pct => pct == null ? T.textMuted : pct >= 20 ? T.success : pct >= 10 ? T.warning : T.danger;
@@ -2842,6 +2855,13 @@ export const CostLineForm = ({ init = {}, fxRates = {}, containers = [], lockTyp
     if (rate) setExchangeRate(String(Math.round((1 / rate) * 100000) / 100000));
   };
 
+  // K1: the charge is a name from the Charge Codes list (the picker never hands over anything else); a line's own name stays
+  // valid while it is on the list, retired or not. Until the list is in, the server's check is the only one.
+  const { rows: chargeRows, loaded: chargesLoaded } = useChargeCodes();
+  const chargeIdx = useMemo(() => chargeIndexOf(chargeRows), [chargeRows]);
+  const keepsOwnName = isEdit && chargeCode === init.chargeCode && (lockType || type) === init.type && chargeIsListed(chargeIdx, chargeCode);
+  const chargeOk = !!chargeCode && (!chargesLoaded || keepsOwnName || !!chargeCheckTyped(chargeIdx, chargeCode, { type: lockType || type }).ok);
+
   const amtNum  = parseFloat(amount)       || 0;
   const rateNum = parseFloat(exchangeRate) || 1;
   // A zero-rated / reverse-charged / exempt line never carries a rate — the server forces it to 0
@@ -2849,7 +2869,7 @@ export const CostLineForm = ({ init = {}, fxRates = {}, containers = [], lockTyp
   const vatNum  = vatTreatment === "standard" ? (parseFloat(vatRate) || 0) : 0;
   const amtUsd  = Math.round(amtNum * rateNum * 100) / 100;
   const vatUsd  = Math.round(amtUsd * vatNum / 100 * 100) / 100;
-  const valid   = amtNum > 0 && chargeCode;
+  const valid   = amtNum > 0 && chargeOk;
 
   // Leaving the page with the line changed (validation phase 3): saved as Add Line / Save Changes saves it (no mirror);
   // without an amount the page stays. onSave answers true once saved (both accounting pages).
@@ -2860,7 +2880,7 @@ export const CostLineForm = ({ init = {}, fxRates = {}, containers = [], lockTyp
     id: "cost-line-form", label: isEdit ? lineWord : `New ${lineWord.toLowerCase()}`,
     isDirty: () => JSON.stringify(fields) !== startFields.current,
     save: async () => {
-      if (!valid) return { ok: false, error: "an amount above 0 is needed to save it, or Cancel" };
+      if (!valid) return { ok: false, error: !chargeOk ? "the charge needs a name from the Charge Codes list, or Cancel" : "an amount above 0 is needed to save it, or Cancel" };
       const ok = await onSave({ type, chargeCode, currency, amount: amtNum, exchangeRate: rateNum, vatRate: vatNum, vatTreatment, notes, containerId, paymentIndicator: cpi });
       return ok === false ? { ok: false, shown: true, error: "it wasn't saved" } : { ok: true };
     },
@@ -2886,10 +2906,9 @@ export const CostLineForm = ({ init = {}, fxRates = {}, containers = [], lockTyp
           </div>
         )}
         <div>
-          <div style={lbl}>Charge Code</div>
-          <select value={chargeCode} onChange={e => setChargeCode(e.target.value)} style={inp}>
-            {CHARGE_CODES.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
+          <label htmlFor="costline-charge" style={{ ...lbl, display: "block" }}>Charge</label>
+          <ChargeCodePicker id="costline-charge" testId="costline-charge" value={chargeCode} onChange={setChargeCode}
+            type={lockType || type} keep={isEdit ? init.chargeCode || "" : ""} inputStyle={inp} />
         </div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
@@ -3198,8 +3217,52 @@ const costLineStatusStyle = status => ({
 }[status]);
 const costLineTypeColor = type => ({ SELL: HZ.cyan, BUY: HZ.violet }[type]);
 
+// K1 (answer 1, 14 B; mockup XV6vQpWD "K1 · Cost Entry"): a line whose name isn't on the Charge Codes list, flagged on the line
+// and corrected there, one line at a time: a name from the list (the list's suggestion picked already), then Correct. Only the
+// name changes; a posted line or one on an issued invoice too (the invoice stays as issued, History keeps the old name).
+// onCorrect(name) → a promise; without it (no edit rights) the flag and the reason show, nothing to pick.
+const CostLineCorrection = ({ line: l, onCorrect }) => {
+  const { rows } = useChargeCodes();
+  const options = chargePickable(rows, l.type);
+  const [pick, setPick] = useState(l.chargeSuggest || "");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setPick(l.chargeSuggest || ""); }, [l.id, l.chargeSuggest]);
+  const groups = [...new Set(options.map(o => o.group || "Other"))];
+  const why = l.chargeSuggest ? `The list suggests ${l.chargeSuggest}.`
+    : "Not on the list: an admin or trade manager adds it in Master Data → Charge Codes, or pick Other.";
+  const kept = l.billedOn ? ` Already on ${l.billedOn.kind === "statement" ? `statement ${l.billedOn.id}` : (l.billedOn.label || l.billedOn.id)}: it stays as issued; History keeps "${l.chargeCode}".`
+    : l.status === "posted" ? ` Posted: only the name changes, the amount stays; History keeps "${l.chargeCode}".` : "";
+  const run = async () => { if (!pick || busy) return; setBusy(true); try { await onCorrect(pick); } finally { setBusy(false); } };
+  return (
+    <div data-testid={`costline-${l.id}-correction`} style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, minWidth: 260 }}>
+      {onCorrect && (
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <select data-testid={`costline-${l.id}-correct-pick`} aria-label={`Pick a name for ${l.chargeCode}`} value={pick} onChange={e => setPick(e.target.value)}
+            style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, background: HZ.bg, border: `1px solid ${HZ.border}`, borderRadius: 8, padding: "5px 8px", minWidth: 200 }}>
+            <option value="">Pick from the list…</option>
+            {groups.map(g => (
+              <optgroup key={g} label={g}>
+                {options.filter(o => (o.group || "Other") === g).map(o => <option key={o.code} value={o.name}>{o.code} · {o.name}</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <button type="button" data-testid={`costline-${l.id}-correct-btn`} onClick={run} disabled={!pick || busy}
+            style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, borderRadius: 999, padding: "4px 12px", whiteSpace: "nowrap",
+              background: HZ.tint, color: HZ.cyan, border: `1px solid color-mix(in srgb, ${HZ.cyan} 45%, transparent)`,
+              cursor: !pick || busy ? "not-allowed" : "pointer", opacity: !pick || busy ? 0.5 : 1 }}>
+            {busy ? "Correcting…" : "Correct"}
+          </button>
+        </div>
+      )}
+      <span style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted, lineHeight: 1.45, whiteSpace: "normal" }}>{why}{kept}</span>
+    </div>
+  );
+};
+
 // office: { key, code } — the line's responsible office once the shipment is split (the office split, §8.52).
-export const CostLineRow = ({ line: l, containers = [], showActions = false, onEdit, onDelete, onActualize, onPost, onAdjust, office = null }) => {
+// onCorrect(name): K1's correction of a line whose name isn't on the Charge Codes list (CostLineCorrection above).
+export const CostLineRow = ({ line: l, containers = [], showActions = false, onEdit, onDelete, onActualize, onPost, onAdjust, onCorrect, office = null }) => {
+  const flagged = !!l.chargeOffList;
   const ctr = l.containerId ? containers.find(c => c.id === l.containerId) : null;
   const ctrLabel = ctr ? (ctr.containerNumber || `(${ctr.size || ""}${ctr.type || ""})`) : null;
   // Mirror direction is derived from the line's own type, not stored separately: a
@@ -3220,9 +3283,11 @@ export const CostLineRow = ({ line: l, containers = [], showActions = false, onE
     cursor: "pointer", flexShrink: 0, fontFamily: HZ_MONO, fontSize: 11, padding: 0 };
 
   return (
-    <tr id={`costline-${l.id}-row`} style={{ borderBottom: `1px solid ${HZ.border}` }}>
+    <tr id={`costline-${l.id}-row`} data-testid={flagged ? "costline-flagged" : undefined}
+      style={{ borderBottom: `1px solid ${HZ.border}`, verticalAlign: flagged ? "top" : undefined,
+        background: flagged ? `color-mix(in srgb, ${HZ.warn} 7%, transparent)` : undefined }}>
       {/* Type */}
-      <td style={{ padding: showActions ? "9px 14px" : "8px 14px" }}>
+      <td style={{ padding: showActions ? "9px 14px" : "8px 14px", boxShadow: flagged ? `inset 3px 0 0 ${HZ.warn}` : undefined }}>
         <span style={{ fontFamily: HZ_MONO, fontSize: 9.5, fontWeight: 700, letterSpacing: ".03em",
           color: costLineTypeColor(l.type), background: costLineTypeColor(l.type) + "22",
           borderRadius: 4, padding: "2px 7px", whiteSpace: "nowrap" }}>{l.type}</span>
@@ -3230,8 +3295,13 @@ export const CostLineRow = ({ line: l, containers = [], showActions = false, onE
       {/* Charge */}
       <td style={{ padding: "9px 14px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <span style={{ fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text,
+          <span style={{ fontFamily: flagged ? HZ_MONO : HZ_BODY, fontSize: 12.5, fontWeight: flagged ? 700 : undefined, color: HZ.text,
             overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.chargeCode}</span>
+          {flagged && (
+            <span data-testid={`costline-${l.id}-off-list`} style={{ fontFamily: HZ_MONO, fontSize: 9, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase",
+              color: HZ.warn, background: HZ.warnBg, border: `1px solid color-mix(in srgb, ${HZ.warn} 40%, transparent)`,
+              borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap", flexShrink: 0 }}>Not on the list</span>
+          )}
           {office && (
             <span data-testid={`cost-line-office-${l.id}`} title="The office this line belongs to (Carrier Booking → Payment terms)"
               style={{ fontFamily: HZ_MONO, fontSize: 9, fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0, borderRadius: 4, padding: "1px 5px",
@@ -3270,6 +3340,7 @@ export const CostLineRow = ({ line: l, containers = [], showActions = false, onE
             </span>
           )}
         </div>
+        {flagged && showActions && <CostLineCorrection line={l} onCorrect={onCorrect} />}
       </td>
       {/* Container */}
       <td style={{ padding: "9px 14px", fontFamily: HZ_MONO, fontSize: showActions ? 11 : 10,
@@ -3328,11 +3399,15 @@ export const CostLineRow = ({ line: l, containers = [], showActions = false, onE
             {l.status === 'accrued' && onActualize && (
               <button type="button" title="Actualize" aria-label="Actualize" onClick={onActualize} style={iconBtnStyle}>◐</button>
             )}
-            {l.status !== 'posted' && onPost && (
+            {l.status !== 'posted' && onPost && !flagged && (
               <button type="button" title="Post" aria-label="Post" onClick={onPost} style={iconBtnStyle}><IconLock size={11} /></button>
             )}
-            {l.status === 'posted' && l.type === 'BUY' && onAdjust && (
+            {l.status === 'posted' && l.type === 'BUY' && onAdjust && !flagged && (
               <button type="button" title="Adjust" aria-label="Adjust" onClick={onAdjust} style={iconBtnStyle}>±</button>
+            )}
+            {flagged && (onPost || onAdjust) && (
+              <span data-testid={`costline-${l.id}-after-name`} title="Post, invoice, adjust: after a name from the Charge Codes list"
+                style={{ fontFamily: HZ_BODY, fontSize: 11, color: HZ.warn, whiteSpace: "nowrap", alignSelf: "center" }}>after the name</span>
             )}
             {l.status !== 'posted' && (
               <button type="button" title="Delete" aria-label="Delete" onClick={onDelete} style={{ ...iconBtnStyle, color: HZ.crit }}><IconClose size={11} /></button>

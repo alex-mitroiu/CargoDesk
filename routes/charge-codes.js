@@ -11,9 +11,18 @@ module.exports = function chargeCodeRoutes(app, ctx) {
     ok(res, rows.map(mapChargeCodeDefinition));
   });
 
+  // K1: the label is the cost line's charge, so it is a name on the Charge Codes list (an automated line is a SELL line).
+  const labelProblem = async label => {
+    if (!ctx.chargeCodes) return null;
+    const picked = await ctx.chargeCodes.checkTyped(label, { type: "SELL" });
+    return picked.ok ? null : `The label is the charge on the line it adds: ${picked.error}`;
+  };
+
   app.post("/api/charge-code-definitions", write, async (req, res) => {
     const { code, label, trigger = "per_container_split", amount, currency = "USD", unit = "per_container", isActive = true } = req.body || {};
     if (!code || !label || amount == null || Number(amount) <= 0) return err(res, "Code, label, and a positive amount are required");
+    const badLabel = await labelProblem(label);
+    if (badLabel) return err(res, badLabel);
     const id = genId();
     const now = new Date().toISOString();
     try {
@@ -31,6 +40,8 @@ module.exports = function chargeCodeRoutes(app, ctx) {
     if (!existing) return err(res, "Charge code definition not found", 404);
     const { code, label, trigger = "per_container_split", amount, currency = "USD", unit = "per_container", isActive = true } = req.body || {};
     if (!code || !label || amount == null || Number(amount) <= 0) return err(res, "Code, label, and a positive amount are required");
+    const badLabelEdit = await labelProblem(label);
+    if (badLabelEdit) return err(res, badLabelEdit);
     try {
       await query(`UPDATE charge_code_definitions SET code=$1, label=$2, trigger=$3, amount=$4, currency=$5, unit=$6, is_active=$7 WHERE id=$8`,
         [code.trim(), label.trim(), trigger, Number(amount), currency.toUpperCase(), unit, !!isActive, req.params.id]);

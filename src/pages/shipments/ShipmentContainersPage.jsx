@@ -6,6 +6,7 @@ import { Modal, ConfirmModal } from "../../components/primitives/Modal";
 import { ContainerForm } from "./ShipmentDetailPage";
 import ContainerEventsPanel from "../../components/shared/ContainerEventsPanel";
 import ImportContainersModal from "../../components/shared/ImportContainersModal";
+import SplitShipmentModal from "../../components/shared/SplitShipmentModal";
 import { NavRow, PackageDetailForm } from "../../components/shared/ContainerPackagesPanel";
 import { fmtCurr } from "../../utils/invoiceGenerator";
 import { emitCargoValueChanged } from "../../cargoValueBus";
@@ -128,7 +129,7 @@ const LandedCostEstimateModal = ({ shipmentId, onClose }) => {
   );
 };
 
-const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, onEditContainer, onDeleteContainer, onImportContainers }) => {
+const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, onEditContainer, onDeleteContainer, onImportContainers, onSplit }) => {
   const auth = useAuth();
   // Cargo/Containers is export-edit per the Office-Side Permissions Epic (TKT-Z0LB0W) — an
   // import-side user still sees everything here (Read-only per the approved mockup), just can't
@@ -136,6 +137,8 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
   const canEdit = canEditShipmentSide(auth, shipment, "export");
   const ctrs     = containers.filter(c => c.shipmentId === shipment.id);
   const totalTEU = ctrs.reduce((sum, c) => sum + teuOf(c.size), 0);
+  // Split shipment (C1): some containers become a part of their own (SplitShipmentModal). Needs two containers or more.
+  const [splitOpen, setSplitOpen] = useState(false);
   // Cargo "New Style" stat strip (approved mockup: https://claude.ai/artifact/KmxNCy2HYyu192jg2NBBGE) —
   // a scan-at-a-glance summary above the table, same real fields the table's own columns show.
   const totalGrossWeightKg = ctrs.reduce((sum, c) => sum + (c.grossWeightKg || 0), 0);
@@ -299,8 +302,15 @@ const ShipmentContainersPage = ({ shipment, containers, onBack, onAddContainer, 
             <IconCoin size={13} /> Landed-Cost Estimate
           </Btn>
         )}
+        {canEdit && ctrs.length > 1 && (
+          <Btn size="sm" variant="secondary" onClick={() => setSplitOpen(true)} data-testid="shipment-containers-split-btn">
+            Split shipment…
+          </Btn>
+        )}
       </div>
       {landedCostOpen && <LandedCostEstimateModal shipmentId={shipment.id} onClose={() => setLandedCostOpen(false)} />}
+      {splitOpen && <SplitShipmentModal shipment={shipment} onClose={() => setSplitOpen(false)}
+        onDone={r => { setSplitOpen(false); onSplit?.(r); }} />}
 
       {ctrs.length === 0 && !canEdit ? (
         <div id="shpctr-empty" data-testid="shipment-containers-empty" style={{ padding: 48, textAlign: "center", fontFamily: HZ_BODY,

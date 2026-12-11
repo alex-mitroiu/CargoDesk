@@ -12,6 +12,8 @@ export const HORIZON_NEXT_PAGES = Object.freeze([
   // Parties & Offices and Conditions (2026-12-04, mockup 2DgaCBJh "Parties and Conditions in Next", approved).
   "shipment-parties",
   "shipment-conditions",
+  // Cost Entry (2026-12-09, K1: the user chose to restyle it with the Charge Codes list; mockup XV6vQpWD "K1 · Cost Entry").
+  "shipment-accounting-costs",
 ]);
 
 export const isHorizonNextPage = page => HORIZON_NEXT_PAGES.includes(page);

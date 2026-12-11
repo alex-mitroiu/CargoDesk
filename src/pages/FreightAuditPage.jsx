@@ -378,7 +378,18 @@ const InvoiceDetailModal = ({ invoiceId, shipments, navigate, onClose, onChanged
               <tbody>
                 {invoice.lines.map(l => (
                   <tr key={l.id} style={{ borderBottom: `1px solid ${T.border}` }}>
-                    <td style={{ padding: "8px", fontFamily: T.mono, color: T.text }}>{l.serviceCode}{l.freeTimeSide && <span style={{ color: T.textMuted }}> ({l.freeTimeSide})</span>}</td>
+                    <td style={{ padding: "8px", fontFamily: T.mono, color: T.text }}>
+                      {l.serviceCode}{l.freeTimeSide && <span style={{ color: T.textMuted }}> ({l.freeTimeSide})</span>}
+                      {l.chargeName && !l.codeUnknown && <div style={{ fontFamily: T.body, fontSize: 10.5, color: T.textMuted }}>{l.chargeName}</div>}
+                      {/* K1 answer 4 A: a code the Charge Codes list doesn't know lands as Other; an admin or trade manager adds it as an alias. */}
+                      {l.codeUnknown && (
+                        <div data-testid={`freight-audit-code-unknown-${l.id}`} title="Not on the Charge Codes list: its cost line is Other, with this code in the note. Add it as another name of a charge in Master Data → Charge Codes."
+                          style={{ marginTop: 3, display: "inline-flex", fontFamily: T.body, fontSize: 10.5, fontWeight: 600, color: T.warning,
+                            background: `${T.warning}1f`, border: `1px solid ${T.warning}55`, borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>
+                          Unknown code: as Other
+                        </div>
+                      )}
+                    </td>
                     <td style={{ padding: "8px", color: T.text }}>{l.description || "—"}</td>
                     <td style={{ padding: "8px", fontFamily: T.mono, color: T.text, textAlign: "right" }}>{fmtUsd(l.amountUsd)}</td>
                     <td style={{ padding: "8px", textAlign: "right" }}>
@@ -513,7 +524,11 @@ const FreightAuditPage = ({ shipments, navigate }) => {
     { key: "invoice", header: "Invoice", width: 170, filter: true,
       render: e => <span style={{ fontFamily: T.mono, fontSize: 13, color: T.accent }}>{e.invoiceNumber || e.invoiceId}</span> },
     { key: "service", header: "Service", width: 110, filter: true,
-      render: e => <span style={{ fontFamily: T.mono, fontSize: 13, color: T.text }}>{e.serviceCode}</span> },
+      render: e => (
+        <span style={{ fontFamily: T.mono, fontSize: 13, color: T.text }}>{e.serviceCode}
+          {e.codeUnknown && <span title="Not on the Charge Codes list: its cost line is Other" style={{ marginLeft: 6, fontFamily: T.body, fontSize: 10.5, fontWeight: 600, color: T.warning }}>unknown</span>}
+        </span>
+      ) },
     { key: "amount", header: "Amount", width: 120, align: "center", render: e => moneyCell(fmtUsd(e.amountUsd)) },
     { key: "expected", header: "Expected", width: 120, align: "center", render: e => moneyCell(fmtUsd(e.expectedAmountUsd)) },
     { key: "variance", header: "Variance", width: 120, align: "center",

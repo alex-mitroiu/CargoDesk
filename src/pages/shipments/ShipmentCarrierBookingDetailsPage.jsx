@@ -14,6 +14,7 @@ import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDet
 import { PaymentTermsCard } from "../../components/shared/PaymentTerms";
 import { TransportDocumentCard } from "../../components/shared/TransportDocumentCard";
 import { CarrierExtensionFold } from "../../components/shared/CarrierExtensionFold";
+import { BookingNoticesFold } from "../../components/shared/BookingNoticesFold";
 import BeforeYouSend from "../../components/shared/BeforeYouSend";
 import ConnectionLine, { fmtClock } from "../../components/shared/ConnectionLine";
 import { Modal } from "../../components/primitives/Modal";
@@ -34,7 +35,9 @@ import { PillNav, GlowEdge, DotPill, frameStyle, sectionLabelStyle, ctaStyle, pi
 const FREIGHT_TERMS_OPTIONS = ["Prepaid", "Collect", "Payable at Destination"];
 const FOLD = { offices: "carrier-booking.offices", terms: "carrier-booking.terms", transport: "carrier-booking.transport",
   // A carrier's own booking fields (CMA CGM's; the CarrierBooking API Hub, H8 2026-12-01, mockup 77800e4c screen 2).
-  carrierExt: "carrier-booking.carrier-ext" };
+  carrierExt: "carrier-booking.carrier-ext",
+  // Who is e-mailed when the carrier answers (C2, 2026-12-08, mockup XV6vQpWD).
+  notices: "carrier-booking.notices" };
 const FOLD_KEYS = Object.values(FOLD);
 
 // The carrier offices' roles: booking = cyan, import = violet, billing = amber, as everywhere on the page.
@@ -345,7 +348,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
 
   const carrier = shipment.carrierCode || "the carrier";
   const officesOpen = folds.isOpen(FOLD.offices), termsOpen = folds.isOpen(FOLD.terms), transportOpen = folds.isOpen(FOLD.transport);
-  const extOpen = folds.isOpen(FOLD.carrierExt);
+  const extOpen = folds.isOpen(FOLD.carrierExt), noticesOpen = folds.isOpen(FOLD.notices);
   const extCarrier = ext?.extension ? (ext.extension.carrierName || shipment.carrierCode) : "";
   // The page's one glowing action (Trade Horizon Next): Send Booking Request while it can be used, else Save payment terms.
   const sendIsPrimary = canSend;
@@ -355,6 +358,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
     ["terms", "Payment terms", "shpbooking-payment-terms-section", termsOpen ? null : "· folded"],
     ["transport", "Transport document", "shpbooking-transport-section", transportOpen ? null : "· folded"],
     ...(ext?.extension ? [["carrier-ext", `${extCarrier} details`, "shpbooking-carrier-ext-section", extOpen ? null : "· folded"]] : []),
+    ["notices", "E-mails", "shpbooking-notices-section", noticesOpen ? null : "· folded"],
     ["contract", "Contract", "shpbooking-contract-section"],
     ["request", "Booking request", "shpbooking-request-section"],
   ];
@@ -363,6 +367,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
     if (key === "terms" && !termsOpen) folds.setOpen(FOLD.terms, true);
     if (key === "transport" && !transportOpen) folds.setOpen(FOLD.transport, true);
     if (key === "carrier-ext" && !extOpen) folds.setOpen(FOLD.carrierExt, true);
+    if (key === "notices" && !noticesOpen) folds.setOpen(FOLD.notices, true);
   };
 
   return (
@@ -504,6 +509,9 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
         {/* A carrier with its own API: what it asks for that DCSA can't say, per equipment line (H8). */}
         <CarrierExtensionFold shipment={shipment} view={ext} open={extOpen} onToggle={() => folds.toggle(FOLD.carrierExt)}
           onSaved={v => { setExt(v); setExtVersion(n => n + 1); }} />
+
+        {/* C2: the addresses e-mailed when the carrier answers, from the export office's mail account once it is switched on. */}
+        <BookingNoticesFold shipment={shipment} canEdit={canEdit} requestedBy={booking?.requestedBy || ""} open={noticesOpen} onToggle={() => folds.toggle(FOLD.notices)} />
 
         <section id="shpbooking-contract-section" data-testid="carrier-booking-contract-section" style={{ ...frameStyle(), padding: "16px 20px", scrollMarginTop: 90 }}>
           <div style={{ ...sectionLabelStyle(), marginBottom: 10 }}>Contract</div>

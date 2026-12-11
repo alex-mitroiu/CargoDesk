@@ -14,6 +14,7 @@
 
 import http from "node:http";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0;
@@ -64,6 +65,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
   try {
     console.log("Logging in...");
     const token = await login();
+    await ensureChargeNames(token, ["Terminal Handling", "Cleaning"]);
     console.log("  ✓ Logged in");
     const { emoOfficeId, imoOfficeId } = await ensureOffices(token);
 
@@ -183,7 +185,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
       request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode, currency: "USD", amount, exchangeRate: 1 }, token).then(r => r.body.id);
     const generate = (costLineIds, name) => request("POST", "/api/customer-statements/generate", {
       customerId, dateFrom: wide.dateFrom, dateTo: wide.dateTo, costLineIds, html: SAMPLE_HTML, filename: `${name}.html` }, token);
-    const lineInScope = await addSell(shipmentIdA, "Documentation", 60);
+    const lineInScope = await addSell(shipmentIdA, "Documentation Fee", 60);
     const stmtInScope = (await generate([lineInScope], "in-scope")).body.id;
     const stmtMixed = (await generate([await addSell(shipmentIdA, "Terminal Handling", 245), await addSell(shipmentIdB, "Terminal Handling", 230)], "mixed")).body.id;
     // statementId (from the lifecycle above) holds only shipB's line — wholly out of scope.
@@ -263,7 +265,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     const shipY = await newShip(offY.body.id, "USNYC", "NLRTM", "2026-10-06");
     const addLine = (shipmentId, body) => request("POST", `/api/shipments/${shipmentId}/cost-lines`,
       { type: "SELL", currency: "EUR", exchangeRate: 1.08, ...body }, token).then(r => r.body.id);
-    const docX = await addLine(shipX, { chargeCode: "Documentation", amount: 400, vatRate: 21 });
+    const docX = await addLine(shipX, { chargeCode: "Documentation Fee", amount: 400, vatRate: 21 });
     const ofrX = await addLine(shipX, { chargeCode: "Ocean Freight", amount: 600, vatTreatment: "zero_rated" });
     const thcX = await addLine(shipX, { chargeCode: "Terminal Handling", amount: 200, vatTreatment: "reverse_charge" });
     const inlandY = await addLine(shipY, { chargeCode: "Inland", amount: 151 });
@@ -330,7 +332,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
     const credit = code => glX.find(r => r.memo.startsWith(`${code} — `))?.credit;
     // Net revenue per charge, the 90.72 output VAT on its own row (TKT-AEPGWA), AR at gross.
     assert("GL Export: revenue credits at net (432 / 648 / 216), 90.72 output VAT, AR debit at gross 1386.72",
-      near(credit("Documentation"), 432) && near(credit("Ocean Freight"), 648) && near(credit("Terminal Handling"), 216)
+      near(credit("Documentation Fee"), 432) && near(credit("Ocean Freight"), 648) && near(credit("Terminal Handling"), 216)
       && near(glX.find(r => r.memo.startsWith("Output VAT — "))?.credit, 90.72)
       && near(glX.find(r => r.memo.startsWith("AR — "))?.debit, 1386.72) && glX.length === 5, JSON.stringify(glX));
     assert("...and the second statement too", gl.body.rows.filter(r => r.reference === stmtY.body.id).length === 2);

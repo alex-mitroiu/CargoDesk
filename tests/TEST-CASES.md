@@ -1619,6 +1619,213 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-143: The pre-release audit of 0.91.22 (2026-12-11, TKT-T391WX)
+**Feature:** server.js IMPORTED_SENDING_PATHS, lib/booking-notices.js, lib/gl-export.js, lib/charge-codes.js
+**Precondition:** an admin; a Central shipment with two containers and a buy Customs line; its QA export imported with that line renamed DOC and posted on 15 Jan 2020; an export office with a mail account
+**Steps:**
+1. On the imported shipment: POST …/put-back
+2. The carrier confirms a booking while the PDF Render Service is down (the office's e-mails on, one address on the shipment)
+3. Financials → GL Export: two runs started at the same time, 15 Jan 2020 and 4 Jan 1999
+4. Master Data → Finance → Charge Codes: a new code with a GL mapping on its name; rename it; then change only its group
+5. PUT /api/offices/:id/booking-notices with { enabled: true, events: [confirmed, rejected] }, then with { events: [confirmed] } only
+6. Carrier Booking → Details → Told when the carrier answers: add an address with the name Ann "The Planner" <ops> and a line break
+
+**Expected Result:**
+- 1: 409 IMPORTED_SHIPMENT ("an imported shipment sends nothing"); GET …/put-back still answers
+- 2: the e-mail goes without the BC01 and says "The Booking Confirmation couldn't be generated: …"; the notice is sent, History BOOKING_NOTICE_SENT
+- 3: the 2020 run holds the DOC line back and names DOC; the 1999 run holds nothing back
+- 4: the rename is refused: "The name … is used by 1 GL mapping: it can't be renamed"; the group change saves
+- 5: still switched on, with the one answer
+- 6: saved as "Ann The Planner ops …": no quotes, angle brackets or line breaks
+
+**Status:** PASS (2026-12-11, automated: tests/release-audit-0922.test.js 20/20 on the CI replica)
+
+---
+
+### TC-142: The Charge Codes list (2026-12-09, K1, ARCHITECTURE.md §8.70)
+**Feature:** lib/charge-codes.js, routes/charge-code-list.js, the correction route (PUT …/cost-lines/:id/charge-code), lib/validation/cost-lines.js, Master Data → Finance → Charge Codes (MdmChargeCodeListPage.jsx), ChargeCodePicker.jsx, Cost Entry in Trade Horizon Next, Invoice Entry's flagged lines; mockup XV6vQpWD (K1), answers 1, 2 B, 3 A, 4 A, 14 B
+**Precondition:** an admin and an operator; a Central shipment imported from a QA export whose lines are named before the list: a sell OFR on a confirmed FR01, a buy THC (export side), a sell Storage, a buy DOC posted; a carrier invoice with lines OF, MISC
+**Steps:**
+1. Master Data → Finance → Charge Codes: read the list; Edit OF; ＋ Add charge code FUM "Fumigation", buy lines only, also known as OF
+2. The same, also known as FUMI; save. Then Names to correct: open the OFR row
+3. From the row, open the shipment's Cost Entry
+4. On the THC line: Post; then Correct (Origin THC picked); then Post
+5. On the DOC line (posted): Correct with Documentation Fee
+6. ＋ Add cost line: type OFR in Charge and leave the field; then Use Ocean Freight; amount 100; Add
+7. Invoice Entry: generate an invoice; Correct OFR with Ocean Freight; Storage: pick Other, Correct
+8. Freight Audit: open the carrier invoice
+9. Financials → GL Export for the posted DOC's date, before and after step 5
+10. Sign in as the operator: Charge Codes
+
+**Expected Result:**
+- 1: 22 codes, Edit in its own last column; FUM is refused in the dialog: "OF already belongs to Ocean Freight"
+- 2: FUM added; Names to correct lists OFR, THC, Storage, DOC with lines, shipments, on an invoice, posted; the OFR row opens in place on the shipment with "Invoice Entry · 1"
+- 3: Trade Horizon Next (route strip header, » pill); a callout names THC and DOC; each flagged row reads "Not on the list" with the suggestion picked; no Post or Adjust on them ("after the name")
+- 4: Post refused ("THC isn't on the Charge Codes list…"); after Correct the line is Origin THC, the callout counts one, then it posts
+- 5: still posted, amount unchanged; History shows "DOC → Documentation Fee"
+- 6: "OFR is Ocean Freight's code: pick Ocean Freight." and Add greyed; after Use, the line saves as Ocean Freight
+- 7: Generate refused naming OFR and Storage; after both corrections the issued FR01 is unchanged and a new invoice can be generated
+- 8: MISC reads "Unknown code: as Other"; OF shows Ocean Freight
+- 9: before: DOC held back and named; after: exported
+- 10: the list and Names to correct read; no Add or Edit
+
+**Status:** PASS (2026-12-11, automated: tests/charge-codes.test.js 58/58 on the CI replica; Vitest CostLineForm 8/8, MdmChargeCodeListPage 5/5, chargeCodes.parity 4/4; Edge pass on the CI replica, steps 3, 4, 6, 7 and 1–2's list and Names to correct)
+
+---
+
+### TC-141: Copying a shipment (2026-12-08, C3, ARCHITECTURE.md §8.69)
+**Feature:** lib/shipment-copy.js, routes/shipment-copy.js, CopyShipmentModal.jsx, the header's Copy icon, the Shipments list's "Copy…"; mockup XV6vQpWD (C3), answers 11 A, 12 A, 13 A, space not copied
+**Precondition:** an admin; a Completed Central MAEU shipment NLRTM → USNYC (FOB, parties, offices, a forwarder), two 40HC with weights, seals and a packing list, one DG, a Pickup with its usual stops, an address told when the carrier answers, a charge entered by hand
+**Steps:**
+1. In the shipment header, the Copy icon
+2. Read the seven groups; try to untick Parties
+3. Copies 11; then 2; Create 2 copies
+4. Open the first copy's Cargo, Export Services → Pickup, Parties, Carrier Booking → Details, Cost Entry, History
+5. In the Shipments list, the original's row menu → Copy…; untick Containers and Services; Create 1 copy
+6. A shipment whose contract has ended: open Copy
+7. A shipment whose export office was switched off: Create 1 copy
+
+**Expected Result:**
+- 1: the dialog opens over the page (not clipped under the header), on a Completed shipment too
+- 2: Parties, Route and carrier, Contract, Terms and Offices are ticked with ALWAYS and can't be unticked; Containers reads "2 × 40HC, … (no container numbers, seals or weights)"
+- 3: 11 is refused under the field (Create greyed); two new shipments, the first opens on Contracts & Schedules
+- 4: Active, no ETD, ETA, vessel or booking; the sea leg without vessel, voyage or dates; containers without numbers, seals or weights, the cargo and packing list kept, the DG class and UN number kept; the Pickup Requested with its vendor and stops; the forwarder; the address told; contract lines but not the charge entered by hand; History "created as a copy of SHP-…"; the original's History "copied to …"
+- 5: a copy without containers or services
+- 6: the Contract line says it ended, in the warning colour; the copy is made on it
+- 7: refused: "Fix SHP-… first: a copy takes it as it is. …"
+
+**Status:** PASS (2026-12-08, automated: tests/shipment-copy.test.js 61/61, CopyShipmentModal.test.jsx 5/5; Edge pass on the CI replica)
+
+---
+
+### TC-140: E-mails when the carrier answers a booking (2026-12-08, C2, ARCHITECTURE.md §8.68)
+**Feature:** lib/booking-notices.js (called last in applyCarrierState), lib/documents/booking-confirmation.js, routes/booking-notices.js, Organization → Offices → Email Settings → "When the carrier answers a booking" (OfficeBookingNotices.jsx), Carrier Booking → Details → "Told when the carrier answers" (BookingNoticesFold.jsx); mockup XV6vQpWD (C2), answers 8 A, 9 B, 10 A
+**Precondition:** an admin; an export office with a mail account (a test SMTP server); a Central CMDU shipment NLRTM → USNYC (FOB, parties, offices, two 40HC with cargo) on a sailing, that office as its export office; the built-in DCSA carrier
+**Steps:**
+1. Open the office's Email Settings before saving a mail account; then save one
+2. Switch on "E-mail the shipment's addresses…", every answer on
+3. On the shipment's Carrier Booking → Details, Told when the carrier answers: ＋ Add "bookings at shipper"; then two real addresses; the second again in capitals; take a third off with ×
+4. Send Booking Request; in Test Tools, confirm
+5. A second shipment: the carrier rejects with a reason
+6. The office with only Rejected on: a third shipment confirmed
+7. Update asked, then a partial confirmation, on two more shipments (those two answers on)
+8. Cancel the first shipment's booking; the carrier confirms the cancellation (that answer on)
+8b. The six usual answers on: a confirmed shipment, the carrier rolls it; then tick Changed after confirming and the carrier rolls it again
+9. The office switched off: a shipment confirmed; then on, with a shipment that has no address
+10. The mail server down: a shipment confirmed
+
+**Expected Result:**
+- 1: "Mail account first", the switches greyed, "Save the mail account above first"; after saving, they can be used
+- 2: saves at once ("On"); picking no answer while on is refused
+- 3: "isn't an e-mail address" (nothing sent to the server); both listed with who added them; the same address again: "already on this shipment's list"; × takes it off
+- 4: one e-mail to both, Cc whoever sent the request, from the office's account, subject "Booking confirmed: SHP-… · CMA CGM · Rotterdam → New York", the BC01 attached; the BC01 is a draft on Documents; History BOOKING_NOTICE_SENT; the fold lists it as Sent
+- 5: "Booking rejected: …", the carrier's reason quoted, nothing attached
+- 6: nothing sent
+- 7: "The carrier asks for an update: …" with its words; "Booking partly confirmed: …" with the BC01
+- 8: "Booking cancellation confirmed: …", nothing attached
+- 8b: the first roll sends nothing (Changed after confirming is off: the switch says it stays off unless switched on); the second: "Booking changed by the carrier: …" with each change as it was and as it is now, nothing attached
+- 9: nothing sent either time; the fold says the office is off / "Nobody on this shipment yet"
+- 10: the booking is Confirmed all the same; the fold shows "Not sent" with the reason; History BOOKING_NOTICE_FAILED
+
+**Status:** PASS (2026-12-08, automated: tests/booking-notices.test.js 56/56 with a fake SMTP server, BookingNoticesFold.test.jsx 7/7, bookingConfirmation.parity.test.js 3/3; Edge pass on the CI replica)
+
+---
+
+### TC-139: Putting a split part back (2026-12-08, C1 question 6 A, TKT-7ZSQ0F, ARCHITECTURE.md §8.67)
+**Feature:** lib/shipment-split.js putBack / onCarrierState, shipment_put_backs, GET/POST /api/shipments/:id/put-back, PutBackModal.jsx, the parts strip's "Put back into SHP-…"; mockup c5ba86a6 screen 4
+**Precondition:** an admin; orders split on the built-in DCSA carrier (CMDU), three containers each, one moved to a part
+**Steps:**
+1. Nothing sent to the carrier: on the part, Put back into SHP-…, Put back
+2. The first shipment confirmed with all three, the split never sent: put back
+3. The first shipment amended to two and confirmed: put back (Ask CMDU); in Test Tools, confirm the amendment
+4. As 3, but decline the amendment
+5. The part's own booking confirmed too: put back; confirm the amendment; then confirm the part's cancellation
+6. A part whose container was picked up empty: open Put back
+7. While 3 waits: split the first shipment; Send update on the part
+
+**Expected Result:**
+- 1: the dialog says "Now … the container stays on SHP-…; SHP-… becomes Cancelled"; done at once, the app opens the first shipment, the part struck through in the strip
+- 2: done at once, no amendment sent (the carrier already holds all three)
+- 3: an amendment 2 → 3 goes out; the strip says it waits; once confirmed the part is Cancelled and the container stays
+- 4: the container goes back to the part, which stays Active; both bookings stand; History "declined"
+- 5: after the amendment the part's booking is asked to cancel; after the carrier confirms, the part is Cancelled
+- 6: "Its containers can't go back now: … Empty Pickup …", Put back greyed
+- 7: both refused (409 PUT_BACK_OPEN)
+
+**Status:** PASS (2026-12-08, automated: tests/shipment-put-back.test.js 27/27, PutBackModal.test.jsx 4/4; Edge pass on the CI replica)
+
+---
+
+### TC-138: Splitting a shipment into parts (2026-12-08, C1, TKT-7ZSQ0F, ARCHITECTURE.md §8.67)
+**Feature:** lib/shipment-split.js, routes/shipment-split.js, SplitShipmentModal.jsx, Cargo's Split shipment…, Carrier Booking → Review's "Book the other N separately", ShipmentHeaderBar PartsStrip, the Shipments list's "1 of 2"; mockup c5ba86a6
+**Precondition:** an admin; a Central MAEU shipment NLRTM → USNYC (FOB, parties, offices) of four or five 40HC containers on a contract with a rate per container, a saved sailing, a Pickup service with a trucker; one container picked up empty
+**Steps:**
+1. On Cargo, Split shipment…
+2. Tick two containers, pick The same sailing, read What happens, Split into 2 shipments
+3. Click part 2 in the header's strip; open the Shipments list
+4. On the new part, split one container again with Pick it later
+5. On the original, split one container with The next sailing
+6. On a part's Carrier Booking, after the carrier confirmed fewer containers than asked: Book the other N separately
+7. Try to split every container; try to split a Cancelled part
+
+**Expected Result:**
+- 1: every container; the one picked up empty says "Empty Pickup on … : it stays." and can't be ticked; Split is greyed with "Pick the containers that move to the new part."
+- 2: "2 of N containers move."; What happens names part 2, what stays, what to tell the carrier, the costs; after the split the header shows "SHP-… · 1  SHP-… · 2"
+- 3: the part has the parties, Incoterm, commodity, offices, contract, the Pickup service (Requested, its trucker), the same sailing, its own contract lines per container; no booking reference or B/L number; the list shows "1 of 2" and "2 of 2"; the History of each says what moved where
+- 4: part 3 of the same order (linked to the first shipment), its sea legs without vessel or dates, no sailing saved
+- 5: the carrier's next sailing after the original's, saved as the part's sailing
+- 6: the split opens with the last N containers that can move and the next sailing ticked
+- 7: "Leave at least one container on …"; a Cancelled part is refused (409)
+
+**Status:** PASS (2026-12-08, automated: tests/shipment-split.test.js 37/37, SplitShipmentModal.test.jsx 4/4, bookingBanner.test.js; Edge pass on the CI replica)
+
+---
+
+### TC-137: The contract came off: the banner on Contracts & Schedules (2026-12-06, TKT-VP6HMB, validation phase 2b)
+**Feature:** lib/contract-removed.js, shipments.contract_removed, PUT /api/shipments/:id (contractRemovedWhy), the escalation rebook, ContractRemovedBanner (SchedulesParts.jsx), ContractAssignModal `start`; mockup 664CkMaM… screen 2
+**Precondition:** an admin; a Central MAEU shipment NLRTM → USNYC on MAEU-SC-2026-0418, its sea leg ending at USBAL
+**Steps:**
+1. On Contracts & Schedules, Edit route, Save route; in "Save the route?", Save and remove the contract
+2. Open the shipment as another user, on Contracts & Schedules
+3. Click Pick a contract that fits; close it. Click Make it SPOT; Cancel
+4. Pick a contract that fits the new route (or save a SPOT reference)
+5. Move the cargo-ready date past the ETD on a Central shipment (Edit Shipment)
+6. A rejected booking escalated, instructed and booked with another carrier on a contract number only
+
+**Expected Result:**
+- 1–2: Pending, no contract; a banner "The route changed, so MAEU-SC-2026-0418 came off", "It doesn't cover NLRTM → USBAL as the route now stands.", "Its space came off with it." when it had space, "Saved by … on …, hh:mm · on the shipment's History"; no way to close it
+- 3: the contract search opens directly ("Select Contract — NLRTM → USBAL"), without the contract type step; Make it SPOT opens the form with SPOT picked; both buttons wait while the route has unsaved changes
+- 4: the banner is gone; any other edit while Pending keeps it
+- 5: Pending, Requires Review, the banner says the cargo date moved past the ETD
+- 6: Pending on the number, the banner says the booking moved to the other carrier
+
+**Status:** PASS (2026-12-06, automated: tests/contract-removed.test.js 21/21, tests/booking-escalation-book.test.js 23/23, SchedulesParts.test.jsx; Edge pass on the CI replica, dark and light)
+
+---
+
+### TC-136: Converting a quote asks only for what it lacks (2026-12-06, TKT-VP6HMB, validation phase 2b)
+**Feature:** GET /api/quotes/:id/conversion, POST /api/quotes/:id/convert (conversionDraft), ConvertQuoteModal.jsx, QuotesPage; mockup 664CkMaM… screen 1
+**Precondition:** an admin; offices at NLRTM (SE) and USNYC (SI); an Accepted quote NLRTM → USNYC on MAEU for a customer, with no consignee, Incoterm or commodity
+**Steps:**
+1. Open the quote; Convert to Shipment
+2. Pick FOB, then CIF as the Incoterm
+3. Fill the consignee and the commodity; Convert to shipment; Open SHP-…
+4. Open the quote again
+5. On a quote whose POL has no export office: Convert to Shipment
+6. POST …/convert with no body on a quote that lacks something; then with incoterm "FOX"
+
+**Expected Result:**
+- 1: "From the quote" ticks Shipper, Route, Contract; "A shipment also needs" Consignee, Incoterm, Commodity; the offices AUTO with the rule's reason; "Still needed: consignee, incoterm, commodity"; Convert to shipment greyed; Escape closes it
+- 2: FOB: "follows the Incoterm (FOB: the consignee, once it's filled in)"; CIF: the customer, "follows the Incoterm (CIF: the shipper)"
+- 3: "Shipment created" naming the new shipment; it has the consignee, CIF, the commodity, the customer as principal, both offices; its History's creation entry lists what was filled in
+- 4: the quote is Converted and still has no Incoterm, consignee or commodity
+- 5: the export office is a picker with "No export office at …"; an import office picked as the export office is refused
+- 6: 400 VALIDATION naming each missing field, nothing created; "FOX isn't an Incoterm"
+
+**Status:** PASS (2026-12-06, automated: tests/quoting-rfq.test.js 66/66, tests/office-resolution.test.js 38/38, ConvertQuoteModal.test.jsx 5/5; Edge pass on the CI replica, dark and light)
+
+---
+
 ### TC-134: Parties & Offices and Conditions in Trade Horizon Next (2026-12-04, ARCHITECTURE.md §8.65)
 **Feature:** ShipmentConditionsPage, ShipmentPartiesPage / PartiesOfficesPanel / AdditionalPartiesPanel, NextFacts.jsx; mockup 2DgaCBJh
 **Precondition:** an admin; a complete FCL export Rotterdam → New York (Central MAEU contract, FOB, a VGM service, a customs broker), and its QA copy with no shipper and no Incoterm

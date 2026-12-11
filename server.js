@@ -2383,7 +2383,9 @@ const {
 // hoisted function declaration, safe to reference from anywhere in this module) — so this can't
 // sit up near applyChargeDefaults' own instantiation, which only needed query/uid.
 const { runGlExport } = require("./lib/gl-export")({ query, transaction, uid, costLineEffectiveUsd, getSettings,
-  entityByShipment: (...a) => entityByShipment(...a), entityOfLines: (...a) => ctx.officeSplit.entityOfLines(...a) });
+  entityByShipment: (...a) => entityByShipment(...a), entityOfLines: (...a) => ctx.officeSplit.entityOfLines(...a),
+  // K1: what isn't on the Charge Codes list waits (built later than this line, so read at run time).
+  offList: lines => (ctx.chargeCodes ? ctx.chargeCodes.offList(lines) : Promise.resolve([])) });
 // One SELL line, one live billing document (TKT-2F19XD) — see lib/billing-holds.js.
 const { billingHolds, describeHolds } = require("./lib/billing-holds")({ query });
 // A shipment's legal entity (branch) — see lib/legal-entities.js.
@@ -2842,7 +2844,9 @@ const LOCKED_SHIPMENT_STATUSES = ["Completed", "Cancelled"];
 const LOCK_OPEN_SECTIONS = new Set(["cost-lines", "credit-override", "documents", "messages", "milestones", "container-events", "carrier-events",
   "edit-lock", "share-token", "screen", "screening",
   // The QA export only reads the shipment (2026-11-13): a closed shipment is exported like any other.
-  "qa-export"]);
+  "qa-export",
+  // A copy only reads the original (C3, 2026-12-08): a Completed shipment is the usual one to repeat.
+  "copy"]);
 const lockedShipmentMessage = (id, status) =>
   `${id} is ${status}, so its details are locked. Finance, documents, messages and milestones stay open.`;
 function isOpenOnLockedShipment(path) {
@@ -2891,6 +2895,8 @@ const IMPORTED_SENDING_PATHS = [
   /^\/arrival-notice\/refresh$/,
   /^\/vessel-times\/sync$/,
   /^\/carrier-events\/sync$/,
+  // Putting a split part back sends the first shipment's booking update (C1; pre-release audit TKT-T391WX, A1).
+  /^\/put-back$/,
 ];
 async function shipmentImportGuard(req, res, next, id) {
   if (typeof id !== "string" || !id.startsWith("SHP-")) return next();
@@ -4515,6 +4521,15 @@ ctx.isImportedShipment = isImportedShipment;
 ctx.importedSendError = importedSendError;
 ctx.shipmentTransfer = require('./lib/shipment-transfer')(ctx);
 require('./routes/shipment-transfer')(app, ctx);
+// Splitting a shipment (C1, TKT-7ZSQ0F): a part is a shipment of its own, linked to the order's first one.
+ctx.shipmentSplit = require('./lib/shipment-split')(ctx);
+require('./routes/shipment-split')(app, ctx);
+// Copying a shipment (C3): a repeat order as a new shipment, from C1's column-by-column copy.
+ctx.shipmentCopy = require('./lib/shipment-copy')(ctx);
+require('./routes/shipment-copy')(app, ctx);
+// E-mails when the carrier answers a booking (C2): the office's switch, the shipment's recipients, sent from applyCarrierState.
+ctx.bookingNotices = require('./lib/booking-notices')(ctx);
+require('./routes/booking-notices')(app, ctx);
 // The office split: payment terms (CPI) per charge category and each line's responsible office (§8.52).
 ctx.officeSplit = require('./lib/office-split')(ctx);
 require('./routes/payment-terms')(app, ctx);
@@ -4552,6 +4567,11 @@ require('./routes/carrier-connections')(app, ctx);
 require('./routes/document-distribution')(app, ctx);
 require('./routes/organization')(app, ctx);
 require('./routes/charge-codes')(app, ctx);
+// The Charge Codes list (K1): seeded once on an empty table, then loaded, which refills SERVICE_CODE_MAP from it.
+ctx.chargeCodes = require('./lib/charge-codes')(ctx);
+schemaReadyPromise = schemaReadyPromise.then(() => ctx.chargeCodes.seed()).then(() => ctx.chargeCodes.reload())
+  .catch(e => console.error("Charge Codes list:", e.message));
+require('./routes/charge-code-list')(app, ctx);
 require('./routes/pack-types')(app, ctx);
 require('./routes/document-templates')(app, ctx);
 require('./routes/loop-codes')(app, ctx);

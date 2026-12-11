@@ -14,6 +14,7 @@
 
 import http from "node:http";
 import { ensureOffices, retireOffice, retireBranch } from "./helpers/offices.mjs";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0;
@@ -64,6 +65,7 @@ const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
   try {
     console.log("Logging in...");
     const token = await login();
+    await ensureChargeNames(token, [`Unmapped-${rand}`, `Customs-${rand}`]);
     console.log("  ✓ Logged in");
 
     const { emoOfficeId, imoOfficeId } = await ensureOffices(token);

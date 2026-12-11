@@ -107,7 +107,7 @@ async function login() {
     await request("PUT", `/api/contracts/${draftNoDatesId}`, {
       contractNumber: `${rand}-A`, carrierCode: "MAEU", status: "Draft",
       legs: [{ pol: "NLRTM", pod: "USNYC", legOrder: 0 }],
-      rates: [{ chargeCode: "OFR", amount: 100, currency: "USD" }],
+      rates: [{ chargeCode: "Ocean Freight", amount: 100, currency: "USD" }],
     }, token);
     const publishNoDates = await request("POST", `/api/contracts/${draftNoDatesId}/publish`, {}, token);
     assert("publish rejected with no valid_from/valid_to set", publishNoDates.status >= 400 && /valid from and valid to/i.test(publishNoDates.body.error || ""));
@@ -115,7 +115,7 @@ async function login() {
     const draftPastDate = await request("POST", "/api/contracts", {
       contractNumber: `${rand}-B`, carrierCode: "MAEU", status: "Draft", validFrom: "2020-01-01", validTo: "2020-06-01",
       legs: [{ pol: "NLRTM", pod: "USNYC", legOrder: 0 }],
-      rates: [{ chargeCode: "OFR", amount: 100, currency: "USD" }],
+      rates: [{ chargeCode: "Ocean Freight", amount: 100, currency: "USD" }],
     }, token);
     const publishPastDate = await request("POST", `/api/contracts/${draftPastDate.body.id}/publish`, {}, token);
     assert("publish rejected when validTo is already in the past", publishPastDate.status >= 400 && /already in the past/i.test(publishPastDate.body.error || ""));
@@ -133,7 +133,7 @@ async function login() {
         { pol: "NLRTM", pod: "USNYC", legOrder: 0, routingIndex: 0 },
         { pol: "NLRTM", pod: "USNYC", legOrder: 1 }, // no routingIndex — the same line as "Direct"
       ],
-      rates: [{ chargeCode: "OFR", amount: 100, currency: "USD" }],
+      rates: [{ chargeCode: "Ocean Freight", amount: 100, currency: "USD" }],
       routings: [{ name: "Direct" }],
     }, token);
     assert("refused as a duplicate routing line (400)", draftOrphan.status === 400 && /same routing/i.test(draftOrphan.body.error || ""), JSON.stringify(draftOrphan.body));

@@ -8,6 +8,7 @@ import CreditHoldModal from "../../components/shared/CreditHoldModal";
 import { CostLineForm, CostLineHistoryModal, CostLineRow, CostLineActualizeModal } from "./ShipmentDetailPage";
 import { generateInvoices, resolveInvoiceCurrency, resolveCreditGate, buildCreditDebitNoteHtml, resolveInvoiceTaxInfo, shipmentBilledAs } from "../../utils/invoiceGenerator";
 import { api } from "../../api";
+import { emitLegsScheduleChanged } from "../../legsScheduleBus";
 import { toast } from "../../toast";
 import { Textarea, Inp } from "../../components/primitives/Form";
 import DatePicker from "../../components/primitives/DatePicker";
@@ -226,6 +227,17 @@ const ShipmentAccountingInvoicesPage = ({ shipment, containers, onBack }) => {
   const hasVat      = totalVat > 0;
   const hasChargeLines = sellLines.length > 0;
   const untaggedSellLines = sellLines.filter(l => !l.containerId);
+  // K1: sell lines whose name isn't on the Charge Codes list, corrected on the line (answer 14 B); no invoice takes them before.
+  const flagged = sellLines.filter(l => l.chargeOffList);
+  const flaggedNames = [...new Set(flagged.map(l => l.chargeCode))];
+  const handleCorrect = async (line, name) => {
+    try {
+      await api.costLines.correctCharge(shipment.id, line.id, name);
+      toast.success(`${line.chargeCode} is now ${name}`);
+      await load();
+      emitLegsScheduleChanged(shipment.id); // the shipment's check under the header asks again
+    } catch (e) { toast.error(e.message); }
+  };
   const canSplit = untaggedSellLines.length > 0 && ctrs.length > 0;
 
   // Lines actually in scope for a given generation action — mirrors generateInvoices()'s own
@@ -243,6 +255,12 @@ const ShipmentAccountingInvoicesPage = ({ shipment, containers, onBack }) => {
   const handleGenerate = async splitPerContainer => {
     if (!hasChargeLines) {
       toast.error("At least one valid charge line needs to be present to generate an invoice.");
+      return;
+    }
+    // The server refuses an invoice with a line off the Charge Codes list (K1); said here before anything is built.
+    const offList = [...new Set(scopedLinesFor(splitPerContainer).filter(l => l.chargeOffList).map(l => l.chargeCode))];
+    if (offList.length) {
+      toast.error(`${offList.join(", ")} ${offList.length === 1 ? "isn't" : "aren't"} on the Charge Codes list: pick a name from the list on the line first`);
       return;
     }
     // Credit gate (Organization Model Enhancement Epic 2) runs before the currency check below
@@ -515,6 +533,16 @@ const ShipmentAccountingInvoicesPage = ({ shipment, containers, onBack }) => {
         ))}
       </div>
 
+      {flagged.length > 0 && (
+        <div data-testid="invoice-entry-off-list-callout" role="status" style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 14,
+          padding: "10px 14px", borderRadius: 10, border: `1px solid color-mix(in srgb, ${HZ.warn} 45%, ${HZ.border})`, background: HZ.warnBg,
+          fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.textMuted, lineHeight: 1.5 }}>
+          <span style={{ color: HZ.warn, display: "inline-flex", paddingTop: 2 }}><IconWarning size={14} /></span>
+          <span><b style={{ color: HZ.text }}>{flagged.length} charge{flagged.length === 1 ? " needs" : "s need"} a name from the Charge Codes list</b>{" "}
+            ({flaggedNames.join(", ")}). Pick one on the line below; until then {flagged.length === 1 ? "it can't" : "they can't"} be invoiced, posted or put on a statement.</span>
+        </div>
+      )}
+
       {/* Invoice lines — the charge lines an invoice is generated from */}
       {loading ? (
         <div style={{ padding: 40, textAlign: "center", fontFamily: HZ_BODY, fontSize: 13, color: HZ.textMuted, marginBottom: 22 }}>Loading…</div>
@@ -525,7 +553,7 @@ const ShipmentAccountingInvoicesPage = ({ shipment, containers, onBack }) => {
           No invoice lines yet.
         </div>
       ) : (
-        <div id="shpacct-invoices-lines-table" style={{ background: HZ.surface, backdropFilter: "blur(20px)",
+        <div id="shpacct-invoices-lines-table" data-check-field="invoiceLines" tabIndex={-1} style={{ background: HZ.surface, backdropFilter: "blur(20px)",
           border: `1px solid ${HZ.border}`, boxShadow: HZ.cardShadow, borderRadius: 10, overflow: "hidden", marginBottom: 22 }}>
           {sellLines.length === 0 ? (
             <div style={{ padding: "18px 16px", fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted, fontStyle: "italic" }}>
@@ -546,7 +574,8 @@ const ShipmentAccountingInvoicesPage = ({ shipment, containers, onBack }) => {
                 {sellLines.map(l => (
                   <CostLineRow key={l.id} line={l} containers={ctrs} showActions office={officeOf(l)}
                     onEdit={() => setLineModal(l)} onDelete={() => setConfirm(l.id)}
-                    onActualize={() => setActualizeLine(l)} onPost={() => setConfirmPost(l)} />
+                    onActualize={() => setActualizeLine(l)} onPost={() => setConfirmPost(l)}
+                    onCorrect={canEdit ? name => handleCorrect(l, name) : undefined} />
                 ))}
               </tbody>
             </table>

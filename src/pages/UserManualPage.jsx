@@ -252,6 +252,15 @@ const UserManualPage = () => {
             two <Tag>40HC</Tag> lines at the same type become two real containers, not four —
             CargoDesk recognizes they're describing the same physical boxes). You don't re-type
             anything.</P>
+          <P>A shipment needs a little more than a quote: its consignee, Incoterm, commodity, carrier and
+            both managing offices. <Tag>Convert to Shipment</Tag> opens a dialog that ticks what the quote
+            already gives and asks only for what it lacks; <Tag>Convert to shipment</Tag> stays grey until
+            the line beside it no longer says <Tag>Still needed</Tag>. When the quote names no principal, the
+            principal follows the Incoterm (the shipper under CIF, the consignee under FOB). The export and
+            import offices fill themselves from the ports; when no office fits, the dialog asks you to pick
+            one. What you fill in goes on the shipment only: the quote stays as the customer accepted it,
+            and the shipment's History lists what was filled in. Then <Tag>Open SHP-…</Tag> takes you to
+            the new shipment.</P>
         </StepBody>
         <Callout type="note">A quote's price doesn't have to match what you eventually pay the
           carrier. When the shipment converts, the SELL side comes from your quote and the BUY side
@@ -411,6 +420,23 @@ const UserManualPage = () => {
             and click <Tag>Re-check</Tag>. Once every row is clean, <Tag>Import N Containers</Tag>
             creates them all in one go.</P>
         </StepBody>
+        <Callout type="note"><strong>The same order again?</strong> The <Tag>Copy shipment…</Tag> icon in the shipment's header (or{" "}
+          <Tag>Copy…</Tag> in the Shipments list's row menu) makes a new shipment from this one, up to 10 at once. It always takes
+          the parties, the route and carrier, the Incoterm and commodity, the offices and the contract; tick whether the containers
+          (without numbers, seals or weights) and the services come too. Dates, the sailing, the booking, documents, the space
+          configuration and charges entered by hand stay behind. A completed shipment can be copied. The copy opens on{" "}
+          <Tag>Contracts & Schedules</Tag> to pick its sailing.</Callout>
+        <Callout type="note"><strong>Not all on one sailing?</strong> <Tag>Split shipment…</Tag> above the containers moves
+          some of them to a part of their own: a new shipment linked to this one ("Part 2 of SHP-…"), with its own booking and
+          documents. Tick the containers that move, choose the sailing (the same one, the carrier's next one, or pick it later),
+          and read <strong>What happens</strong> before you split: what the new part copies, what this shipment keeps, what to
+          tell the carrier, and the charges entered by hand that stay here. A container already picked up, or whose VGM went to
+          the carrier, can't move (its row says why). The header then links every part of the order. When the carrier confirms
+          fewer containers than you asked for, <Tag>Book the other N separately</Tag> on Carrier Booking opens the same split.
+          Changed your mind, or the carrier found room after all? On the part, <Tag>Put back into SHP-…</Tag> in the header
+          returns its containers: the carrier is told first (the first shipment's booking is updated, or amended if confirmed),
+          the part's booking is cancelled once the carrier confirms, and the part becomes Cancelled. If the carrier declines,
+          nothing moves.</Callout>
         <Callout type="note"><strong>TEU is calculated for you.</strong> A 20-foot container counts
           as 1 TEU, a 40-foot as 2 — the total rolls up automatically to the shipment header and the
           Dashboard the moment a container is saved, whether you typed it in or imported it.</Callout>
@@ -451,8 +477,13 @@ const UserManualPage = () => {
             route no longer fits the shipment's contract (other ports, another carrier, or haulage the
             contract doesn't offer), <Tag>Save route</Tag> tells you before saving:{" "}
             <Tag>Save and remove the contract</Tag> saves the route and takes the contract off, and with it its
-            space. The contract type becomes <Tag>Pending</Tag> (no contract decided yet), and{" "}
-            <Tag>Add Contract</Tag> then picks one that fits. <Tag>Back</Tag> leaves everything as it was.
+            space. The contract type becomes <Tag>Pending</Tag> (no contract decided yet). A banner at the top
+            of Contracts &amp; Schedules then says why the contract came off, who saved it and when, for
+            everyone who opens the shipment: <Tag>Pick a contract that fits</Tag> goes straight to the
+            contract search, and <Tag>Make it SPOT</Tag> opens the SPOT form. The banner can't be closed; it
+            goes once a contract is picked or the type is SPOT or Customer Own. The same banner appears when
+            the cargo-ready date moves past the ETD, or when an escalation rebooks the shipment with another
+            carrier. <Tag>Back</Tag> leaves everything as it was.
             If the carrier already has the booking on that contract (sent or confirmed), the contract stays
             and the route can't be saved until you ask the carrier to amend the booking (Booking &amp; Review).</P>
           <P>On a Central shipment, <Tag>Change Contract</Tag> picks the contract and its space. When
@@ -604,6 +635,16 @@ const UserManualPage = () => {
             <strong>ETD</strong> or a <strong>vessel and voyage</strong>. If something the DCSA standard
             requires is missing, CargoDesk tells you what to add and sends nothing.</P>
         </StepBody>
+        <Callout type="note"><strong>Tell the shipper and consignee when the carrier answers.</strong> On{" "}
+          <Tag>Carrier Booking → Details</Tag>, <Tag>Told when the carrier answers</Tag> → <Tag>＋ Add</Tag> takes the addresses
+          to e-mail for this shipment. When the carrier confirms (also with changes or for some containers only), rejects, asks for
+          an update or confirms a cancellation, they get an e-mail from your export office's mail account saying what it answered,
+          with the vessel and dates; a confirmation carries the Booking Confirmation (BC01), which is also saved on Documents.
+          Whoever sent the booking request gets a copy. A shipment with no address sends nothing. It is off until an admin
+          switches it on for the office in <Tag>Organization → Offices</Tag> → <Tag>Email Settings</Tag>, under <strong>When the carrier answers a
+          booking</strong>, and picks which answers send one; the office needs its mail account saved first. A carrier changing a booking
+          it already confirmed (rolled to another sailing, another vessel, new dates) e-mails only if the office switches on{" "}
+          <Tag>Changed after confirming</Tag>; it stays off even with every other answer on.</Callout>
         <Step n={3}>Wait for the carrier's answer</Step>
         <StepBody>
           <P>If the carrier didn't receive the request (its system refused it or was down), the page says{" "}
@@ -624,8 +665,8 @@ const UserManualPage = () => {
             acts.</P>
           <P>When the carrier confirms <strong>fewer containers than you asked for</strong>, the booking is
             still Confirmed; the banner names what it took (for example 1 of the 2 × 45G1, the ISO code of a 40' high cube), and the
-            space configuration counts only what the carrier confirmed. Book the rest on another sailing or
-            carrier, or ask the carrier to amend. After you send an amendment, the banner says it waits
+            space configuration counts only what the carrier confirmed. <Tag>Book the other N separately</Tag> splits the
+            rest into a part of their own on the carrier's next sailing (see Cargo), or ask the carrier to amend. After you send an amendment, the banner says it waits
             for the carrier, and <Tag>Withdraw the amendment</Tag> takes it back (with a reason); the
             carrier keeps the booking as it was.</P>
           <P>If the shipment changes after the carrier got the request (containers, set points, dangerous
@@ -877,7 +918,19 @@ const UserManualPage = () => {
         <StepBody>
           <P>Open <Tag>Accounting → Cost Entry</Tag>. This is the buy side — every charge you owe a
             carrier or vendor, one line per charge code.</P>
+          <P>Every charge takes its name from one list, <Tag>Master Data → Finance → Charge Codes</Tag>, which admins
+            and trade managers keep. In <Tag>＋ Add cost line</Tag>, type a name or a code (Ocean Freight or OF) and pick it.
+            A carrier's own code for a charge, such as OFR, finds the right name too, but typed and left as it is, it is
+            refused with the name to use one click away.</P>
+          <P>A line named before the list existed, or with a name taken off it since, is marked <Tag>Not on the list</Tag>,
+            with the list's suggestion already picked under it. Press <Tag>Correct</Tag> to give it that name, or pick another.
+            Until then the line can't be posted, invoiced, adjusted, put on a statement or sent to the GL. Correcting changes only
+            the name: the amount stays, a posted or invoiced line stays posted or invoiced, the invoice already issued keeps what
+            it says, and History keeps the old name. Sell lines are corrected the same way on <Tag>Invoice Entry</Tag>.</P>
         </StepBody>
+        <Callout type="tip"><strong>Where the names to correct are.</strong> <Tag>Master Data → Finance → Charge Codes → Names to
+          correct</Tag> lists every name on cost lines that isn't on the list, with its lines and shipments; open a row to go
+          straight to each shipment's Cost Entry or Invoice Entry. Adding a name to the list settles its lines at once.</Callout>
         <Step n={2}>Update Carrier Costs — without losing your own corrections</Step>
         <StepBody>
           <P>A Central-contract shipment generates its BUY-side lines straight from the contract's

@@ -11,6 +11,7 @@ import CarrierBookingsTable from "../../components/shared/CarrierBookingsTable";
 import GenerateDocumentModal from "../../components/shared/GenerateDocumentModal";
 import BookingEscalationPanel, { EscalateModal, BookAsInstructedModal } from "../../components/shared/BookingEscalation";
 import CarrierComparison from "../../components/shared/CarrierComparison";
+import SplitShipmentModal from "../../components/shared/SplitShipmentModal";
 import ConnectionLine from "../../components/shared/ConnectionLine";
 import { IconCheck, IconClose, IconAnchor, IconFile, IconRefresh, IconUpload } from "../../components/primitives/Icon";
 import { dcsaLabel } from "../../utils/dcsaCodes";
@@ -34,7 +35,7 @@ const isBookingAnswer = m => m.direction === "in" && (m.messageType || "").start
 // genuinely shared with non-shipment-detail pages or already theme-neutral, same
 // reasoning applied throughout this pass.
 
-const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToDetails = null }) => {
+const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToDetails = null, onSplit = null }) => {
   const auth = useAuth();
   const canEdit = canEditShipmentSide(auth, shipment, "export");
   const [booking,  setBooking]  = useState(null);
@@ -51,6 +52,8 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToD
   const [escView,      setEscView]      = useState(null);
   const [escalateOpen, setEscalateOpen] = useState(false);
   const [bookOpen,     setBookOpen]     = useState(false);
+  // A partial confirmation's "Book the other N separately" (C1): the split, with those containers and the next sailing.
+  const [splitOpen,    setSplitOpen]    = useState(false);
   // Carrier connection errors (story TKT-CDKTEN, 2026-12-01, mockup da469eb5): the open failure on the booking, and what changed
   // since the carrier got it (Send update goes only when the carrier would receive something new).
   const [connError, setConnError] = useState(null);
@@ -291,6 +294,11 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToD
           onClose={() => setBookOpen(false)}
           onDone={() => { setBookOpen(false); load(); onRefresh?.(); }} />
       )}
+      {splitOpen && banner?.cta === "split" && (
+        <SplitShipmentModal shipment={shipment} preselect={{ count: banner.splitCount, sailing: "next" }}
+          onClose={() => setSplitOpen(false)}
+          onDone={r => { setSplitOpen(false); load(); onSplit ? onSplit(r) : onRefresh?.(); }} />
+      )}
 
       {banner && banner.tone !== "act" && (
         <div data-testid="carrier-booking-banner" data-tone={banner.tone} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 16, borderRadius: 8,
@@ -355,6 +363,15 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToD
                 style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, color: HZ.chipText, background: HZ.gradCyan, border: 0, borderRadius: 999,
                   padding: "6px 14px", cursor: busy ? "wait" : "pointer", boxShadow: `0 0 18px -4px ${HZ.cyan}` }}>
                 Send update to carrier
+              </button>
+            </div>
+          )}
+          {banner.cta === "split" && canEdit && (
+            <div>
+              <button type="button" data-testid="carrier-booking-banner-split" onClick={() => setSplitOpen(true)}
+                style={{ fontFamily: HZ_BODY, fontSize: 12, fontWeight: 600, color: HZ.chipText, background: HZ.gradCyan, border: 0, borderRadius: 999,
+                  padding: "6px 14px", cursor: "pointer", boxShadow: `0 0 18px -4px ${HZ.cyan}` }}>
+                Book the other {banner.splitCount} separately
               </button>
             </div>
           )}

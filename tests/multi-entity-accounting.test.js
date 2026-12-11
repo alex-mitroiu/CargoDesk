@@ -56,7 +56,7 @@ async function login(email, password) {
   return body.token;
 }
 
-async function addLine(shipmentId, token, type, amount, chargeCode = "OFR") {
+async function addLine(shipmentId, token, type, amount, chargeCode = "Ocean Freight") {
   return request("POST", `/api/shipments/${shipmentId}/cost-lines`, {
     type, chargeCode, currency: "USD", amount, exchangeRate: 1,
   }, token);

@@ -74,8 +74,8 @@ async function login() {
     assert("scratch shipment created", shp.status === 201);
     const shipmentId = shp.body.id;
     await request("POST", `/api/shipments/${shipmentId}/legs`, { legType: "SEA", movementType: "SEA", pol: "NLRTM", pod: "USNYC", etd: "2026-01-01" }, token);
-    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "BUY", chargeCode: "OFR", currency: "USD", amount: 800 }, token);
-    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 1200 }, token);
+    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "BUY", chargeCode: "Ocean Freight", currency: "USD", amount: 800 }, token);
+    await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", currency: "USD", amount: 1200 }, token);
     let milestones = await request("GET", `/api/shipments/${shipmentId}/milestones`, null, token);
     if (milestones.body.length === 0) {
       await request("POST", `/api/shipments/${shipmentId}/milestones/init`, {}, token);

@@ -138,6 +138,17 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
         && v.escalation.sailing?.vessel === "DEMO BRAVURA" && v.escalation.sailing.etd === "2026-11-28" && v.escalation.sailing.contractRef === contractNumber,
       JSON.stringify({ c: v.escalation.carrierCode, s: v.escalation.sailing }));
 
+    // Back to CMDU on a contract number with no record behind it: MSCU's contract comes off, and the Contracts & Schedules
+    // banner says why (validation phase 2b, lib/contract-removed.js, reason "carrier").
+    await request("POST", `/api/escalations/${escB}/actions`, { action: "instruct", message: "CMDU after all",
+      instruction: { carrierCode: "CMDU", contractNumber: "CMDU-2026-ATL-009", sailing: sailing("DEMO CODA", "2026-12-02", "2026-12-16") } }, occAy);
+    const bookedB2 = await request("POST", `/api/escalations/${escB}/book`, {}, occBk);
+    assert("rebooked with CMDU on a contract number only (200)", bookedB2.status === 200, JSON.stringify(bookedB2.body).slice(0, 200));
+    const sb2 = (await request("GET", `/api/shipments/${B}`, null, token)).body;
+    assert("MSCU's contract came off: Pending, and the banner says the carrier changed", sb2.contractType === "Pending" && !sb2.contractId
+      && sb2.contractRemoved?.reason === "carrier" && sb2.contractRemoved.contractId === contract.id && /moved to CMDU/.test(sb2.contractRemoved.detail),
+      JSON.stringify({ t: sb2.contractType, id: sb2.contractId, removed: sb2.contractRemoved }));
+
     console.log("\nSame carrier, unanswered: withdrawn there first");
     savedHours = (await request("GET", "/api/settings", null, token)).body?.booking_no_answer_hours ?? "2";
     await request("PUT", "/api/settings", { booking_no_answer_hours: "0.0002" }, token);

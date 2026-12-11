@@ -18,6 +18,8 @@ module.exports = function cmaSimulatorRoutes(app, ctx) {
   const { query, ok, err, uid, requireRole, cmaSimulator, mapCarrierBooking } = ctx;
   const write = requireRole(["operator", "admin", "occ_bk"]);
   const admin = requireRole(["admin"]);
+  // Test Tools lists show only the rows of shipments the user can see (audit R6, lib/test-tools-scope.js).
+  const scope = require("../lib/test-tools-scope")(ctx);
 
   cmaSimulator.registerRoutes(app);
 
@@ -74,10 +76,10 @@ module.exports = function cmaSimulatorRoutes(app, ctx) {
     const all = [...refs, ...ecrs];
     const rows = await query(`SELECT * FROM carrier_bookings WHERE carrier_booking_request_reference IN (${all.map((_, i) => `$${i + 1}`).join(",")})
       OR booking_ref IN (${refs.map((_, i) => `$${all.length + i + 1}`).join(",")})`, [...all, ...refs]);
-    ok(res, sims.map(s => {
+    ok(res, await scope.byShipment(req, sims.map(s => {
       const r = rows.find(b => [s.bookingReference, `cma-ecr:${s.electronicCustomerReference}`].includes(b.carrier_booking_request_reference) || b.booking_ref === s.bookingReference);
       return { ...s, shipmentId: r?.shipment_id || null, cargoDeskBooking: r ? mapCarrierBooking(r) : null };
-    }));
+    }), s => s.shipmentId));
   });
 
   // The decision, then CargoDesk's booking polled at once.

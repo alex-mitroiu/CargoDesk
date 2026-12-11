@@ -12,7 +12,7 @@ vi.mock("../../../api", async () => {
   return { ...actual, api: mockDeep(actual.api) };
 });
 
-import { ContractCard, SpacePanel, CarrierOfficeTile, HoldNotice } from "./SchedulesParts";
+import { ContractCard, SpacePanel, CarrierOfficeTile, HoldNotice, ContractRemovedBanner } from "./SchedulesParts";
 import { LegsTable } from "../ShipmentFormPage";
 import { HZ_LEGACY_THEME } from "../shipmentDetailTheme";
 
@@ -248,6 +248,43 @@ describe("HoldNotice", () => {
 
   it("shows nothing once the booking is with the carrier", () => {
     const { container } = render(<HoldNotice hold={{ state: "sent", teu: 4, rule: RULE }} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+// The contract came off (validation phase 2b, mockup 664CkMaM…): shipment.contractRemoved while Pending.
+describe("ContractRemovedBanner", () => {
+  const ROUTE = { contractId: "CT1", contractRef: "MAEU-SC-2026-0418", spaceId: "AL1", reason: "route",
+    detail: "it doesn't cover NLRTM → USBAL as the route now stands", by: "Ana Ops", at: "2026-12-04T14:12:00" };
+  it("says the route changed, why, that the space went with it, and who saved", () => {
+    render(<ContractRemovedBanner removed={ROUTE} canEdit onPick={() => {}} onSpot={() => {}} />);
+    expect(screen.getByTestId("shipment-schedules-contract-removed-title")).toHaveTextContent("The route changed, so MAEU-SC-2026-0418 came off");
+    expect(screen.getByTestId("shipment-schedules-contract-removed-text")).toHaveTextContent(
+      "It doesn't cover NLRTM → USBAL as the route now stands. Its space came off with it. The shipment is Pending until you pick a contract that fits the new route.");
+    expect(screen.getByTestId("shipment-schedules-contract-removed")).toHaveTextContent("Saved by Ana Ops on 04 Dec, 14:12 · on the shipment's History");
+  });
+
+  it("offers the contract search and SPOT, and holds them while the route has unsaved changes", () => {
+    const pick = vi.fn(), spot = vi.fn();
+    const { rerender } = render(<ContractRemovedBanner removed={ROUTE} canEdit onPick={pick} onSpot={spot} />);
+    fireEvent.click(screen.getByTestId("shipment-schedules-contract-removed-pick"));
+    fireEvent.click(screen.getByTestId("shipment-schedules-contract-removed-spot"));
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(spot).toHaveBeenCalledTimes(1);
+    rerender(<ContractRemovedBanner removed={ROUTE} canEdit isDirty onPick={pick} onSpot={spot} />);
+    expect(screen.getByTestId("shipment-schedules-contract-removed-pick")).toBeDisabled();
+    expect(screen.getByTestId("shipment-schedules-contract-removed")).toHaveTextContent("Save or discard the route first.");
+  });
+
+  it("names the other reasons, and shows no actions to someone who can't edit", () => {
+    render(<ContractRemovedBanner removed={{ contractRef: "MSCU-TC-1", reason: "carrier", detail: "The booking moved to CMDU, and MSCU-TC-1 is MSCU's" }} />);
+    expect(screen.getByTestId("shipment-schedules-contract-removed-title")).toHaveTextContent("The booking moved to another carrier, so MSCU-TC-1 came off");
+    expect(screen.getByTestId("shipment-schedules-contract-removed-text")).toHaveTextContent("The booking moved to CMDU, and MSCU-TC-1 is MSCU's. The shipment is Pending until you pick a contract that fits.");
+    expect(screen.queryByTestId("shipment-schedules-contract-removed-pick")).toBeNull();
+  });
+
+  it("shows nothing without a record", () => {
+    const { container } = render(<ContractRemovedBanner removed={null} canEdit />);
     expect(container).toBeEmptyDOMElement();
   });
 });

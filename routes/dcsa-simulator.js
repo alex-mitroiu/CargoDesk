@@ -10,6 +10,8 @@ const { containerIso, dcsaSeals } = require("../lib/dcsa/codes");
 module.exports = function dcsaSimulatorRoutes(app, ctx) {
   const { query, ok, err, auth, requireRole, dcsaSimulator, carrierIntegrationFor, mapCarrierBooking, mapShippingInstructions } = ctx;
   const write = requireRole(["operator", "admin", "occ_bk"]);
+  // Test Tools lists show only the rows of shipments the user can see (audit R6, lib/test-tools-scope.js).
+  const scope = require("../lib/test-tools-scope")(ctx);
 
   dcsaSimulator.registerRoutes(app);
 
@@ -56,12 +58,12 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
     const rows = await query(`SELECT cb.*, s.pol, s.pod FROM carrier_bookings cb JOIN shipments s ON s.id = cb.shipment_id
       WHERE cb.carrier_booking_request_reference IN (${refs.map((_, i) => `$${i + 1}`).join(",")})`, refs);
     const byRef = new Map(rows.map(r => [r.carrier_booking_request_reference, r]));
-    ok(res, sims.filter(s => byRef.has(s.carrierBookingRequestReference)).map(s => {
+    ok(res, await scope.byShipment(req, sims.filter(s => byRef.has(s.carrierBookingRequestReference)).map(s => {
       const r = byRef.get(s.carrierBookingRequestReference);
       // The ports the carrier was booked for (its POL/POD), not the shipment's route ends (B2, 2026-11-24).
       const at = code => (s.shipmentLocations || []).find(l => l.locationTypeCode === code)?.location?.UNLocationCode || null;
       return { ...s, shipmentId: r.shipment_id, pol: at("POL") || r.pol || null, pod: at("POD") || r.pod || null, cargoDeskBooking: mapCarrierBooking(r) };
-    }));
+    }), s => s.shipmentId));
   });
 
   // { message } is the carrier's feedback text (shown on the booking), optional.
@@ -94,7 +96,8 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
   });
   app.get("/api/test-tools/dcsa-sim/transport-documents", write, async (req, res) => {
     if (!(await dcsaSimulator.allowed())) return err(res, "The DCSA carrier simulator is off (App Settings → Demo carrier)", 409);
-    ok(res, await dcsaSimulator.transportDocuments());
+    ok(res, await scope.byReference(req, await dcsaSimulator.transportDocuments(),
+      [["td", d => d.transportDocumentReference], ["si", d => d.shippingInstructionsReference]]));
   });
 
   // ─── Track & Trace 3.0: what the demo carrier reports (2026-10-28) ──────────
@@ -135,7 +138,8 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
   });
   app.get("/api/test-tools/dcsa-sim/events", write, async (req, res) => {
     if (await offOrNot(res)) return;
-    ok(res, await dcsaSimulator.trackTrace.list({ bookingRef: String(req.query.bookingRef || "") }));
+    ok(res, await scope.byReference(req, await dcsaSimulator.trackTrace.list({ bookingRef: String(req.query.bookingRef || "") }),
+      [["booking", scope.eventBooking], ["container", scope.eventContainer]]));
   });
 
   // ─── Arrival Notice 1.0 and Port Call 2.0 (phase 8, 2026-10-28) ──
@@ -168,7 +172,8 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
   });
   app.get("/api/test-tools/dcsa-sim/arrival-notices", write, async (req, res) => {
     if (await offOrNot(res)) return;
-    ok(res, await dcsaSimulator.arrivalNotices.list({ tdRef: String(req.query.tdRef || "") }));
+    ok(res, await scope.byReference(req, await dcsaSimulator.arrivalNotices.list({ tdRef: String(req.query.tdRef || "") }),
+      [["td", a => a.transportDocumentReference]]));
   });
   // A berth arrival or departure as a Port Call event: { vesselImo, vesselName, voyage, unLocationCode,
   // kind: ARRI | DEPA, classifier, dateTime }.
@@ -198,6 +203,7 @@ module.exports = function dcsaSimulatorRoutes(app, ctx) {
   // to one container): what CargoDesk actually declared, as the carrier holds it.
   app.get("/api/test-tools/dcsa-sim/vgm-declarations", write, async (req, res) => {
     if (!(await dcsaSimulator.allowed())) return err(res, "The DCSA carrier simulator is off (App Settings → Demo carrier)", 409);
-    ok(res, await dcsaSimulator.vgmDeclarations({ equipmentReference: String(req.query.equipmentReference || "").toUpperCase() }));
+    ok(res, await scope.byReference(req, await dcsaSimulator.vgmDeclarations({ equipmentReference: String(req.query.equipmentReference || "").toUpperCase() }),
+      [["container", v => v.equipmentReference]]));
   });
 };

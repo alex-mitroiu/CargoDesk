@@ -165,7 +165,7 @@ const SAMPLE_HTML = `<html><body><h1>Test fixture</h1></body></html>`;
       const shipmentId = ship.body.id;
       cleanupShipments.push(shipmentId);
       // A freight invoice needs a SELL line to bill (validation phase 2e); the hold is what refuses it here.
-      await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 1850, exchangeRate: 1 }, adminToken);
+      await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", currency: "USD", amount: 1850, exchangeRate: 1 }, adminToken);
 
       const invoiceAttempt = await request("POST", `/api/shipments/${shipmentId}/documents/generate`,
         { html: SAMPLE_HTML, filename: "FR01-test.html", docType: "FR01" }, adminToken);

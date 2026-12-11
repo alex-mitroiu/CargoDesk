@@ -21,6 +21,19 @@ const { configOf } = require("../lib/carrier-integrations/auth");
 const { validateRequest, errorsText, specVersion } = require("../lib/dcsa/validate");
 
 module.exports = function carrierWebhooksRoutes(app, ctx) {
+  // One booking notification at a time per booking (2026-12-08, found by tests/shipment-put-back.test.js after C2 changed the
+  // timing): two notifications applied at once could both pass the out-of-order check below (it reads the time the last one
+  // stored, and that is stored after applying), so a late "amendment received" overwrote the "amendment confirmed" applied a
+  // moment before, and the put-back waiting for it never heard. Each one now waits for the one before it on the same booking,
+  // then checks and applies on a fresh read. In-process: enough for the monolith's single process.
+  const lanes = new Map();
+  const inLane = (key, fn) => {
+    const run = (lanes.get(key) || Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => {});
+    lanes.set(key, tail);
+    tail.then(() => { if (lanes.get(key) === tail) lanes.delete(key); });
+    return run;
+  };
   const { query, ok, err, getCarrierAdapter, getSettings, dcsaSimulator } = ctx;
 
   // A booking waiting to hear from the carrier after its request timed out, matched by our reference in the carrier's booking.
@@ -211,16 +224,20 @@ module.exports = function carrierWebhooksRoutes(app, ctx) {
     if (!shipment) return err(res, "Shipment not found for this booking", 404);
 
     // Notifications can arrive out of order: one older than the newest applied (by its CloudEvent `time`) is acknowledged and
-    // ignored, so a late "cancellation received" never undoes a "cancellation confirmed" (2026-12-01).
+    // ignored, so a late "cancellation received" never undoes a "cancellation confirmed" (2026-12-01). In turn per booking, on
+    // the booking as it is now (see inLane).
     const eventTime = (() => { const t = Date.parse(parsedBody?.time || ""); return Number.isFinite(t) ? new Date(t).toISOString() : ""; })();
-    if (eventTime && booking.carrier_event_time && eventTime < booking.carrier_event_time)
-      return ok(res, { received: "an older notification than the state already applied: ignored", stale: true }, 200);
-
-    // routes/edi.js applyCarrierState — the same handling a poll gets; a repeated notification
-    // records nothing new (changed: false).
-    const { message, booking: updatedBooking, changed } = await ctx.applyCarrierState(shipment, booking, response.state,
-      { source: "callback", raw: parsedBody, simulated });
-    if (eventTime) await query("UPDATE carrier_bookings SET carrier_event_time=$1 WHERE id=$2 AND (carrier_event_time='' OR carrier_event_time < $1)", [eventTime, booking.id]);
-    ok(res, { received: message, booking: updatedBooking, changed }, 201);
+    await inLane(booking.id, async () => {
+      const [now] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
+      if (!now) return err(res, "No booking sent through this integration matches this reference", 404);
+      if (eventTime && now.carrier_event_time && eventTime < now.carrier_event_time)
+        return ok(res, { received: "an older notification than the state already applied: ignored", stale: true }, 200);
+      // routes/edi.js applyCarrierState — the same handling a poll gets; a repeated notification
+      // records nothing new (changed: false).
+      const { message, booking: updatedBooking, changed } = await ctx.applyCarrierState(shipment, now, response.state,
+        { source: "callback", raw: parsedBody, simulated });
+      if (eventTime) await query("UPDATE carrier_bookings SET carrier_event_time=$1 WHERE id=$2 AND (carrier_event_time='' OR carrier_event_time < $1)", [eventTime, booking.id]);
+      ok(res, { received: message, booking: updatedBooking, changed }, 201);
+    });
   });
 };

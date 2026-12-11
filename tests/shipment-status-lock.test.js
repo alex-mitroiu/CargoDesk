@@ -230,7 +230,7 @@ const notLocked = res => res.status < 400;
 
     console.log("\nCancelled shipment A: finance, messages, milestones and container events stay open");
     const cost = await request("POST", `/api/shipments/${A.id}/cost-lines`,
-      { type: "SELL", chargeCode: "OT", currency: "USD", amount: 150, notes: "Cancellation fee" }, token);
+      { type: "SELL", chargeCode: "Other", currency: "USD", amount: 150, notes: "Cancellation fee" }, token);
     assert("a cost line (cancellation fee) can be added", cost.status === 201, JSON.stringify(cost.body));
     const msg = await request("POST", `/api/shipments/${A.id}/messages`,
       { body: "Shipper confirmed the cancellation by phone.", author: "Lock Test" }, token);
@@ -263,7 +263,7 @@ const notLocked = res => res.status < 400;
     const delSched = await request("DELETE", `/api/schedules/${sched.body.id}`, null, token);
     assert("deleting its saved schedule is refused", locked(delSched), JSON.stringify(delSched.body));
     const costC = await request("POST", `/api/shipments/${C.id}/cost-lines`,
-      { type: "BUY", chargeCode: "OT", currency: "USD", amount: 80, notes: "Late carrier invoice" }, token);
+      { type: "BUY", chargeCode: "Other", currency: "USD", amount: 80, notes: "Late carrier invoice" }, token);
     assert("a late cost line can still be added", costC.status === 201, JSON.stringify(costC.body));
   } catch (e) {
     console.error("\nFatal:", e.message);

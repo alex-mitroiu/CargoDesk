@@ -155,7 +155,7 @@ const today = new Date().toISOString().slice(0, 10);
 
     // A collect shipment on a telex release, its consignee on credit hold.
     const e = track(await readyHouseBlShipment(request, token, { tag: "E", releaseType: "Telex Release", freightTerms: "Collect" }));
-    await request("POST", `/api/shipments/${e.shipment.id}/cost-lines`, { type: "SELL", chargeCode: "OFR", amount: 2150, currency: "USD", paymentIndicator: "Collect" }, token);
+    await request("POST", `/api/shipments/${e.shipment.id}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", amount: 2150, currency: "USD", paymentIndicator: "Collect" }, token);
     const eDraft = await generateHouseBl(request, token, e.shipment.id, { houseBl: { shippedOnBoard: true } });
     await confirm(e.shipment.id, eDraft.body.id);
     const eBl = await blDocOf(e.shipment.id);
@@ -164,7 +164,7 @@ const today = new Date().toISOString().slice(0, 10);
     const eRel = await request("PATCH", `/api/shipments/${e.shipment.id}/documents/${eBl.id}/bl-release`, {}, token);
     const keys = (eRel.body?.blocks || []).map(x => x.key).sort().join(",");
     assert("release refused for unpaid collect charges and the credit hold", eRel.status === 409 && keys === "collect_charges,credit_hold", JSON.stringify(eRel.body));
-    assert("…the collect line is named as not invoiced", /OFR \(not invoiced\)/.test(eRel.body?.error), eRel.body?.error);
+    assert("…the collect line is named as not invoiced", /Ocean Freight \(not invoiced\)/.test(eRel.body?.error), eRel.body?.error);
     const noReason = await request("PATCH", `/api/shipments/${e.shipment.id}/documents/${eBl.id}/bl-release`, { override: true }, token);
     assert("an override needs a reason (400)", noReason.status === 400, JSON.stringify(noReason.body));
     const over = await request("PATCH", `/api/shipments/${e.shipment.id}/documents/${eBl.id}/bl-release`, { override: true, overrideReason: "Consignee paid by wire, confirmed by phone" }, token);

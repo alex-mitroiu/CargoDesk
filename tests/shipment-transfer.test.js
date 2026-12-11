@@ -58,7 +58,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const hbl = await generateHouseBl(request, token, sid, { name: "QA", houseBl: { shippedOnBoard: true } });
     const issued = await request("PATCH", `/api/shipments/${sid}/documents/${hbl.body?.id}`, { status: "confirmed" }, token);
     assert("(setup) a House B/L issued on the shipment", issued.status === 200, JSON.stringify(issued.body).slice(0, 200));
-    await request("POST", `/api/shipments/${sid}/cost-lines`, { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 2450, exchangeRate: 1, paymentIndicator: "Prepaid" }, token);
+    await request("POST", `/api/shipments/${sid}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", currency: "USD", amount: 2450, exchangeRate: 1, paymentIndicator: "Prepaid" }, token);
     await request("POST", `/api/shipments/${sid}/messages`, { body: "Shipper asks to hold the originals until payment clears." }, token);
 
     console.log("\nAdmins only");
@@ -139,7 +139,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const ctrs = list((await request("GET", "/api/containers", null, token)).body).filter(c => c.shipmentId === newId);
     assert("its container came along", ctrs.length === 1 && ctrs[0].containerNumber === a.container.containerNumber, JSON.stringify(ctrs.map(c => c.containerNumber)));
     const cls = list((await request("GET", `/api/shipments/${newId}/cost-lines`, null, token)).body);
-    assert("…its charges", cls.some(l => l.chargeCode === "OFR" && Number(l.amount) === 2450), JSON.stringify(cls.map(l => [l.chargeCode, l.amount])));
+    assert("…its charges", cls.some(l => l.chargeCode === "Ocean Freight" && Number(l.amount) === 2450), JSON.stringify(cls.map(l => [l.chargeCode, l.amount])));
     const cb = (await request("GET", `/api/shipments/${newId}/carrier-booking`, null, token)).body;
     assert("…its carrier booking, as it stood", cb?.status === "Confirmed", JSON.stringify(cb).slice(0, 160));
     const hb = (await request("GET", `/api/shipments/${newId}/house-bl`, null, token)).body;

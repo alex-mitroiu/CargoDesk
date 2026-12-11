@@ -21,6 +21,7 @@
 
 import { ensureOffices } from "./helpers/offices.mjs";
 import { ensureContract } from "./helpers/contracts.mjs";
+import { officeFills } from "./helpers/quotes.mjs";
 
 const BASE = "http://localhost:3001";
 // The scenario is written in 2029. It runs in the same ISO weeks and on the same weekdays of the year 3 years ahead
@@ -164,7 +165,7 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     }, token)).body;
     await request("POST", `/api/quotes/${quote.id}/send`, {}, token);
     await request("POST", `/api/quotes/${quote.id}/accept`, {}, token);
-    const conv = await request("POST", `/api/quotes/${quote.id}/convert`, {}, token);
+    const conv = await request("POST", `/api/quotes/${quote.id}/convert`, await officeFills(token, quote.id), token);
     const convId = conv.body?.shipment?.id || conv.body?.shipmentId || conv.body?.id;
     const converted = convId ? await get(convId) : null;
     assert("FOB quote: the shipment's principal is the consignee", !!converted && converted.principalId === consignee.id && converted.principalName === consignee.companyName,

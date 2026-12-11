@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.21";
-export const BUILD     = "2026-12-04";
-export const CODENAME  = "Survey";
-export const BUILD_FINGERPRINT = "7b334849";
+export const VERSION   = "0.91.22";
+export const BUILD     = "2026-12-11";
+export const CODENAME  = "Tariff";
+export const BUILD_FINGERPRINT = "236984f9";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.22",
+    date:     "2026-12-11",
+    codename: "Tariff",
+    summary:  "Split, copy, and one list of charges — a shipment splits into parts that sail on their own (the containers that can still move, on the same, the next or a later sailing) and a part goes back into the order with the carrier's amendment; a shipment copies into one to ten new ones (what every shipment needs ticked and locked, containers and services optional); an export office can e-mail a shipment's addresses when the carrier answers its booking (confirmed with the Booking Confirmation attached, with changes, partly, rejected, an update asked, a cancellation confirmed, and a change after confirming when ticked); charges are names from the Charge Codes list (Master Data → Finance): a typed code or alias is refused with the name to use, a line named off the list is flagged and corrected on the line before it is posted, invoiced, put on a statement or exported, and a carrier's unknown code lands as Other. Converting a quote asks only for what the quote lacks; Contracts & Schedules says why a contract came off; Test Tools lists only the user's own shipments; a carrier's notifications apply one at a time per booking; plus the pre-release audit (TKT-T391WX, six findings) fixed.",
+  },
   {
     version:  "0.91.21",
     date:     "2026-12-04",

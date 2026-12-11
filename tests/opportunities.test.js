@@ -15,6 +15,7 @@
  */
 
 import http from "node:http";
+import { officeFills } from "./helpers/quotes.mjs";
 
 let passed = 0;
 let failed = 0;
@@ -145,6 +146,9 @@ const qs = params => {
     console.log("\nThe converted quote composes cleanly with Quotes' own already-shipped lifecycle — no special-casing needed on that side");
     const addLineAndValidUntil = await request("PUT", `/api/quotes/${quoteId}`, {
       pol: "NLRTM", pod: "USNYC", carrierCode: "MAEU", validUntil: futureDate(14),
+      // A shipment needs its parties, Incoterm and commodity on every path (validation phase 2b), so the quote carries
+      // them (a PUT replaces the whole quote: the opportunity's customer and commodity are sent again).
+      customerName: "Acme Trading Co", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "001404",
       lines: [{ serviceCode: "OF", description: "Ocean Freight", quantity: "1", rate: "20000", currency: "USD" }],
     }, token);
     assert("the opportunity-sourced quote accepts a normal PUT edit", addLineAndValidUntil.status === 200, JSON.stringify(addLineAndValidUntil.body));
@@ -152,7 +156,7 @@ const qs = params => {
     assert("send succeeds", sendQuote.status === 200 && sendQuote.body.status === "Sent", JSON.stringify(sendQuote.body));
     const acceptQuote = await request("POST", `/api/quotes/${quoteId}/accept`, {}, token);
     assert("accept succeeds", acceptQuote.status === 200 && acceptQuote.body.status === "Accepted", JSON.stringify(acceptQuote.body));
-    const convertToShipment = await request("POST", `/api/quotes/${quoteId}/convert`, {}, token);
+    const convertToShipment = await request("POST", `/api/quotes/${quoteId}/convert`, await officeFills(token, quoteId), token);
     assert("the opportunity-sourced quote converts to a real shipment", convertToShipment.status === 200 && !!convertToShipment.body.shipmentId, JSON.stringify(convertToShipment.body));
     const shipmentId = convertToShipment.body.shipmentId;
 

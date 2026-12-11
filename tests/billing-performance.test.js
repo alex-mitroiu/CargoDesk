@@ -51,6 +51,7 @@
 
 import http from "node:http";
 import { ensureOffices, retireOffice } from "./helpers/offices.mjs";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0;
@@ -96,7 +97,7 @@ async function login() {
 
 const SAMPLE_HTML = `<html><body><h1>Freight Invoice (test fixture)</h1></body></html>`;
 
-async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
+async function addSellLine(shipmentId, token, amount, chargeCode = "Ocean Freight") {
   const res = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, {
     type: "SELL", chargeCode, currency: "USD", amount, exchangeRate: 1,
   }, token);
@@ -119,6 +120,7 @@ async function confirmDoc(shipmentId, docId, token) {
   try {
     console.log("Logging in…");
     const token = await login();
+    await ensureChargeNames(token, ["FUM"]);
     console.log("  ✓ Logged in");
 
     const { emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId } = await ensureOffices(token);
@@ -132,8 +134,8 @@ async function confirmDoc(shipmentId, docId, token) {
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
     const shipmentId = ship.body.id;
-    const line1 = await addSellLine(shipmentId, token, 600, "OFR");
-    const line2 = await addSellLine(shipmentId, token, 400, "DOC");
+    const line1 = await addSellLine(shipmentId, token, 600, "Ocean Freight");
+    const line2 = await addSellLine(shipmentId, token, 400, "Documentation Fee");
     const doc = await generateInvoiceDoc(shipmentId, token, [line1.id, line2.id]);
     assert("invoice generated", !!doc.id);
     assert("mapDoc exposes paidAt/paidAmount/transactionId/firstSentAt, all null/blank by default",
@@ -189,7 +191,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("overLimit correctly reflects zero exposure", statusFull.body.overLimit === false);
 
     console.log("\nMark as Paid — a voided invoice cannot be marked paid");
-    const line3 = await addSellLine(shipmentId, token, 200, "THC");
+    const line3 = await addSellLine(shipmentId, token, 200, "Origin THC");
     const doc2 = await generateInvoiceDoc(shipmentId, token, [line3.id]);
     await confirmDoc(shipmentId, doc2.id, token);
     await request("POST", `/api/shipments/${shipmentId}/documents/${doc2.id}/reverse`, { reason: "test" }, token);
@@ -257,7 +259,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("companyName is the responsible party", queueRow?.companyName === "Test Deadline Co");
 
     console.log("\nInvoice-deadline queue — disappears once a confirmed invoice exists");
-    const lineDl = await addSellLine(shipDlId, token, 500, "OFR");
+    const lineDl = await addSellLine(shipDlId, token, 500, "Ocean Freight");
     const docDl = await generateInvoiceDoc(shipDlId, token, [lineDl.id]);
     await confirmDoc(shipDlId, docDl.id, token);
     const afterInvoice = await request("GET", "/api/invoice-deadlines/overdue", null, token);
@@ -289,7 +291,7 @@ async function confirmDoc(shipmentId, docId, token) {
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
     const shipBpId = shipBp.body.id;
-    const lineBp = await addSellLine(shipBpId, token, 1000, "OFR");
+    const lineBp = await addSellLine(shipBpId, token, 1000, "Ocean Freight");
     const docBp = await generateInvoiceDoc(shipBpId, token, [lineBp.id]);
 
     const reportRow = async () => {
@@ -325,7 +327,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("sent invoice shows sent:true with a firstSentAt", row?.sent === true && !!row?.firstSentAt, JSON.stringify(row));
 
     console.log("\nBilling Performance report — a voided invoice carries no payment status (matches Draft, not Confirmed)");
-    const lineBp2 = await addSellLine(shipBpId, token, 200, "DOC");
+    const lineBp2 = await addSellLine(shipBpId, token, 200, "Documentation Fee");
     const docBp2 = await generateInvoiceDoc(shipBpId, token, [lineBp2.id]);
     await confirmDoc(shipBpId, docBp2.id, token);
     await request("POST", `/api/shipments/${shipBpId}/documents/${docBp2.id}/reverse`, { reason: "test" }, token);
@@ -359,7 +361,7 @@ async function confirmDoc(shipmentId, docId, token) {
     assert("daysOverdue reflects days past the deadline (12 days since delivery - 5 day deadline ~= 7)", missingRow && missingRow.daysOverdue >= 6 && missingRow.daysOverdue <= 8, JSON.stringify(missingRow));
     assert("customer/office/carrier still resolve normally for a Missing row", missingRow?.customerName === "Test Billing Missing Co" && missingRow?.carrierCode === "MAEU", JSON.stringify(missingRow));
 
-    const lineMiss = await addSellLine(shipMiss.body.id, token, 300, "OFR");
+    const lineMiss = await addSellLine(shipMiss.body.id, token, 300, "Ocean Freight");
     const docMiss = await generateInvoiceDoc(shipMiss.body.id, token, [lineMiss.id]);
     await confirmDoc(shipMiss.body.id, docMiss.id, token);
     const rptAfterInvoiced = await request("GET", "/api/reports/billing-performance", null, token);
@@ -383,7 +385,7 @@ async function confirmDoc(shipmentId, docId, token) {
       principalId: custInScope.body.id, principalName: "Test Scope In Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
-    const lineInScope = await addSellLine(shipInScope.body.id, token, 700, "OFR");
+    const lineInScope = await addSellLine(shipInScope.body.id, token, 700, "Ocean Freight");
     const docInScope = await generateInvoiceDoc(shipInScope.body.id, token, [lineInScope.id]);
     await confirmDoc(shipInScope.body.id, docInScope.id, token);
 
@@ -393,7 +395,7 @@ async function confirmDoc(shipmentId, docId, token) {
       principalId: custOutOfScope.body.id, principalName: "Test Scope Out Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
-    const lineOutOfScope = await addSellLine(shipOutOfScope.body.id, token, 900, "OFR");
+    const lineOutOfScope = await addSellLine(shipOutOfScope.body.id, token, 900, "Ocean Freight");
     const docOutOfScope = await generateInvoiceDoc(shipOutOfScope.body.id, token, [lineOutOfScope.id]);
     await confirmDoc(shipOutOfScope.body.id, docOutOfScope.id, token);
 
@@ -459,7 +461,7 @@ async function confirmDoc(shipmentId, docId, token) {
       imoOfficeId: defaultImoOfficeId,
     }, token);
     const shipSweepId = shipSweep.body.id;
-    const lineSweep = await addSellLine(shipSweepId, token, 500, "OFR");
+    const lineSweep = await addSellLine(shipSweepId, token, 500, "Ocean Freight");
     const docSweep = await generateInvoiceDoc(shipSweepId, token, [lineSweep.id]);
     await confirmDoc(shipSweepId, docSweep.id, token);
 
@@ -475,7 +477,7 @@ async function confirmDoc(shipmentId, docId, token) {
       principalId: custDisabled.body.id, principalName: "Test Sweep Disabled Co", emoOfficeId: officeSweep.body.id,
       imoOfficeId: defaultImoOfficeId,
     }, token);
-    const lineDisabled = await addSellLine(shipDisabled.body.id, token, 500, "OFR");
+    const lineDisabled = await addSellLine(shipDisabled.body.id, token, 500, "Ocean Freight");
     const docDisabled = await generateInvoiceDoc(shipDisabled.body.id, token, [lineDisabled.id]);
     await confirmDoc(shipDisabled.body.id, docDisabled.id, token);
     const sweep2 = await request("POST", "/api/billing/send-reminders", {}, token);
@@ -488,7 +490,7 @@ async function confirmDoc(shipmentId, docId, token) {
       principalId: custFuture.body.id, principalName: "Test Sweep Future Co", emoOfficeId: officeSweep.body.id,
       imoOfficeId: defaultImoOfficeId,
     }, token);
-    const lineFuture = await addSellLine(shipFuture.body.id, token, 500, "OFR");
+    const lineFuture = await addSellLine(shipFuture.body.id, token, 500, "Ocean Freight");
     const docFuture = await generateInvoiceDoc(shipFuture.body.id, token, [lineFuture.id]);
     await confirmDoc(shipFuture.body.id, docFuture.id, token);
     const sweep3 = await request("POST", "/api/billing/send-reminders", {}, token);

@@ -12,6 +12,8 @@ import CustomerCombobox from "../../components/shared/CustomerCombobox";
 import PortCombobox from "../../components/shared/PortCombobox";
 import CountryCombobox from "../../components/shared/CountryCombobox";
 import { IconPencil, IconClose } from "../../components/primitives/Icon";
+import useChargeCodes from "../../hooks/useChargeCodes";
+import { chargeOptions } from "../../utils/chargeCodes";
 
 // ─── Charge Defaults (mockup: https://claude.ai/artifact/15DeP2Lcx9qmQbyQAUEwWd) ───────────────
 // Predefined BUY/SELL cost lines a Trade Manager wants to appear automatically on a matching
@@ -21,7 +23,8 @@ import { IconPencil, IconClose } from "../../components/primitives/Icon";
 // Same fixed vocabulary CostLineForm's own Charge Code dropdown already uses (ShipmentDetailPage.jsx)
 // — duplicated rather than imported, same small-shared-constant precedent as routes/charge-default-setups.js's
 // own copy, so a change here can never accidentally affect the unrelated Cost Entry modal.
-const CHARGE_CODES = ["Ocean Freight", "Origin THC", "Destination THC", "B/L Fee", "Customs", "Inland", "Haulage", "Other"];
+// K1 (2026-12-09): the charges come from the Charge Codes list (useChargeCodes); the server checks each line against it.
+const FIRST_CHARGE = "Ocean Freight";
 const CURRENCIES = ["USD", "EUR", "GBP", "CNY", "SGD", "JPY", "AED", "CHF"];
 const MOVEMENT_OPTIONS = [{ value: "", label: "Any" }, { value: "FCL", label: "FCL" }, { value: "LCL", label: "LCL" }];
 
@@ -100,6 +103,7 @@ const ChargeDefaultSetupForm = ({ init = {}, regions, onSave, onCancel }) => {
   const setDestLocation = v => { setDestLocationRaw(v); if (v) { setDestRegionRaw(""); setDestCountryRaw(null); } };
 
   const [lines, setLines] = useState((init.lines || []).map(l => ({ ...l, amount: String(l.amount) })));
+  const { rows: chargeRows } = useChargeCodes();
   const [error, setError] = useState("");
   const [confirmNoPrincipal, setConfirmNoPrincipal] = useState(false);
   const [chargesOpen, setChargesOpen] = useState(false);
@@ -107,7 +111,7 @@ const ChargeDefaultSetupForm = ({ init = {}, regions, onSave, onCancel }) => {
 
   const updateLine = (idx, patch) => setLines(ls => ls.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   const removeLine = idx => setLines(ls => ls.filter((_, i) => i !== idx));
-  const addLine = type => setLines(ls => [...ls, { type, chargeCode: CHARGE_CODES[0], description: "", currency: "USD", amount: "" }]);
+  const addLine = type => setLines(ls => [...ls, { type, chargeCode: FIRST_CHARGE, description: "", currency: "USD", amount: "" }]);
 
   const originCount = [originRegion, originCountry?.iso2, originLocation?.unlocode].filter(Boolean).length;
   const destCount   = [destRegion, destCountry?.iso2, destLocation?.unlocode].filter(Boolean).length;
@@ -180,7 +184,7 @@ const ChargeDefaultSetupForm = ({ init = {}, regions, onSave, onCancel }) => {
           {lines.map((l, i) => l.type !== "SELL" ? null : (
             <div key={i} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.6fr 90px 110px auto", gap: 8, alignItems: "end" }}>
               <Sel label="Charge code" value={l.chargeCode} onChange={v => updateLine(i, { chargeCode: v })}
-                options={CHARGE_CODES.map(c => ({ value: c, label: c }))} />
+                options={chargeOptions(chargeRows, l.type, l.chargeCode)} />
               <Inp label="Description" value={l.description} onChange={v => updateLine(i, { description: v })} placeholder="Optional" />
               <Sel label="Currency" value={l.currency} onChange={v => updateLine(i, { currency: v })} options={CURRENCIES.map(c => ({ value: c, label: c }))} />
               <Inp label="Amount" value={l.amount} onChange={v => updateLine(i, { amount: v })} type="number" placeholder="0.00" />
@@ -199,7 +203,7 @@ const ChargeDefaultSetupForm = ({ init = {}, regions, onSave, onCancel }) => {
           {lines.map((l, i) => l.type !== "BUY" ? null : (
             <div key={i} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.6fr 90px 110px auto", gap: 8, alignItems: "end" }}>
               <Sel label="Charge code" value={l.chargeCode} onChange={v => updateLine(i, { chargeCode: v })}
-                options={CHARGE_CODES.map(c => ({ value: c, label: c }))} />
+                options={chargeOptions(chargeRows, l.type, l.chargeCode)} />
               <Inp label="Description" value={l.description} onChange={v => updateLine(i, { description: v })} placeholder="Optional" />
               <Sel label="Currency" value={l.currency} onChange={v => updateLine(i, { currency: v })} options={CURRENCIES.map(c => ({ value: c, label: c }))} />
               <Inp label="Amount" value={l.amount} onChange={v => updateLine(i, { amount: v })} type="number" placeholder="0.00" />

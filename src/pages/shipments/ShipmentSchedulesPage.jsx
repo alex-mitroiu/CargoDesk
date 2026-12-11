@@ -1,7 +1,7 @@
 import { lineChain } from "../../utils/routingLines";
 import { CheckMark } from "../../components/shared/ShipmentCheck";
 import useCommodityLabel from "../../hooks/useCommodityLabel";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAuth } from "../../AuthContext";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -27,7 +27,7 @@ import { HZ, HZ_MONO, HZ_BODY, HZ_LEGACY_THEME, useHorizonFonts } from "./shipme
 import { SpotOfferCard, AddSpotOfferModal, useShipmentSpotOffer, equipmentOfContainers, removeSpotOffer } from "../../components/shared/SpotOffers";
 import usePorts from "./schedules/usePorts";
 import { PillNav, RouteHero, EmptyRouteHero, RouteRail, RouteCard, ContractCard, SailingCard, CarrierOfficeTile,
-  sectionLabelStyle, pillBtnStyle, ctaStyle } from "./schedules/SchedulesParts";
+  sectionLabelStyle, pillBtnStyle, ctaStyle, ContractRemovedBanner } from "./schedules/SchedulesParts";
 
 // ─── Shipment Schedules Page ──────────────────────────────────────────────
 // Dedicated sub-page for carrier schedule/booking management, promoted out
@@ -106,6 +106,10 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
   const [pickerOpen,    setPickerOpen]    = useState(false);
   const [confirmSailing, setConfirmSailing] = useState(null); // pending replacement
   const [contractModalOpen, setContractModalOpen] = useState(false);
+  // Where Change contract opens: null = as usual; the "contract came off" banner opens the contract search or the SPOT form.
+  const [contractModalStart, setContractModalStart] = useState(null);
+  // Why Save route takes the contract off (validation phase 2b): sent as contractRemovedWhy, shown on the banner.
+  const dropWhyRef = useRef("");
   const [pendingMatches, setPendingMatches] = useState(null);
   const [histOpen, setHistOpen] = useState(false);
   // True only while the sailing picker was auto-opened right after a contract was just
@@ -527,6 +531,7 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
               + ` (${booking.status === "Pending" ? "sent, awaiting the carrier's answer" : "confirmed"}). The contract can't come off while the carrier`
               + " has the booking: ask the carrier to amend it first (Booking & Review), or put the route back.");
           } else {
+            dropWhyRef.current = why;
             dropContract = `${ref} comes off this shipment when you save: ${why}.`
               + (shipment.allocationId ? ` Its space configuration ${shipment.allocationId} goes with it.` : "")
               + " Add a contract that fits once the route is saved.";
@@ -569,7 +574,8 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
     if (dropContract) {
       const fresh = await api.shipments.get(shipment.id);
       await api.shipments.update(shipment.id, { ...fresh, contractType: "Pending", contractId: "", contractRef: "", contractRoutingId: "",
-        allocationId: "", spaceSkipReason: "", spaceOverageReason: "", spaceSelection: "", steeringReason: "" });
+        allocationId: "", spaceSkipReason: "", spaceOverageReason: "", spaceSelection: "", steeringReason: "",
+        contractRemovedWhy: { reason: "route", detail: dropWhyRef.current } });
     }
 
     // Schedule reconciliation: a freshly staged pick replaces whatever schedule row(s) exist;
@@ -754,6 +760,12 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
       <div style={{ position: "relative", zIndex: 1, display: "flex", flexDirection: "column", gap: 20 }}>
         <PillNav />
 
+        {shipment.contractType === "Pending" && (
+          <ContractRemovedBanner removed={shipment.contractRemoved} canEdit={canEditExportSide && !isShipmentLocked(shipment)} isDirty={isDirty}
+            onPick={() => { setContractModalStart({ type: "Central", step: "contract" }); setContractModalOpen(true); }}
+            onSpot={() => { setContractModalStart({ type: "SPOT", step: "type" }); setContractModalOpen(true); }} />
+        )}
+
         {routeLegs.length ? <RouteHero legs={legsNow} ports={ports} schedule={schedForCard} /> : <EmptyRouteHero shipment={shipment} ports={ports} />}
 
         {/* The route's problems under today's rules (ports, carrier, ETA, the legs meeting…), on the route card (phase 4). */}
@@ -936,10 +948,10 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
       {contractModalOpen && (
         <ContractAssignModal
           shipment={shipment} legs={draftLegs} pol={pol} pod={pod} shipmentTEU={shipmentTEU} containers={containers} onUpdate={onUpdate}
-          loopCode={deriveLoopCode(draftSailing || scheduleList[0])}
-          onClose={() => setContractModalOpen(false)}
+          loopCode={deriveLoopCode(draftSailing || scheduleList[0])} start={contractModalStart}
+          onClose={() => { setContractModalOpen(false); setContractModalStart(null); }}
           onDone={async ({ isCentral, contractPicked, carrierCode, matchedRoute }) => {
-            setContractModalOpen(false);
+            setContractModalOpen(false); setContractModalStart(null);
             // Real bug found on a live shipment (SHP-Y9E98X): changing the contract to a
             // different carrier while a schedule was already assigned used to leave the old
             // SEA leg(s)/shipment_schedules row silently in place — Route Legs kept showing

@@ -269,6 +269,17 @@ module.exports = function ediRoutes(app, ctx) {
     // An open escalation follows the carrier (lib/booking-escalations.js): a booked-as-instructed
     // confirmation resolves it, so does the original carrier confirming after all.
     await ctx.bookingEscalations?.onCarrierState(shipment.id, row).catch(e => console.error("Booking escalation hook:", e.message));
+    // A split part being put back waits for the carrier (C1, lib/shipment-split.js): the amendment confirmed, the part's booking cancelled.
+    await ctx.shipmentSplit?.onCarrierState(shipment.id, row).catch(e => console.error("Put back hook:", e.message));
+    // The shipment's recipients are e-mailed when the export office has it on (C2, lib/booking-notices.js). Not awaited: the
+    // carrier's message is applied whatever happens to the mail, and the BC01 takes a PDF render.
+    if (ctx.bookingNotices) {
+      let changes = [];
+      try { changes = row.changed_fields ? JSON.parse(row.changed_fields) : []; } catch { changes = []; }
+      const event = ctx.bookingNotices.eventOf({ before: booking.status, after: status, next, changed, changes, partial: updated.partial });
+      if (event) ctx.bookingNotices.onCarrierAnswer({ shipmentId: shipment.id, bookingId: booking.id, ediMessageId: inId, event,
+        feedback: feedbacks.map(f => f.message).join(" ") }).catch(e => console.error("Booking notice:", e.message));
+    }
     return { changed: true, booking: updated, message };
   }
   ctx.applyCarrierState = applyCarrierState;
@@ -358,6 +369,9 @@ module.exports = function ediRoutes(app, ctx) {
     const updated = mapCarrierBooking(row);
     broadcast(shipment.id, { type: "booking_status_changed", booking: updated });
     await ctx.bookingEscalations?.onCarrierState(shipment.id, row).catch(e => console.error("Booking escalation hook:", e.message));
+    // C2's seventh answer, opt-in: the shipment's addresses hear of the change when the export office ticked it. Not awaited.
+    ctx.bookingNotices?.onCarrierAnswer({ shipmentId: shipment.id, bookingId: booking.id, ediMessageId: inId, event: "changed_after_confirming",
+      feedback: feedbacks.map(f => f.message).join(" "), diff }).catch(e => console.error("Booking notice:", e.message));
     if (counted.length) {
       const said = feedbacks.map(f => `“${f.message}”`).join(" ");
       await openCarrierTask(booking.id, TASK.changed, `${booking.id}/${inId}`, { shipmentId: shipment.id,
@@ -1464,63 +1478,74 @@ module.exports = function ediRoutes(app, ctx) {
     if (!shipment) return err(res, "Shipment not found", 404);
     if (await blockIfWrongSide(req, res, shipment, 'export')) return;
     const [booking] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    // A part being put back (C1): the put-back sends what the carrier gets, and the part's booking is about to go.
+    const putBack = await ctx.shipmentSplit?.openPutBackOf(shipment.id);
+    if (putBack) return res.status(409).json({ code: "PUT_BACK_OPEN", error: `${putBack.part_id} is being put back into ${putBack.into_id}: the carrier is told by that, wait until it is done` });
+    const r = await sendBookingUpdate(shipment, booking, { body: req.body || {}, user: req.user });
+    res.status(r.status).json(r.body);
+  });
+
+  // Sends the booking as the shipment is now (the route above, and putting a split part back, C1 §8.67): a DCSA update while
+  // the request is open, an amendment once confirmed. → { status, body }: the route's answer ({ sent, booking } or { error }).
+  async function sendBookingUpdate(shipment, booking, { body = {}, user = null } = {}) {
+    const req = { body, user };
     if (!booking || !booking.carrier_booking_request_reference)
-      return err(res, "This booking wasn't sent through a carrier integration, so there's nothing to update at the carrier", 409);
+      return { status: 409, body: { error: "This booking wasn't sent through a carrier integration, so there's nothing to update at the carrier" } };
     if (!["Pending", "Confirmed"].includes(booking.status))
-      return err(res, `A ${booking.status.toLowerCase()} booking can't be updated — send a new booking request instead`, 409);
+      return { status: 409, body: { error: `A ${booking.status.toLowerCase()} booking can't be updated — send a new booking request instead` } };
     if (booking.carrier_code !== shipment.carrier_code)
-      return err(res, `The shipment's carrier is now ${shipment.carrier_code}, not ${booking.carrier_code} — send a new booking request instead`, 409);
+      return { status: 409, body: { error: `The shipment's carrier is now ${shipment.carrier_code}, not ${booking.carrier_code} — send a new booking request instead` } };
     // DCSA's state diagram (checked 2026-12-01): a COMPLETED booking is closed (UC12: its B/L was surrendered for delivery; the
     // PUT's precondition doesn't list it); once we asked to cancel (UC13) only the carrier acts (UC14); and an amendment through
     // the booking (UC7) can touch the transport document only while it is DRAFT, ISSUED or PENDING_SURRENDER_FOR_AMENDMENT
     // (the diagram's note *).
     const stateNow = (() => { try { return booking.carrier_state ? JSON.parse(booking.carrier_state) : {}; } catch { return {}; } })();
     if (stateNow.bookingStatus === "COMPLETED")
-      return err(res, `${booking.carrier_code} has completed this booking (its B/L was surrendered for delivery): it can't be updated any more`, 409);
+      return { status: 409, body: { error: `${booking.carrier_code} has completed this booking (its B/L was surrendered for delivery): it can't be updated any more` } };
     if (booking.last_response_status === "cancellation_requested" || stateNow.bookingCancellationStatus === "CANCELLATION_RECEIVED")
-      return err(res, `You asked ${booking.carrier_code} to cancel this booking: wait for its answer before sending an update`, 409);
+      return { status: 409, body: { error: `You asked ${booking.carrier_code} to cancel this booking: wait for its answer before sending an update` } };
     if (booking.status === "Confirmed") {
       const [td] = await query("SELECT status FROM transport_documents WHERE shipment_id=$1 AND role='MASTER' ORDER BY created_at DESC LIMIT 1", [shipment.id]);
       if (td && !AMENDABLE_TD.includes(td.status))
-        return err(res, `The carrier's Master B/L is ${String(td.status).toLowerCase().replace(/_/g, " ")}: DCSA allows an amendment through the booking only while the B/L is a draft, issued, or waiting to be surrendered for amendment`, 409);
+        return { status: 409, body: { error: `The carrier's Master B/L is ${String(td.status).toLowerCase().replace(/_/g, " ")}: DCSA allows an amendment through the booking only while the B/L is a draft, issued, or waiting to be surrendered for amendment` } };
     }
     const integ = await carrierIntegrationFor(booking.carrier_code, "booking");
-    if (!integ?.adapter.updateBooking) return err(res, `No active booking integration for ${booking.carrier_code}`, 409);
+    if (!integ?.adapter.updateBooking) return { status: 409, body: { error: `No active booking integration for ${booking.carrier_code}` } };
     // Only when the carrier would receive something new (story TKT-CDKTEN, the user's point 3 of 2026-12-01): the same check as
     // "Changed since sent". Two cases send it unchanged on purpose: the carrier asked for an update or amendment (sending the
     // booking answers it, L2), or the carrier changed the booking (asking it to amend back to what was requested, A vs B).
     const unchanged = await bookingDrift(shipment, booking).catch(() => null);
     if (unchanged && !unchanged.areas.length && !(await unchangedSendAllowed(shipment, booking, stateNow)))
-      return res.status(409).json({ code: "NOTHING_CHANGED", sentAt: unchanged.sentAt,
-        error: `Nothing ${integ.adapter.carrierName || booking.carrier_code} receives has changed since it was sent (${String(unchanged.sentAt || "").slice(0, 16).replace("T", " ")} UTC): there's nothing to update` });
+      return { status: 409, body: { code: "NOTHING_CHANGED", sentAt: unchanged.sentAt,
+        error: `Nothing ${integ.adapter.carrierName || booking.carrier_code} receives has changed since it was sent (${String(unchanged.sentAt || "").slice(0, 16).replace("T", " ")} UTC): there's nothing to update` } };
 
     const requestPayload = await bookingRequestPayload(shipment, req.body);
     const extras = await dcsaBookingExtras(shipment);
     const docConflict = requestOptions.documentTypeConflict(shipment.booking_request_options, shipment.master_bl_release_type);
-    if (docConflict) return err(res, `Can't send the update: ${docConflict}`, 400);
-    if (extras.dgMissing.length) return err(res, `Can't send the update: the carrier needs the dangerous goods declared — add ${extras.dgMissing.join("; ")}`, 400);
-    if (extras.equipmentMissing.length) return err(res, `Can't send the update: DCSA needs it for the equipment — ${extras.equipmentMissing.join("; ")}`, 400);
-    if (extras.doorMissing.length) return err(res, `Can't send the update: the carrier needs to know where to go and whom to call — ${extras.doorMissing.join("; ")}`, 400);
+    if (docConflict) return { status: 400, body: { error: `Can't send the update: ${docConflict}` } };
+    if (extras.dgMissing.length) return { status: 400, body: { error: `Can't send the update: the carrier needs the dangerous goods declared — add ${extras.dgMissing.join("; ")}` } };
+    if (extras.equipmentMissing.length) return { status: 400, body: { error: `Can't send the update: DCSA needs it for the equipment — ${extras.equipmentMissing.join("; ")}` } };
+    if (extras.doorMissing.length) return { status: 400, body: { error: `Can't send the update: the carrier needs to know where to go and whom to call — ${extras.doorMissing.join("; ")}` } };
     const dcsaPayload = integ.adapter.buildBookingRequest(shipment, { ...requestPayload, ...extras });
     // A connector with its own carrier API checks and maps first (the CarrierBooking API Hub).
     let hub = null;
     if (integ.adapter.prepareBooking) {
       const input = await hubInputFor(shipment, integ.adapter, requestPayload);
       const prepared = await integ.adapter.prepareBooking(integ.config, dcsaPayload, input);
-      if (!prepared.ok) return err(res, `Can't send the update to ${integ.adapter.carrierName || booking.carrier_code}: ${prepared.problems.join("; ")}`, 400);
+      if (!prepared.ok) return { status: 400, body: { error: `Can't send the update to ${integ.adapter.carrierName || booking.carrier_code}: ${prepared.problems.join("; ")}` } };
       hub = { input, prepared };
     }
     const result = await integ.adapter.updateBooking(integ.config, carrierRefOf(booking), dcsaPayload, hub || undefined);
-    if (!result.ok && result.invalid) return err(res, `Can't send the update: ${result.error.replace(/^Not sent: /, "")}`, 400);
+    if (!result.ok && result.invalid) return { status: 400, body: { error: `Can't send the update: ${result.error.replace(/^Not sent: /, "")}` } };
     const connUpd = { integ, carrierCode: booking.carrier_code, operation: booking.status === "Confirmed" ? "booking-amendment" : "booking-update", area: "booking",
       shipmentId: shipment.id, bookingId: booking.id, user: req.user?.name || req.user?.email || "" };
     if (!result.ok) {
       // Kept under a reference (story TKT-CDKTEN); the user is told what didn't work, and who can fix it.
       const connectionError = await ctx.carrierConnections.failed({ ...connUpd, result,
         request: result.carrierPayload ? `${result.carrierPayload.method || "PUT"} ${result.carrierPayload.path || ""}` : `PUT booking ${carrierRefOf(booking)}` });
-      return res.status(502).json({ connectionError, error: connectionError
+      return { status: 502, body: { connectionError, error: connectionError
         ? `${connectionError.title}${connectionError.words ? ` (${connectionError.words})` : ""}. ${connectionError.fix} Reference ${connectionError.ref}.`
-        : `${booking.carrier_code} did not accept the update (${result.error}). Nothing was changed — try again.` });
+        : `${booking.carrier_code} did not accept the update (${result.error}). Nothing was changed — try again.` } };
     }
     await ctx.carrierConnections.worked(connUpd);
     const amendment = booking.status === "Confirmed";
@@ -1546,8 +1571,9 @@ module.exports = function ediRoutes(app, ctx) {
     const [row] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
     const mapped = mapCarrierBooking(row);
     broadcast(shipment.id, { type: "booking_status_changed", booking: mapped });
-    ok(res, { sent, booking: mapped });
-  });
+    return { status: 200, body: { sent, booking: mapped } };
+  }
+  ctx.sendBookingUpdate = sendBookingUpdate;
 
   // ─── Changed since sent (the gap review's L3, TKT-KZ33D6, 2026-11-24) ─────────────────────────────────────────────────
   // The DCSA booking request as it would be built now, against the one the carrier holds: the latest request, update or

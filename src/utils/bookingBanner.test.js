@@ -74,7 +74,10 @@ describe("bookingBanner", () => {
       partial: { lines: [{ code: "45G1", asked: 3, confirmed: 2 }], asked: 3, confirmed: 2, confirmedTeu: 4 } });
     expect(b.tone).toBe("act");
     expect(b.title).toBe("MAEU confirmed 2 of the 3 × 45G1 you asked for.");
-    expect(b.text).toBe("Space counts only what MAEU confirmed (4 TEU). Ask MAEU to amend, or take a container off the shipment and book it separately.");
+    expect(b.text).toBe("Space counts only what MAEU confirmed (4 TEU). Book the other 1 on a part of their own, on the next sailing, or ask MAEU to amend.");
+    // C1: "Book the other N separately" opens the split with N containers.
+    expect(b.cta).toBe("split");
+    expect(b.splitCount).toBe(1);
   });
   // Story TKT-CDKTEN (2026-12-01, mockup da469eb5 screens 1 and 3).
   it("a completed booking (UC12) says so, and nothing else", () => {

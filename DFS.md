@@ -220,7 +220,11 @@ ARCHITECTURE.md §8 (cross-referenced per domain).
 an `opportunity` (lead-tracking, pre-pricing) that converts into a `quote` (priced, customer-facing).
 **Key functions**: track a lead through New → Qualified → Converted (to Quote)/Lost; create a quote
 against a matched contract or spot rate; Draft → Sent → Accepted/Declined/Expired lifecycle;
-convert an accepted quote into a real shipment, carrying parties, containers, and cost lines across.
+convert an accepted quote into a real shipment, carrying parties, containers, and cost lines across. The shipment's rules
+hold here too (validation phase 2b, ARCHITECTURE.md §8.64): the conversion dialog shows what the quote gives and asks only
+for what a shipment still needs (the consignee, Incoterm, commodity, carrier, or an office the office rule can't pick); the
+principal follows the Incoterm when the quote names none. What is filled in goes on the shipment only: the quote stays as
+the customer accepted it, and the shipment's History lists what was filled in at conversion.
 A quote can be **bought on a carrier's spot offer** (§5.13): the quote then takes the offer's carrier
 and reference, shows buy / sell / margin, applies the customer's margin rule, and flags a margin under
 the rule's minimum. The quote and opportunity lists are filterable the way the Shipments list is: an Excel-style checklist
@@ -300,14 +304,46 @@ order or the dates, saying what is wrong and what the order should be. Routes st
 they are until they are next saved. A change the table refuses is explained in the page's dialog, and the row keeps
 what it had. When the route no longer fits the shipment's contract (other ports, another carrier, haulage the contract
 doesn't offer), saving says so in the same dialog and, once confirmed, takes the contract off; the shipment then asks
-for a contract that fits. Not while the carrier has the booking (sent or confirmed) on that contract: then the route
+for a contract that fits: a banner on Contracts & Schedules says why the contract came off (the route, the cargo date, a
+rebooking with another carrier), who saved it and when, for everyone who opens the shipment, with "Pick a contract that
+fits" (straight to the contract search) and "Make it SPOT". It goes when a contract is picked or the type is set to SPOT
+or Customer Own (validation phase 2b, ARCHITECTURE.md §8.64). Not while the carrier has the booking (sent or confirmed) on that contract: then the route
 can't be saved until the booking is amended with the carrier.
+**Splitting a shipment**: some of a shipment's containers can become a part of their own (ARCHITECTURE.md §8.67): a new
+shipment, linked to the order's first one and numbered ("Part 2 of SHP-…"), with its own booking, sailing and documents,
+since a carrier booking and a B/L each cover one sailing. The part copies the parties, offices, Incoterm, payment terms,
+commodity, contract and space configuration, the route and the ordered services, and sails on the same sailing, the
+carrier's next one, or one picked later; never the documents, the booking, the Shipping Instructions, VGM, customs filings
+or messages. The contract's charges are worked out again on both; lines entered by hand stay on the original. A container
+already picked up, or whose VGM went to the carrier, stays, and none moves once the Shipping Instructions or the House B/L
+are out. The original's booking then shows it changed since sent (an update, or an amendment once confirmed). When a
+carrier confirms fewer containers than asked, Carrier Booking offers to book the rest the same way. Every part links to
+the others from the shipment header, and the Shipments list shows "1 of 2". A part can be put back into the order's
+first shipment while its containers can still move: the carrier is told first (the first shipment's booking updated, or
+amended once confirmed), the part's booking is cancelled once the carrier confirms, and the part becomes Cancelled, "Put
+back into SHP-…". If the carrier declines, nothing moves and both bookings stand.
+**Copying a shipment**: a repeat order starts from an earlier shipment (ARCHITECTURE.md §8.69), from the Copy icon in the
+shipment header or "Copy…" in the Shipments list, one to ten copies at once, each a new shipment with its own number. A copy
+always takes what every shipment needs (the parties, the route and carrier without vessel or dates, the Incoterm and commodity,
+the offices and the contract) and, when ticked, the containers without numbers, seals or weights (the cargo description, HS
+codes and packages stay) and the services as Requested. Never the dates, the sailing, the booking, B/L numbers, documents, the
+space configuration or what happened to the original; the contract's charges come in again, charges entered by hand don't.
+A completed shipment can be copied. The copy opens on Contracts & Schedules to pick its sailing.
+**E-mails when the carrier answers a booking**: an office can e-mail the carrier's answers on its export shipments
+(ARCHITECTURE.md §8.68). It is off for every office until an admin switches it on in Organization → Offices → Email Settings and picks
+the answers that send one: confirmed, confirmed with changes, rejected or declined, asks for an update, cancellation
+confirmed, partly confirmed, and, only if the office opts in, the carrier changing a booking it had confirmed (a roll,
+another vessel or new dates). The addresses are typed on each shipment (Carrier Booking → Details, "Told when the carrier
+answers"); a shipment with none sends nothing. The e-mail goes from the export office's mail account, with a copy to whoever
+sent the booking request, says what the carrier answered (the changes, or its reason) with the vessel, dates and parties, and
+on a confirmation carries the Booking Confirmation (BC01), generated then and saved on the shipment's documents. Each carrier
+message is e-mailed once; the fold lists the last few sent and any that failed.
 **Managing offices**: every shipment has an Export (EMO) and an Import (IMO) managing office. On a new
 shipment they fill themselves from the ports: the export office at the port of loading (the import office at the
 port of discharge), otherwise the one in that port's country; the user's own office only breaks a tie, and with
 several or none the user chooses. An office the user picks is never replaced; an existing shipment changes office
 only by hand (Reassign Office). The same rule fills a side left empty when a shipment is created through the API
-or converted from a quote (ARCHITECTURE.md §8.46). When the creator's own office is neither managing office, it
+or converted from a quote (ARCHITECTURE.md §8.46); a side it can't fill on a quote is asked for in the conversion dialog. When the creator's own office is neither managing office, it
 becomes the shipment's controlling office, so the creator keeps seeing the shipment they created.
 **The principal**: the customer the shipment is billed to. The Incoterm decides it while nobody has chosen one: under a
 C or D term (CFR, CIF, CPT, CIP, DAP, DPU, DDP) the seller pays the main carriage, so the shipper is the principal;
@@ -574,7 +610,7 @@ zero-rated, reverse-charged and exempt amounts shown separately.
 trade_manager also maintains GL account mappings; FX Revaluation and VAT Liability need admin or
 finance access; the GL Export page is shown to admin, operator or finance access; the Statements
 page is shown to every role.
-**Primary data**: `shipment_documents`, `shipment_cost_lines`, `customer_statements`,
+**Primary data**: `shipment_documents`, `shipment_cost_lines`, `charge_codes`, `customer_statements`,
 `customer_statement_lines`, `gl_account_mappings`, `gl_export_batches`; tax numbers on `branches`
 and `customer_identifiers`.
 **Business rules**: an invoice or credit note counts as *issued* if it was confirmed, or voided by
@@ -600,6 +636,15 @@ once listed here (statement scope, statements in the GL / VAT / FX figures and r
 statements and in GL export, GL-export atomicity, reverse-charge self-assessment) were closed under
 Epic TKT-XV4UHD on 2026-09-30; issued invoices can no longer be deleted or un-voided. See
 ARCHITECTURE.md §8.28, §8.29, §11 M15.
+**One list of charges** (§8.70, 2026-12-09): every cost and charge line takes its name from the Charge Codes list (Master
+Data → Finance), which admins and trade managers keep: a code, a name, whether it is for buy lines, sell lines or both, a
+group, and the other names it goes by (the carriers' codes, so a carrier's OF or THC-O on an invoice or a spot offer lands under
+the right name; a code the list doesn't know lands as Other and Freight Audit warns). A person picks a name; typing another
+name for it (OFR) is refused with the name to use. A line named before the list existed, or with a name taken off it since,
+is flagged where it is shown (Cost Entry for buy lines, Invoice Entry for sell lines) and in the shipment's check: until
+someone picks a name from the list on that line, it can't be posted, invoiced, adjusted, put on a statement, reversed or
+sent to the GL. Correcting it changes only the name, posted and invoiced lines too; History keeps the old name and an issued
+invoice stays as it was. The Charge Codes page lists every such name with its lines and shipments.
 
 ### 5.12 Carrier Booking — DCSA, Escalations & the Carrier's Changes (P1 / P3)
 **Purpose**: get every booking to the carrier in the industry standard, and keep it moving when the
@@ -884,7 +929,7 @@ PDF Render (P9a) is stateless and owns no data store.
 
 D1 also holds master-data registries that are deliberately *not* mirrored into D3: `loop_codes`
 and `loop_code_ports` (carrier service loops and their directional rotations), `hs_codes`
-(curated HS-6 classification codes) and the carrier profiles (`carrier_offices`, `carrier_office_coverage`,
+(curated HS-6 classification codes), `charge_codes` (the Charge Codes list, §5.11) and the carrier profiles (`carrier_offices`, `carrier_office_coverage`,
 `carrier_account_numbers`: company-specific settings, like Carrier Integrations).
 
 ## 8. Glossary

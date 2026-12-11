@@ -11,7 +11,9 @@ import { SHIPMENT_SECTIONS } from "../../shipmentSections";
 // through (the user's rule, 2026-12-04). Drawn in Trade Horizon Next (the user's rule, 2026-11-18).
 
 // The server names the page by its sidebar label (lib/validation/shipment.js PAGE) → the app's page key.
-export const pageKeyOf = label => SHIPMENT_SECTIONS.find(s => s.label === label)?.pageKey || null;
+// Cost Entry and Invoice Entry (K1's charges off the list) are Accounting's pages, which aren't in SHIPMENT_SECTIONS.
+const OTHER_PAGES = { "Cost Entry": "shipment-accounting-costs", "Invoice Entry": "shipment-accounting-invoices" };
+export const pageKeyOf = label => SHIPMENT_SECTIONS.find(s => s.label === label)?.pageKey || OTHER_PAGES[label] || null;
 
 export const problemsFor = (check, fields) => (check?.problems || []).filter(p => fields.includes(p.field));
 

@@ -70,7 +70,7 @@ async function login() {
 
 const SAMPLE_HTML = `<html><body><h1>Invoice (test fixture)</h1></body></html>`;
 
-async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
+async function addSellLine(shipmentId, token, amount, chargeCode = "Ocean Freight") {
   const res = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, {
     type: "SELL", chargeCode, currency: "USD", amount, exchangeRate: 1,
   }, token);
@@ -170,7 +170,7 @@ async function confirmDoc(shipmentId, docId, token) {
     }, token);
     const shipmentId = ship.body.id;
     cleanup.shipments.push(shipmentId);
-    const line1 = await addSellLine(shipmentId, token, 500, "OFR");
+    const line1 = await addSellLine(shipmentId, token, 500, "Ocean Freight");
     const doc1 = await generateInvoiceDoc(shipmentId, token, [line1.id]);
     await confirmDoc(shipmentId, doc1.id, token);
 
@@ -253,7 +253,7 @@ async function confirmDoc(shipmentId, docId, token) {
     await request("POST", `/api/shipments/${shipStmt.body.id}/milestones/init`, {}, token);
     const msStmt = await request("GET", `/api/shipments/${shipStmt.body.id}/milestones`, null, token);
     await request("PUT", `/api/shipments/${shipStmt.body.id}/milestones/${msStmt.body.find(m => m.milestoneKey === "delivered").id}`, { completedAt: twelveDaysAgo }, token);
-    const stmtLine = await addSellLine(shipStmt.body.id, token, 650, "OFR");
+    const stmtLine = await addSellLine(shipStmt.body.id, token, 650, "Ocean Freight");
     const stmt = await request("POST", "/api/customer-statements/generate", { customerId: custMissing.body.id, dateFrom: "2020-01-01", dateTo: "2030-12-31",
       costLineIds: [stmtLine.id], html: SAMPLE_HTML, filename: "collections-stmt.html" }, token);
     const stmtConfirm = await request("POST", `/api/customer-statements/${stmt.body.id}/confirm`, {}, token);
@@ -275,7 +275,7 @@ async function confirmDoc(shipmentId, docId, token) {
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
     cleanup.shipments.push(shipPaid.body.id);
-    const linePaid = await addSellLine(shipPaid.body.id, token, 800, "OFR");
+    const linePaid = await addSellLine(shipPaid.body.id, token, 800, "Ocean Freight");
     const docPaid = await generateInvoiceDoc(shipPaid.body.id, token, [linePaid.id]);
     await confirmDoc(shipPaid.body.id, docPaid.id, token);
     await request("POST", `/api/shipments/${shipPaid.body.id}/documents/${docPaid.id}/mark-paid`, { paidAt: "2026-08-24", paidAmount: 800 }, token);
@@ -292,7 +292,7 @@ async function confirmDoc(shipmentId, docId, token) {
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
     cleanup.shipments.push(shipCancel.body.id);
-    const lineCancel = await addSellLine(shipCancel.body.id, token, 300, "OFR");
+    const lineCancel = await addSellLine(shipCancel.body.id, token, 300, "Ocean Freight");
     const docCancel = await generateInvoiceDoc(shipCancel.body.id, token, [lineCancel.id]);
     await confirmDoc(shipCancel.body.id, docCancel.id, token);
     const reverseRes = await request("POST", `/api/shipments/${shipCancel.body.id}/documents/${docCancel.id}/reverse`, { reason: "test" }, token);
@@ -310,9 +310,9 @@ async function confirmDoc(shipmentId, docId, token) {
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
     cleanup.shipments.push(shipTwo.body.id);
-    const docFirst = await generateInvoiceDoc(shipTwo.body.id, token, [(await addSellLine(shipTwo.body.id, token, 400, "OFR")).id]);
+    const docFirst = await generateInvoiceDoc(shipTwo.body.id, token, [(await addSellLine(shipTwo.body.id, token, 400, "Ocean Freight")).id]);
     await confirmDoc(shipTwo.body.id, docFirst.id, token);
-    const docSecond = await generateInvoiceDoc(shipTwo.body.id, token, [(await addSellLine(shipTwo.body.id, token, 120, "OFR")).id]);
+    const docSecond = await generateInvoiceDoc(shipTwo.body.id, token, [(await addSellLine(shipTwo.body.id, token, 120, "Ocean Freight")).id]);
     await confirmDoc(shipTwo.body.id, docSecond.id, token);
     const reportTwo = await request("GET", "/api/reports/invoice-collections", null, token);
     const twoRows = reportTwo.body.filter(r => r.shipmentId === shipTwo.body.id);

@@ -339,10 +339,15 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const holds = await billingHolds(rows.filter(r => r.type === "SELL").map(r => r.id));
     // Each line's office, issuer and billed party once the shipment is split (the office split, §8.52); null before.
     const splits = ctx.officeSplit ? await ctx.officeSplit.splitOfLineRows(rows) : new Map();
+    // K1: a name off the Charge Codes list is flagged on its line, with the name the list suggests (THC by the line's side).
+    const idx = ctx.chargeCodes ? await ctx.chargeCodes.index() : null;
+    const { isListed, suggestFor } = require("../lib/charge-codes");
     return rows.map(r => {
       const h = holds.get(r.id);
+      const off = idx && !isListed(idx, r.charge_code);
       return { ...mapCostLine(r), billedOn: h ? { kind: h.kind, id: h.id, docType: h.docType, status: h.status, label: h.label } : null,
-        split: splits.get(r.id) ?? null };
+        split: splits.get(r.id) ?? null,
+        ...(off ? { chargeOffList: true, chargeSuggest: suggestFor(idx, r.charge_code, { side: r.charge_side || "" }) } : {}) };
     });
   };
 
@@ -385,9 +390,13 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
   };
 
   app.post("/api/shipments/:id/cost-lines", shipmentWrite, async (req, res) => {
-    const { type, chargeCode, currency = 'USD', amount, exchangeRate = 1, vatRate = 0, vatTreatment = 'standard', notes = '', containerId = '', source: rawSource, paymentIndicator: rawPI } = req.body;
+    let { type, chargeCode, currency = 'USD', amount, exchangeRate = 1, vatRate = 0, vatTreatment = 'standard', notes = '', containerId = '', source: rawSource, paymentIndicator: rawPI } = req.body;
     if (!type || !chargeCode || amount == null) return err(res, "type, chargeCode, amount required");
     if (!['BUY','SELL'].includes(type)) return err(res, "type must be BUY or SELL");
+    // K1 answer 2 B: a name from the Charge Codes list; an alias or code is refused with the name to use.
+    const picked = ctx.chargeCodes ? await ctx.chargeCodes.checkTyped(chargeCode, { type }) : { ok: true, name: chargeCode };
+    if (!picked.ok) return res.status(400).json({ error: picked.error, code: "CHARGE_NOT_ON_LIST", ...(picked.suggest ? { suggest: picked.suggest } : {}) });
+    chargeCode = picked.name;
     const vatResolved = resolveVat(vatRate, vatTreatment);
     if (vatResolved.error) return err(res, vatResolved.error);
     if (await blockIfWrongSideForChargeCode(req, res, req.params.id, chargeCode)) return;
@@ -406,12 +415,19 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
   });
 
   app.put("/api/shipments/:shipmentId/cost-lines/:id", shipmentWrite, async (req, res) => {
-    const { type, chargeCode, currency = 'USD', amount, exchangeRate = 1, vatRate = 0, vatTreatment, notes = '', containerId = '', paymentIndicator: rawPI } = req.body;
+    let { type, chargeCode, currency = 'USD', amount, exchangeRate = 1, vatRate = 0, vatTreatment, notes = '', containerId = '', paymentIndicator: rawPI } = req.body;
     if (!type || !chargeCode || amount == null) return err(res, "type, chargeCode, amount required");
     if (!['BUY','SELL'].includes(type)) return err(res, "type must be BUY or SELL");
     const [existing] = await query("SELECT * FROM shipment_cost_lines WHERE id=$1 AND shipment_id=$2", [req.params.id, req.params.shipmentId]);
     if (!existing) return err(res, "Not found", 404);
     if (existing.status === 'posted') return err(res, "This line is posted and locked — add a new adjusting line instead of editing it", 409);
+    // The line's own name, kept, stays valid while it is on the list (retired too: a retired code takes no NEW lines).
+    const keepsName = String(chargeCode).trim().toLowerCase() === String(existing.charge_code || "").toLowerCase() && existing.type === type;
+    const pickedEdit = !ctx.chargeCodes ? { ok: true, name: chargeCode }
+      : keepsName && await ctx.chargeCodes.isListed(existing.charge_code) ? { ok: true, name: existing.charge_code }
+      : await ctx.chargeCodes.checkTyped(chargeCode, { type });
+    if (!pickedEdit.ok) return res.status(400).json({ error: pickedEdit.error, code: "CHARGE_NOT_ON_LIST", ...(pickedEdit.suggest ? { suggest: pickedEdit.suggest } : {}) });
+    chargeCode = pickedEdit.name;
     // An omitted vatTreatment keeps the line's current one, so a caller that predates the field
     // (or simply doesn't send it) can never silently reset a reverse-charged line to standard.
     const vatResolved = resolveVat(vatRate, vatTreatment ?? (existing.vat_treatment || 'standard'));
@@ -460,6 +476,19 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
 
   // ─── Accrual / posting state machine (TKT-83O41G) ──────────────────────────
   const postGate = requireRole(["admin", "operator"]);
+  // K1 (the Charge Codes list, lib/charge-codes.js, answer 1): a line whose name isn't on the list can't be posted, adjusted,
+  // invoiced or reversed until someone picks a name from the list (PUT …/cost-lines/:id/charge-code). → the refusal text or null.
+  const { needNames } = require("../lib/charge-codes");
+  const offListRefusal = async lines => {
+    if (!ctx.chargeCodes || !lines.length) return null;
+    const off = await ctx.chargeCodes.offList(lines);
+    return off.length ? needNames(off.map(l => l.charge_code)) : null;
+  };
+  const offListOfIds = async ids => {
+    const list = (Array.isArray(ids) ? ids : []).filter(Boolean);
+    if (!list.length) return null;
+    return offListRefusal(await query(`SELECT id, charge_code FROM shipment_cost_lines WHERE id IN (${list.map((_, i) => `$${i + 1}`).join(",")})`, list));
+  };
 
   app.patch("/api/shipments/:shipmentId/cost-lines/:id/actualize", shipmentWrite, async (req, res) => {
     const [existing] = await query("SELECT * FROM shipment_cost_lines WHERE id=$1 AND shipment_id=$2", [req.params.id, req.params.shipmentId]);
@@ -485,6 +514,8 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const [existing] = await query("SELECT * FROM shipment_cost_lines WHERE id=$1 AND shipment_id=$2", [req.params.id, req.params.shipmentId]);
     if (!existing) return err(res, "Not found", 404);
     if (existing.status === 'posted') return err(res, "Already posted", 409);
+    const offPost = await offListRefusal([existing]);
+    if (offPost) return res.status(409).json({ error: offPost, code: "CHARGE_NOT_ON_LIST" });
     if (await blockIfWrongSideForChargeCode(req, res, req.params.shipmentId, existing.charge_code)) return;
     const now = new Date().toISOString();
     const actor = req.user?.name || req.user?.email || "";
@@ -509,10 +540,11 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     // already-posted line, rather than 403ing the entire batch over one line.
     const [shipmentRowForBatch] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.shipmentId]);
     const myBatchSide = shipmentRowForBatch ? await officeSideOf(req.user, mapShipment(shipmentRowForBatch), req) : 'unrestricted';
-    const posted = [];
+    const posted = [], needName = [];
     for (const id of ids) {
       const [existing] = await query("SELECT * FROM shipment_cost_lines WHERE id=$1 AND shipment_id=$2", [id, req.params.shipmentId]);
       if (!existing || existing.status === 'posted') continue;
+      if (await offListRefusal([existing])) { needName.push(existing.charge_code); continue; }
       const lineSide = await chargeCodeSide(existing.charge_code);
       if (lineSide && myBatchSide !== 'unrestricted' && myBatchSide !== lineSide.toLowerCase()) continue;
       await query("UPDATE shipment_cost_lines SET status='posted', posted_at=$1, posted_by=$2 WHERE id=$3", [now, actor, id]);
@@ -523,7 +555,35 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const rows = posted.length
       ? await query(`SELECT * FROM shipment_cost_lines WHERE id IN (${posted.map((_, i) => `$${i + 1}`).join(',')})`, posted)
       : [];
+    // A batch answers with the posted lines; the ones left for a name from the list say so in a header (K1).
+    if (needName.length) res.set("X-Charge-Not-On-List", encodeURIComponent(needNames(needName)));
     ok(res, rows.map(mapCostLine));
+  });
+
+  // K1 (answer 1, 14 B): a line whose name isn't on the Charge Codes list gets one from it, whatever its state (accrued, posted,
+  // on an invoice): only the name changes, the amount stays, History keeps the old name, an issued invoice stays as it was. One
+  // line at a time. A line already on the list is changed by editing it (a posted one can't be).
+  app.put("/api/shipments/:shipmentId/cost-lines/:id/charge-code", shipmentWrite, async (req, res) => {
+    const [existing] = await query("SELECT * FROM shipment_cost_lines WHERE id=$1 AND shipment_id=$2", [req.params.id, req.params.shipmentId]);
+    if (!existing) return err(res, "Not found", 404);
+    if (!ctx.chargeCodes) return err(res, "The Charge Codes list isn't available", 503);
+    if (await ctx.chargeCodes.isListed(existing.charge_code))
+      return err(res, `${existing.charge_code} is on the Charge Codes list: edit the line to change its charge`, 409);
+    const picked = await ctx.chargeCodes.checkTyped(req.body?.chargeCode, { type: existing.type });
+    if (!picked.ok) return res.status(400).json({ error: picked.error, code: "CHARGE_NOT_ON_LIST", ...(picked.suggest ? { suggest: picked.suggest } : {}) });
+    if (await blockIfWrongSideForChargeCode(req, res, req.params.shipmentId, existing.charge_code)) return;
+    if (await blockIfWrongSideForChargeCode(req, res, req.params.shipmentId, picked.name)) return;
+    const now = new Date().toISOString(), actor = req.user?.name || req.user?.email || "";
+    await query("UPDATE shipment_cost_lines SET charge_code=$1, modified_at=$2 WHERE id=$3", [picked.name, now, existing.id]);
+    await logEntityEvent('cost_line', existing.id, 'UPDATED', 'charge_code', existing.charge_code, picked.name,
+      JSON.stringify({ shipmentId: existing.shipment_id, type: existing.type, status: existing.status, reason: "a name from the Charge Codes list" }));
+    await logEvent(existing.shipment_id, "COST_LINE_CHARGE_CORRECTED", "charge_code", existing.charge_code, picked.name,
+      JSON.stringify({ lineId: existing.id, type: existing.type, status: existing.status, amount: Number(existing.amount), currency: existing.currency }), actor);
+    // Its category may have changed with its name: the office split's mark follows (§8.52).
+    if (ctx.officeSplit) await ctx.officeSplit.syncLineMarks(existing.shipment_id).catch(() => {});
+    const [row] = await query("SELECT * FROM shipment_cost_lines WHERE id=$1", [existing.id]);
+    const [line] = await withBilledOn([row]);
+    ok(res, line);
   });
 
   // Adjust (2026-09-03 shipment-domain audit) — the real fix for a posted line that turns out to
@@ -540,6 +600,8 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     if (!existing) return err(res, "Not found", 404);
     if (existing.type !== 'BUY') return err(res, "Adjust is for BUY-side lines — a confirmed SELL invoice has its own Invoice Reversal action instead", 409);
     if (existing.status !== 'posted') return err(res, "Only a posted line can be adjusted — edit it directly instead", 409);
+    const offAdjust = await offListRefusal([existing]);
+    if (offAdjust) return res.status(409).json({ error: offAdjust, code: "CHARGE_NOT_ON_LIST" });
     if (await blockIfWrongSideForChargeCode(req, res, req.params.shipmentId, existing.charge_code)) return;
     const { amount, exchangeRate = existing.exchange_rate, note = '' } = req.body || {};
     if (amount == null || Number(amount) === 0) return err(res, "A non-zero adjustment amount is required");
@@ -1297,6 +1359,10 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
         : null)
       : ["FR01", "FR02", "CN01"].includes(docType) && Array.isArray(sourceCostLineIds) ? await billingSplitOf(sourceCostLineIds) : null;
     if (billingSplit?.error) return err(res, billingSplit.error, 409);
+    if (["FR01", "FR02", "CN01"].includes(docType)) {
+      const offInvoice = await offListOfIds(sourceCostLineIds);
+      if (offInvoice) return res.status(409).json({ error: offInvoice, code: "CHARGE_NOT_ON_LIST" });
+    }
     if (docType === 'FR01' || docType === 'FR02') {
       const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
       const hold = shipment && await findCreditHold(shipment);
@@ -1478,6 +1544,8 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
         // The office split (§8.52, audit S2, TKT-T7NJS5): an invoice draft is confirmed only while its charges still go
         // to the office and party it names; the payment terms or offices may have changed since it was made.
         if (status === "confirmed" && ["FR01", "FR02"].includes(doc.doc_type) && doc.source_cost_line_ids) {
+          const offConfirm = await offListOfIds(JSON.parse(doc.source_cost_line_ids));
+          if (offConfirm) return res.status(409).json({ error: offConfirm, code: "CHARGE_NOT_ON_LIST" });
           const now = await billingSplitOf(JSON.parse(doc.source_cost_line_ids));
           const party = x => x ? String(x.customerId || x.name || "") : "";
           const was = doc.issuing_office_id || doc.bill_to_customer_id ? { issuer: doc.issuing_office_id || null, party: doc.bill_to_customer_id || doc.responsible_party || "" } : null;
@@ -1636,6 +1704,8 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
       ? await query(`SELECT * FROM shipment_cost_lines WHERE id IN (${sourceIds.map((_, i) => `$${i + 1}`).join(',')})`, sourceIds)
       : await query("SELECT * FROM shipment_cost_lines WHERE shipment_id=$1 AND type='SELL' AND container_id=$2", [req.params.shipmentId, doc.container_id || '']);
     if (sourceLines.length === 0) return err(res, "No charge lines found to reverse", 409);
+    const offReverse = await offListRefusal(sourceLines);
+    if (offReverse) return res.status(409).json({ error: offReverse, code: "CHARGE_NOT_ON_LIST" });
 
     const { reason = "" } = req.body || {};
     const now   = new Date().toISOString();
@@ -2021,29 +2091,40 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const legs = (await query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order ASC, created_at ASC", [row.id])).map(r => ctx.mapShipmentLeg(r));
     const [latest] = await query("SELECT * FROM shipment_schedules WHERE shipment_id=$1 ORDER BY saved_at DESC LIMIT 1", [row.id]);
     const sailing = latest ? await mapSchedule(latest) : null;
-    ok(res, { shipmentId: row.id, locked: false, checkedAt, problems: shipmentCheck({ shipment, offices, legs, sailing }) });
+    // K1: the cost lines against the Charge Codes list.
+    const costLines = await query("SELECT id, charge_code, type FROM shipment_cost_lines WHERE shipment_id=$1", [row.id]);
+    const chargeIndex = ctx.chargeCodes ? await ctx.chargeCodes.index() : null;
+    ok(res, { shipmentId: row.id, locked: false, checkedAt, problems: shipmentCheck({ shipment, offices, legs, sailing, costLines, chargeIndex }) });
   });
 
   app.post("/api/shipments/:id/schedules", shipmentWrite, async (req, res) => {
     const [shipmentRow] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
     if (!shipmentRow) return err(res, "Shipment not found", 404);
     if (await blockIfWrongSide(req, res, shipmentRow, 'export')) return;
+    const saved = await saveSailingFor(req.params.id, req.body || {}, req.user?.name || req.user?.email || "");
+    if (saved.refusal) return res.status(400).json(saved.refusal);
+    ok(res, { ...saved.schedule, ...(saved.spaceUnlinked && { spaceUnlinked: saved.spaceUnlinked }) }, 201);
+  });
+
+  // Saving a sailing on a shipment: the row, its legs and key, the History, the carrier booking it opens, the space loop check.
+  // POST /api/shipments/:id/schedules, and a split part's next sailing (lib/shipment-split.js, C1). → { refusal } (the dates'
+  // 400 body) or { schedule (mapped), spaceUnlinked }.
+  async function saveSailingFor(shipmentId, body, savedBy) {
     const { carrier = "", vesselName = "", vesselImo = "", voyageNumber = "", service = "",
             pol = "", pod = "", etd = "", eta = "", transitDays = 0, isMock = false,
-            templateId = null, legs = null, routingReference = "" } = req.body;
+            templateId = null, legs = null, routingReference = "" } = body;
     // The sailing's dates (validation phase 2c, L4): no ETA before its ETD, its own or a leg's.
     const dateProblems = scheduleRules.scheduleProblems({ etd, eta, legs });
-    if (dateProblems.length) return res.status(400).json(scheduleRules.refusal(dateProblems));
+    if (dateProblems.length) return { refusal: scheduleRules.refusal(dateProblems) };
     const id = `SCHED-${uid()}`;
     const savedAt = new Date().toISOString();
-    const savedBy = req.user?.name || req.user?.email || "";
     // templateId (optional) — set when this sailing was picked from a catalog match (a
     // Schedule-Generator-authored template, or any other stored schedule) rather than freshly
     // synthesized from mock/live data; pure provenance, doesn't change how this row behaves.
     await query(`INSERT INTO shipment_schedules
       (id, shipment_id, carrier, vessel_name, vessel_imo, voyage_number, service, pol, pod, etd, eta, transit_days, is_mock, saved_at, saved_by, template_id)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-      [id, req.params.id, carrier, vesselName, vesselImo, voyageNumber, service, pol, pod, etd, eta,
+      [id, shipmentId, carrier, vesselName, vesselImo, voyageNumber, service, pol, pod, etd, eta,
            Number(transitDays), !!isMock, savedAt, savedBy, templateId]);
     // The carrier's routing reference from its Commercial Schedules (F2, 2026-11-25): the search result carries it and the
     // booking request sends it (routes/edi.js). Kept as given, up to the spec's 5,000 characters.
@@ -2058,22 +2139,23 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     const scheduleKey = await saveScheduleLegs(id, legsToSave);
     await query("UPDATE shipment_schedules SET schedule_key=$1 WHERE id=$2", [scheduleKey, id]);
     await logEntityEvent('schedule', id, 'SAVED', null, null, null,
-      JSON.stringify({ shipmentId: req.params.id, carrier, vesselName, vesselImo, voyageNumber, service, pol, pod, etd, eta,
+      JSON.stringify({ shipmentId: shipmentId, carrier, vesselName, vesselImo, voyageNumber, service, pol, pod, etd, eta,
         transitDays: Number(transitDays), actor: savedBy }));
     // Same History-tab gap as parties/side-offices (routes/shipments.js) — the Schedule History
     // panel already showed this via entity_events, but the shipment's own unified History tab
     // (GET /api/shipments/:id/events, shipment_events only) never heard about a schedule being
     // picked at all.
-    await logEvent(req.params.id, 'SCHEDULE_ASSIGNED', null, null, `${carrier} ${vesselName} ${voyageNumber}`.trim(),
-      JSON.stringify({ carrier, vesselName, voyageNumber, pol, pod, etd, eta }), req.user?.name || req.user?.email || "");
-    await ensureBookingCreated(req.params.id);
+    await logEvent(shipmentId, 'SCHEDULE_ASSIGNED', null, null, `${carrier} ${vesselName} ${voyageNumber}`.trim(),
+      JSON.stringify({ carrier, vesselName, voyageNumber, pol, pod, etd, eta }), savedBy);
+    await ensureBookingCreated(shipmentId);
     // A sailing on another loop than the shipment's space configuration drops that space link.
-    const spaceUnlinked = await revalidateSpaceLoop(req.params.id, req.user?.name || req.user?.email || "");
-    ok(res, { ...(await mapSchedule({ id, shipment_id: req.params.id, carrier, vessel_name: vesselName, vessel_imo: vesselImo,
+    const spaceUnlinked = await revalidateSpaceLoop(shipmentId, savedBy);
+    return { spaceUnlinked, schedule: await mapSchedule({ id, shipment_id: shipmentId, carrier, vessel_name: vesselName, vessel_imo: vesselImo,
       voyage_number: voyageNumber, service, pol, pod, etd, eta,
       transit_days: Number(transitDays), is_mock: !!isMock, saved_at: savedAt, saved_by: savedBy,
-      template_id: templateId, schedule_key: scheduleKey })), ...(spaceUnlinked && { spaceUnlinked }) }, 201);
-  });
+      template_id: templateId, schedule_key: scheduleKey }) };
+  }
+  ctx.saveSailingFor = saveSailingFor;
 
   // Lightweight correction for an already-saved sailing (e.g. a carrier-driven ETD/ETA shift) —
   // keeps shipment_schedules AND the backing SEA leg(s) in lockstep in one action, instead of

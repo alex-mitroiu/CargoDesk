@@ -16,7 +16,8 @@
 // comes from the real matched contract via the existing importContractRates path, unchanged.
 const { applyColumnFilters, filterOptions, applySearch, applySort, paginate, blanksLast } = require("../lib/tableQuery");
 const { freightTermsValue, incotermFreightTerms, followFreightTerms } = require("../lib/payment-terms");
-const { impliedPrincipal } = require("../lib/incoterm-principal");
+const { impliedPrincipal, payerOf } = require("../lib/incoterm-principal");
+const shipmentRules = require("../lib/validation/shipment");
 
 module.exports = function quotesRoutes(app, ctx) {
   const { query, ok, err, uid, requireRole, isUniqueViolation, mapQuote, mapQuoteLine, mapShipment,
@@ -342,41 +343,117 @@ module.exports = function quotesRoutes(app, ctx) {
   // contract via the existing importContractRates path (unchanged); SELL-side cost lines come
   // directly from the quote's own agreed line items — what was actually offered to the customer,
   // which can differ from the live contract rate once margin is added.
+  // ── What converting a quote gives the shipment, and what it lacks (validation phase 2b, TKT-VP6HMB; mockup
+  // https://claude.ai/artifact/664CkMaMuv7Tz3FTRaXJqc, approved 2026-12-06). A shipment's own rules decide what it needs
+  // (lib/validation/shipment.js); the conversion dialog asks only for what the quote lacks. What the user fills in goes on
+  // the shipment only: the quote stays as the customer accepted it (an Accepted quote can't be edited anyway).
+  // fills: { consigneeId, consigneeName, incoterm, commodityCode, carrierCode, emoOfficeId, imoOfficeId }.
+  const INCOTERMS_2020 = ["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DDP"];
+  // The fields the dialog can fill, in its order; any other problem means the quote itself has to change.
+  const FILLABLE = ["consigneeId", "incoterm", "commodityCode", "carrierCode", "emoOfficeId", "imoOfficeId"];
+  async function conversionDraft(q, req, fills = {}) {
+    const f = k => String(fills[k] ?? "").trim();
+    const hasConsignee = !!(q.consignee_id || q.consignee_name);
+    const consigneeId = hasConsignee ? (q.consignee_id || null) : (f("consigneeId") || null);
+    const consigneeName = hasConsignee ? (q.consignee_name || "") : f("consigneeName");
+    const incoterm = q.incoterm || f("incoterm").toUpperCase();
+    const commodityCode = q.commodity_code || f("commodityCode");
+    const carrierCode = q.carrier_code || f("carrierCode").toUpperCase();
+    // A quote's principal is optional: without one the shipment takes the one its Incoterm implies (lib/incoterm-
+    // principal.js, 2026-11-13), as the New Shipment form would; the quote's customer is the shipper.
+    let principalId = q.principal_id || null, principalName = q.principal_name || "", principalFollows = false;
+    // The rule names only a party with a customer record (that is what lets it follow later); a quote's party may be a
+    // name only, and it is still the party who pays, so conversion takes the name then.
+    if (!principalId && !principalName) {
+      const parties = { shipperId: q.customer_id, shipperName: q.customer_name, consigneeId, consigneeName };
+      const payer = payerOf(incoterm);
+      const implied = impliedPrincipal(incoterm, parties)
+        || (payer === "Shipper" && parties.shipperName ? { id: null, name: parties.shipperName }
+          : payer === "Consignee" && parties.consigneeName ? { id: null, name: parties.consigneeName } : null);
+      if (implied) { principalId = implied.id || null; principalName = implied.name || ""; principalFollows = true; }
+    }
+
+    // The offices. A quote has one office (no Export/Import split): it lands on the side its department matches (User
+    // Management redesign, 2026-09-12). The other side (or both) comes from the managing-office rule the New Shipment form
+    // uses (lib/office-resolution.js, decided 2026-11-06); the quote's office breaks a tie first, then the converting
+    // user's own. A side nothing fits is asked for in the dialog (the mockup's choice), not left for later.
+    const side = { emo: { officeId: null, source: "none", reason: "" }, imo: { officeId: null, source: "none", reason: "" } };
+    if (q.office_id) {
+      const [qOffice] = await query("SELECT department FROM offices WHERE id=$1", [q.office_id]);
+      if (qOffice?.department === "SE") side.emo = { officeId: q.office_id, source: "quote", reason: "the quote's office" };
+      else if (qOffice?.department === "SI") side.imo = { officeId: q.office_id, source: "quote", reason: "the quote's office" };
+    }
+    if (!side.emo.officeId || !side.imo.officeId) {
+      const active = await ctx.resolveActiveOffice(req).catch(() => null);
+      const r = await ctx.resolveShipmentOffices(req, { pol: q.pol, pod: q.pod, prefer: [q.office_id, active?.id] });
+      for (const k of ["emo", "imo"])
+        if (!side[k].officeId) side[k] = r[k].officeId ? { officeId: r[k].officeId, source: "auto", reason: r[k].reason || "" }
+          : { officeId: null, source: "none", reason: r[k].reason || "" };
+    }
+    if (f("emoOfficeId")) side.emo = { officeId: f("emoOfficeId"), source: "picked", reason: "" };
+    if (f("imoOfficeId")) side.imo = { officeId: f("imoOfficeId"), source: "picked", reason: "" };
+
+    const record = { pol: q.pol, pod: q.pod, carrierCode, contractType: q.contract_id ? "Central" : "SPOT", contractId: q.contract_id,
+      shipperId: q.customer_id, shipperName: q.customer_name, consigneeId, consigneeName, principalId, principalName, incoterm,
+      commodityCode, emoOfficeId: side.emo.officeId, imoOfficeId: side.imo.officeId, etd: "", eta: "", cargoReadyDate: q.cargo_ready_date };
+    const offices = await shipmentRules.officesOf(query, record);
+    const problems = shipmentRules.shipmentProblems(record, { mode: "create", offices });
+    const fillErrors = [];
+    if (f("incoterm") && !INCOTERMS_2020.includes(f("incoterm").toUpperCase())) fillErrors.push(`${f("incoterm")} isn't an Incoterm (Incoterms 2020: ${INCOTERMS_2020.join(", ")})`);
+    if (f("commodityCode") && !q.commodity_code) { const e = await commodityCodeError(f("commodityCode")); if (e) fillErrors.push(e); }
+    return { record, problems, fillErrors, side, offices, principalFollows };
+  }
+
+  // What the conversion dialog shows: what the quote gives, what a shipment still needs, the offices.
+  app.get("/api/quotes/:id/conversion", quoteWrite, async (req, res) => {
+    const [q] = await query("SELECT * FROM quotes WHERE id=$1", [req.params.id]);
+    if (!q) return err(res, "Not found", 404);
+    if (q.status !== "Accepted") return err(res, `Only an Accepted quote can be converted (current status: ${q.status})`, 409);
+    const d = await conversionDraft(q, req);
+    const officeView = k => {
+      const id = d.side[k].officeId, o = id ? d.offices[id] : null;
+      return { officeId: id, name: o?.name || "", source: d.side[k].source, reason: d.side[k].reason };
+    };
+    const [commodity] = q.commodity_code ? await query("SELECT code, description FROM commodities WHERE code=$1", [q.commodity_code]).catch(() => []) : [];
+    const have = [["Shipper", q.customer_name], ["Route", [q.pol, q.pod].filter(Boolean).join(" → ") + (q.carrier_code ? ` · ${q.carrier_code}` : "")],
+      ["Contract", q.contract_id ? `${q.contract_ref || q.contract_id} · Central` : "None · SPOT"],
+      (q.consignee_id || q.consignee_name) && ["Consignee", q.consignee_name], q.incoterm && ["Incoterm", q.incoterm],
+      q.commodity_code && ["Commodity", commodity ? `${commodity.code} · ${commodity.description}` : q.commodity_code],
+      (q.principal_id || q.principal_name) && ["Principal", q.principal_name], q.cargo_ready_date && ["Cargo ready", String(q.cargo_ready_date).slice(0, 10)]]
+      .filter(Boolean).map(([label, value]) => ({ label, value }));
+    ok(res, {
+      quoteId: q.id, have,
+      needs: d.problems.filter(p => FILLABLE.includes(p.field)).map(p => ({ field: p.field, message: p.message })),
+      blocked: d.problems.filter(p => !FILLABLE.includes(p.field) && p.field !== "principalId").map(p => ({ field: p.field, message: p.message })),
+      principal: { name: d.record.principalName, follows: d.principalFollows, fromQuote: !!(q.principal_id || q.principal_name) },
+      offices: { emo: officeView("emo"), imo: officeView("imo") },
+      incoterms: INCOTERMS_2020,
+    });
+  });
+
   app.post("/api/quotes/:id/convert", quoteWrite, async (req, res) => {
     const [q] = await query("SELECT * FROM quotes WHERE id=$1", [req.params.id]);
     if (!q) return err(res, "Not found", 404);
     if (q.status !== "Accepted") return err(res, `Only an Accepted quote can be converted (current status: ${q.status})`, 409);
     const lines = await query("SELECT * FROM quote_lines WHERE quote_id=$1 ORDER BY sort_order", [req.params.id]);
 
+    // The shipment's rules, as on New Shipment (validation phase 2b): what the quote lacks comes in the body, from the
+    // conversion dialog; still missing → 400 VALIDATION with the problems, and nothing is created.
+    const draft = await conversionDraft(q, req, req.body || {});
+    if (draft.fillErrors.length) return err(res, draft.fillErrors.join("; "));
+    if (draft.problems.length) return res.status(400).json(shipmentRules.refusal(null, shipmentRules.saveVerdict([], draft.problems), { creating: true }));
+    const filled = Object.fromEntries(["consigneeName", "incoterm", "commodityCode", "carrierCode", "emoOfficeId", "imoOfficeId"]
+      .filter(k => String(req.body?.[k] ?? "").trim()).map(k => [k, String(req.body[k]).trim()]));
+    Object.assign(q, { consignee_id: draft.record.consigneeId, consignee_name: draft.record.consigneeName, incoterm: draft.record.incoterm,
+      commodity_code: draft.record.commodityCode, carrier_code: draft.record.carrierCode,
+      principal_id: draft.record.principalId, principal_name: draft.record.principalName });
+
     const id = `SHP-${uid()}`;
     const now = new Date().toISOString();
     const actor = req.user?.name || req.user?.email || "";
     const contractType = q.contract_id ? "Central" : "SPOT";
-
-    // Carry the quote's own office forward (User Management redesign, 2026-09-12) — a
-    // quote-converted shipment previously set none of emo/imo/controlling_office_id at all,
-    // leaving it invisible to office-scoped visibility until someone edited it by hand. A quote
-    // has one office (no Export/Import split, unlike a shipment), so it lands on whichever side
-    // matches that office's own department.
-    let quoteEmoOfficeId = null, quoteImoOfficeId = null;
-    if (q.office_id) {
-      const [qOffice] = await query("SELECT department FROM offices WHERE id=$1", [q.office_id]);
-      if (qOffice?.department === "SE") quoteEmoOfficeId = q.office_id;
-      else if (qOffice?.department === "SI") quoteImoOfficeId = q.office_id;
-    }
-    // The other side (or both, for a quote with no office) comes from the managing-office rule the
-    // New Shipment form uses (lib/office-resolution.js, decided 2026-11-06); the quote's office breaks a
-    // tie first, then the converting user's own. A side nothing fits stays empty and the response says
-    // so (officeWarning), for the user to set it with Reassign Office.
-    let officeWarning = null;
-    if (!quoteEmoOfficeId || !quoteImoOfficeId) {
-      const active = await ctx.resolveActiveOffice(req).catch(() => null);
-      const r = await ctx.resolveShipmentOffices(req, { pol: q.pol, pod: q.pod, prefer: [q.office_id, active?.id] });
-      if (!quoteEmoOfficeId) quoteEmoOfficeId = r.emo.officeId;
-      if (!quoteImoOfficeId) quoteImoOfficeId = r.imo.officeId;
-      const open = [!quoteEmoOfficeId && `export managing office (${r.emo.reason})`, !quoteImoOfficeId && `import managing office (${r.imo.reason})`].filter(Boolean);
-      if (open.length) officeWarning = `No ${open.join(" and no ")}. Set it on the shipment's Parties & Offices page with Reassign Office.`;
-    }
+    const quoteEmoOfficeId = draft.record.emoOfficeId, quoteImoOfficeId = draft.record.imoOfficeId;
+    const officeWarning = null;   // the dialog asks for an office the rule can't pick: both are set by now
     // The converting user keeps seeing the shipment (pre-release audit 2026-11-07, A2): their active office becomes its
     // controlling office when it is neither managing office (the same rule as POST /api/shipments).
     const convertingOffice = await ctx.resolveActiveOffice(req).catch(() => null);
@@ -391,16 +468,8 @@ module.exports = function quotesRoutes(app, ctx) {
     // change, closing what used to be a real "re-enter everything by hand" gap on every
     // conversion. source_quote_id is the reverse pointer completing the chain alongside
     // quotes.converted_shipment_id (and, when this quote itself came from an Opportunity,
-    // source_opportunity_id on the quote — see routes/opportunities.js).
-    // A quote's principal is optional: without one the shipment takes the one its incoterm implies (lib/incoterm-
-    // principal.js, 2026-11-13), as the New Shipment form would; the quote's customer is the shipper.
-    const qImplied = q.principal_id ? null : impliedPrincipal(q.incoterm, { shipperId: q.customer_id, shipperName: q.customer_name,
-      consigneeId: q.consignee_id, consigneeName: q.consignee_name });
-    q.principal_id = q.principal_id || qImplied?.id || null;
-    q.principal_name = q.principal_id ? (q.principal_name || qImplied?.name || "") : q.principal_name;
-    // Not yet under the shipment's rules (lib/validation/shipment.js, validation phase 2a): an Accepted quote can't be edited,
-    // so refusing a quote that lacks a consignee, Incoterm or commodity would strand it. Phase 2b adds the dialog that asks for
-    // what the quote lacks (mockup first); then this path runs the same rules (TKT-VP6HMB).
+    // source_opportunity_id on the quote — see routes/opportunities.js). The principal (implied by the Incoterm when the
+    // quote names none), and what the dialog filled in, are already on `q` from the draft above.
     await query(`INSERT INTO shipments
       (id, pol, pod, carrier_code, contract_type, status, created_at,
        contract_id, contract_ref, commodity_code, shipper_id, shipper_name,
@@ -418,7 +487,8 @@ module.exports = function quotesRoutes(app, ctx) {
     // The billing office (the office split, §8.52): its export office's.
     { const billing = await ctx.officeSplit.billingOfficeFor(quoteEmoOfficeId); if (billing) await query("UPDATE shipments SET billing_office_id=$1 WHERE id=$2", [billing, id]); }
     await logEvent(id, 'SHIPMENT_CREATED', null, null, null,
-      JSON.stringify({ pol: q.pol, pod: q.pod, carrier: q.carrier_code, status: 'Active', contractType, source: 'quote', quoteId: req.params.id }), req.user?.name || req.user?.email || "");
+      JSON.stringify({ pol: q.pol, pod: q.pod, carrier: q.carrier_code, status: 'Active', contractType, source: 'quote', quoteId: req.params.id,
+        ...(Object.keys(filled).length ? { filledAtConversion: filled } : {}) }), req.user?.name || req.user?.email || "");
     // Its carrier offices, picked from the carrier's coverage like a shipment created directly (§8.53).
     await ctx.carrierOffices.determine(id, { actor: req.user?.name || req.user?.email || "" });
     if (contractType === 'Central' && q.contract_id) await importContractRates(id);

@@ -27,6 +27,7 @@
 
 import http from "node:http";
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 import { addContainer } from "./helpers/dcsa-sim.mjs";
 
 const BASE = "http://localhost:3001";
@@ -73,7 +74,7 @@ async function login() {
 
 const SAMPLE_HTML = `<html><body><h1>Freight Invoice (test fixture)</h1></body></html>`;
 
-async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
+async function addSellLine(shipmentId, token, amount, chargeCode = "Ocean Freight") {
   const res = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, {
     type: "SELL", chargeCode, currency: "USD", amount, exchangeRate: 1,
   }, token);
@@ -96,6 +97,7 @@ async function confirmDoc(shipmentId, docId, token) {
   try {
     console.log("Logging in…");
     const token = await login();
+    await ensureChargeNames(token, ["WHS"]);
     console.log("  ✓ Logged in");
 
     const { emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId } = await ensureOffices(token);
@@ -157,8 +159,8 @@ async function confirmDoc(shipmentId, docId, token) {
     const inLaneToken = inLaneLogin.body.token;
 
     console.log("\nFirst confirmed invoice — 700 USD, under the 1000 limit");
-    const line1 = await addSellLine(shipmentId, token, 500, "OFR");
-    const line2 = await addSellLine(shipmentId, token, 200, "DOC");
+    const line1 = await addSellLine(shipmentId, token, 500, "Ocean Freight");
+    const line2 = await addSellLine(shipmentId, token, 200, "Documentation Fee");
     const doc1 = await generateInvoiceDoc(shipmentId, token, [line1.id, line2.id]);
     assert("invoice 1 generated", !!doc1.id);
     const confirm1 = await confirmDoc(shipmentId, doc1.id, token);
@@ -174,7 +176,7 @@ async function confirmDoc(shipmentId, docId, token) {
     // block/approve/consume mechanics in isolation); here it just needs a quick approval from
     // the shipment's own lane trade_manager (inLaneToken, set up earlier) to get past it, since
     // this section's actual point is credit-status's aggregation once 1200 is really on record.
-    const line3 = await addSellLine(shipmentId, token, 500, "THC");
+    const line3 = await addSellLine(shipmentId, token, 500, "Origin THC");
     await request("POST", `/api/shipments/${shipmentId}/credit-override/approve`,
       { reason: "test fixture — proceeding despite the limit" }, inLaneToken);
     const doc2 = await generateInvoiceDoc(shipmentId, token, [line3.id]);
@@ -305,7 +307,7 @@ async function confirmDoc(shipmentId, docId, token) {
       principalId: childCust.body.id, principalName: "Test Credit Child Co",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
-    const groupLine = await addSellLine(groupShip.body.id, token, 400, "OFR");
+    const groupLine = await addSellLine(groupShip.body.id, token, 400, "Ocean Freight");
     const groupDoc = await generateInvoiceDoc(groupShip.body.id, token, [groupLine.id]);
     await confirmDoc(groupShip.body.id, groupDoc.id, token);
 
@@ -374,7 +376,7 @@ async function confirmDoc(shipmentId, docId, token) {
     }, token);
     const shipment2Id = ship2.body.id;
     await request("PUT", `/api/customers/${customerId}`, { companyName: "Test Credit Co", creditLimit: 50, creditTermsDays: 30 }, token);
-    const overLine = await addSellLine(shipment2Id, token, 400, "OFR");
+    const overLine = await addSellLine(shipment2Id, token, 400, "Ocean Freight");
     const overStatus = await request("GET", `/api/customers/${customerId}/credit-status`, null, token);
     assert("customer is genuinely over limit now", overStatus.body.overLimit === true, JSON.stringify(overStatus.body));
 
@@ -412,7 +414,7 @@ async function confirmDoc(shipmentId, docId, token) {
     // per-container split invoice run (invoiceGenerator.js's generateInvoices), which calls this
     // same route once per container for one logical action — single-use-on-first-call would
     // silently re-block containers 2..N of that same batch.
-    const graceLine = await addSellLine(shipment2Id, token, 10, "DOC");
+    const graceLine = await addSellLine(shipment2Id, token, 10, "Documentation Fee");
     const genSecondCall = await generateInvoiceDoc(shipment2Id, token, [graceLine.id]);
     assert("a second generate call within the grace window also succeeds off the same approval",
       !!genSecondCall.id, JSON.stringify(genSecondCall));

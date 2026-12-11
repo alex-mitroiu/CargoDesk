@@ -441,6 +441,51 @@ export const HoldNotice = ({ hold, freeTeu = null, weekNumber = null, onGoToBook
   );
 };
 
+// The contract came off (validation phase 2b, TKT-VP6HMB; mockup 664CkMaM…, approved 2026-12-06): shipment.contractRemoved
+// (lib/contract-removed.js) while the shipment is Pending. For everyone who opens it, not only the person who saved; it
+// can't be dismissed and goes when a contract is picked or the type is set to SPOT or Customer Own.
+const REMOVED_TITLE = {
+  route: ref => `The route changed, so ${ref} came off`,
+  dates: ref => `The cargo date moved past the ETD, so ${ref} came off`,
+  carrier: ref => `The booking moved to another carrier, so ${ref} came off`,
+  edit: ref => `${ref} came off this shipment`,
+};
+const sentence = s => { const t = String(s || "").trim(); return t ? `${t[0].toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? "" : "."}` : ""; };
+export const ContractRemovedBanner = ({ removed, canEdit, isDirty, onPick, onSpot }) => {
+  if (!removed) return null;
+  const ref = removed.contractRef || removed.contractId || "The contract";
+  const reason = REMOVED_TITLE[removed.reason] ? removed.reason : "edit";
+  const at = removed.at ? new Date(removed.at) : null;
+  const when = at && !Number.isNaN(at.getTime())
+    ? `${fmtDay(removed.at)}, ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "";
+  const disabled = !canEdit || isDirty;
+  return (
+    <div role="status" data-testid="shipment-schedules-contract-removed" data-reason={reason} style={{ display: "flex", gap: 12, alignItems: "flex-start",
+      padding: "14px 16px", borderRadius: 14, border: `1px solid color-mix(in srgb, ${HZ.warn} 45%, ${HZ.border})`,
+      background: `color-mix(in srgb, ${HZ.warn} 9%, ${HZ.surface})`, fontFamily: HZ_BODY, color: HZ.text }}>
+      <span aria-hidden style={{ flex: "none", width: 22, height: 22, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center",
+        background: HZ.warn, color: HZ.chipText, fontFamily: HZ_MONO, fontSize: 12, fontWeight: 700 }}>!</span>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+        <div data-testid="shipment-schedules-contract-removed-title" style={{ fontSize: 14, fontWeight: 700 }}>{REMOVED_TITLE[reason](ref)}</div>
+        <div data-testid="shipment-schedules-contract-removed-text" style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+          {sentence(removed.detail)}{removed.spaceId ? " Its space came off with it." : ""} The shipment is Pending until you pick a contract that fits
+          {reason === "route" ? " the new route" : ""}.
+        </div>
+        {(removed.by || when) && (
+          <div style={{ fontSize: 11.5, color: HZ.textMuted }}>Saved{removed.by ? ` by ${removed.by}` : ""}{when ? ` on ${when}` : ""} · on the shipment's History</div>
+        )}
+        {canEdit && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+            <button type="button" data-testid="shipment-schedules-contract-removed-pick" disabled={disabled} onClick={onPick} style={ctaStyle({ disabled })}>Pick a contract that fits</button>
+            <button type="button" data-testid="shipment-schedules-contract-removed-spot" disabled={disabled} onClick={onSpot} style={pillBtnStyle({ disabled })}>Make it SPOT</button>
+            {isDirty && <span style={{ fontSize: 11.5, color: HZ.textMuted, alignSelf: "center" }}>Save or discard the route first.</span>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 // The shipment's own space configuration, when no steering line covers it (with one, the steering block shows it).
 export const SpacePanel = ({ space, shipmentTeu = 0, bookingStatus, carrierCode }) => (
   <div id="shpsched-space-config-section" data-testid="shipment-schedules-space-config-section" style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${HZ.border}`, scrollMarginTop: 90 }}>

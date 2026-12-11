@@ -20,6 +20,7 @@
 
 import http from "node:http";
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 let passed = 0, failed = 0;
 function request(method, path, body, token) {
@@ -50,6 +51,7 @@ const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
   let token;
   try {
     token = (await request("POST", "/api/auth/login", { email: "claudeagent@localhost", password: "TestFixture!2026Zq" })).body.token;
+    await ensureChargeNames(token, ["Terminal Handling"]);
     const { emoOfficeId, imoOfficeId } = await ensureOffices(token);
     const today = new Date().toISOString().slice(0, 10);
 
@@ -74,7 +76,7 @@ const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
     console.log("Invoices: outstanding AR is the gross, VAT included");
     const shipA = await newShipment();
     const ofA = await addSell(shipA, { chargeCode: "Ocean Freight", amount: 1000, vatRate: 20 });
-    const zrA = await addSell(shipA, { chargeCode: "Documentation", amount: 150, vatTreatment: "zero_rated" });
+    const zrA = await addSell(shipA, { chargeCode: "Documentation Fee", amount: 150, vatTreatment: "zero_rated" });
     const invA = await genInvoice(shipA, [ofA, zrA]);
     await request("PATCH", `/api/shipments/${shipA}/documents/${invA.body.id}`, { status: "confirmed" }, token);
     const s1 = await status();

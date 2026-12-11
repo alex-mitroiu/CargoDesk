@@ -113,7 +113,7 @@ async function login() {
       description: "Knit sweaters", quantity: 1, unitValue: 2000, currency: "USD", hsCode: "611020",
     }, token);
     assert("pack item 2 created (own HS override -> chapter 61)", pkg2.status === 201, JSON.stringify(pkg2.body));
-    await request("POST", `/api/shipments/${ship1Id}/cost-lines`, { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 800, exchangeRate: 1 }, token);
+    await request("POST", `/api/shipments/${ship1Id}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", currency: "USD", amount: 800, exchangeRate: 1 }, token);
 
     const est1 = await request("GET", `/api/shipments/${ship1Id}/landed-cost-estimate`, null, token);
     assert("returns 200", est1.status === 200, JSON.stringify(est1.body));

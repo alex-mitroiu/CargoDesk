@@ -20,6 +20,7 @@ import { CommodityCombobox } from "../components/shared/CommodityCombobox";
 import { IconReceipt, IconClose, IconEye } from "../components/primitives/Icon";
 import ActionMenu from "../components/primitives/ActionMenu";
 import { AddSpotOfferModal, QuoteSpotOffer, equipmentOfQuoteLines, sellLinesFromRule } from "../components/shared/SpotOffers";
+import ConvertQuoteModal from "../components/shared/ConvertQuoteModal";
 
 // ─── Quoting / RFQ pre-booking stage ────────────────────────────────────────
 // A quote is a distinct object that precedes and converts into a shipment — Draft (freely
@@ -388,26 +389,14 @@ const QuoteDetailModal = ({ quoteId, navigate, onClose, onChanged, onShipmentCre
   const send = () => runAction(async () => { const r = await api.quotes.send(quoteId); if (r?.marginWarning) toast.warning(`${r.marginWarning} — recorded in the History`); }, "Quote sent");
   const accept = () => runAction(() => api.quotes.accept(quoteId), "Quote accepted");
   const decline = () => runAction(async () => { await api.quotes.decline(quoteId, { reason: declineReason }); setDeclining(false); setDeclineReason(""); }, "Quote declined");
-  const convert = async () => {
-    setBusy(true);
-    try {
-      const res = await api.quotes.convert(quoteId);
-      toast.success(`Converted to shipment ${res.shipmentId}`);
-      if (res.screening?.result === "HIT") {
-        const parties = (res.screening.hits || []).map(h => `${h.field}: ${h.value}`).join(", ");
-        toast.warning(`Compliance review required — sanctioned party detected${parties ? ` (${parties})` : ""}`);
-      }
-      if (res.officeWarning) toast.warning(res.officeWarning);
-      if (res.creditWarning?.onHold?.length) {
-        const names = res.creditWarning.onHold.map(h => `${h.companyName} (${h.role})`).join(", ");
-        toast.warning(`On credit hold: ${names} — this will block sending a carrier booking request and generating invoices until it's cleared`);
-      }
-      onShipmentCreated?.(res.shipment);
-      onClose();
-      onChanged?.();
-      navigate("detail", res.shipmentId);
-    } catch (e) { toast.error(e.message); }
-    finally { setBusy(false); }
+  // Converting opens the conversion dialog (validation phase 2b): it asks only for what the quote lacks, then shows
+  // "Shipment created" with an Open button. Screening and credit warnings are toasted there.
+  const [converting, setConverting] = useState(false);
+  const converted = (res, open) => {
+    onShipmentCreated?.(res.shipment);
+    onChanged?.();
+    if (open) { onClose(); navigate("detail", res.shipmentId); }
+    else load();
   };
 
   return (
@@ -425,7 +414,7 @@ const QuoteDetailModal = ({ quoteId, navigate, onClose, onChanged, onShipmentCre
               {quote.status === "Draft" && <Btn size="sm" onClick={send} disabled={busy}>Send to Customer</Btn>}
               {quote.status === "Sent" && <Btn size="sm" variant="danger" onClick={() => setDeclining(true)} disabled={busy}>Decline</Btn>}
               {quote.status === "Sent" && <Btn size="sm" onClick={accept} disabled={busy}>Accept</Btn>}
-              {quote.status === "Accepted" && <Btn size="sm" onClick={convert} disabled={busy}>Convert to Shipment</Btn>}
+              {quote.status === "Accepted" && <Btn size="sm" onClick={() => setConverting(true)} disabled={busy} data-testid="quote-convert">Convert to Shipment</Btn>}
             </div>
           </div>
 
@@ -536,6 +525,9 @@ const QuoteDetailModal = ({ quoteId, navigate, onClose, onChanged, onShipmentCre
       {editing && quote && (
         <QuoteFormModal quote={quote} onClose={() => setEditing(false)}
           onSaved={() => { setEditing(false); load(); onChanged?.(); }} />
+      )}
+      {converting && quote && (
+        <ConvertQuoteModal quote={quote} onClose={() => setConverting(false)} onConverted={converted} />
       )}
     </Modal>
   );

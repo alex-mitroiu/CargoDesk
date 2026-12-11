@@ -7,12 +7,16 @@
  * Usage:
  *   node tests/definitions-registries.test.js
  *
+ * A definition's label is the charge on the line it adds, so it is a name from the Charge Codes list (K1): the labels used
+ * here are added to the list first (ensureChargeNames), and one off the list is refused.
+ *
  * Prerequisites:
  *   - Express server running on :3001
  *   - Admin account: claudeagent@localhost / TestFixture!2026Zq
  */
 
 import http from "node:http";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0;
@@ -71,6 +75,9 @@ async function login() {
     const ccCode = `ZT${rand}`;
 
     console.log("\nCharge Code Definitions — create, list, update, validation, delete");
+    await ensureChargeNames(token, ["Test Handling Fee", "Renamed Handling Fee", "A different label entirely", "Another Fee"]);
+    const ccOffList = await request("POST", "/api/charge-code-definitions", { code: `ZO${rand}`, label: `Not On The List ${rand}`, amount: 5 }, token);
+    assert("a label off the Charge Codes list is refused (K1)", ccOffList.status === 400 && /Charge Codes list/.test(ccOffList.body?.error || ""), JSON.stringify(ccOffList.body));
     const ccCreate = await request("POST", "/api/charge-code-definitions", {
       code: ccCode, label: "Test Handling Fee", trigger: "per_container_split", amount: 15, currency: "usd",
     }, token);

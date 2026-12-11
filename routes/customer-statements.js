@@ -110,7 +110,9 @@ module.exports = function customerStatementsRoutes(app, ctx) {
     if (!lines.length) return ok(res, req.query.withHeld === "1" ? { lines: [], held: [] } : []);
 
     const holds = await billingHolds(lines.map(l => l.id));
-    const eligible = lines.filter(l => !holds.has(l.id));
+    // K1: a charge whose name is off the Charge Codes list waits for its name (Cost Entry), like a billed one waits for nothing.
+    const offIds = new Set((ctx.chargeCodes ? await ctx.chargeCodes.offList(lines) : []).map(l => l.id));
+    const eligible = lines.filter(l => !holds.has(l.id) && !offIds.has(l.id));
     // Each line's legal entity, so the page can offer one entity's charges at a time (a statement
     // is issued by one entity, TKT-1E55AR), and the VAT that will go onto the statement.
     // The issuing entity (the office split, §8.52: a split line's issuer's; else the shipment's).
@@ -132,7 +134,9 @@ module.exports = function customerStatementsRoutes(app, ctx) {
       id: l.id, shipmentId: l.shipment_id, chargeCode: l.charge_code,
       entityId: (lineEntities.get(l.id) || {}).entityId || '', billedOn: holds.get(l.id),
     }));
-    ok(res, { lines: eligibleOut, held });
+    const needName = lines.filter(l => offIds.has(l.id) && !holds.has(l.id))
+      .map(l => ({ id: l.id, shipmentId: l.shipment_id, chargeCode: l.charge_code, entityId: (lineEntities.get(l.id) || {}).entityId || '' }));
+    ok(res, { lines: eligibleOut, held, needName });
   });
 
   // Out of scope answers 404, not 403 — same as a hidden shipment, so a caller can't probe ids.
@@ -194,6 +198,9 @@ module.exports = function customerStatementsRoutes(app, ctx) {
       return err(res, `${foreign.map(l => `${l.charge_code} (${l.shipment_id})`).join(", ")} ${foreign.length === 1 ? "is" : "are"} not on ${customer.companyName}'s shipments`);
     const early = await billingHolds(lines.map(l => l.id));
     if (early.size) return err(res, `Cannot generate this statement — ${describeHolds(early, lines)}`, 409);
+    // K1 (answer 1): a charge whose name is off the Charge Codes list goes on no statement until corrected on Cost Entry.
+    const offStatement = ctx.chargeCodes ? await ctx.chargeCodes.offList(lines) : [];
+    if (offStatement.length) return res.status(409).json({ error: `Cannot generate this statement — ${require("../lib/charge-codes").needNames(offStatement.map(l => l.charge_code))}`, code: "CHARGE_NOT_ON_LIST" });
     // One legal entity per statement (decided 2026-09-30): a VAT invoice has exactly one supplier.
     // The issuing entity of each charge (the office split, §8.52: a split line's issuer's; else the shipment's).
     const lineEntities = await ctx.officeSplit.entityOfLines(lines);

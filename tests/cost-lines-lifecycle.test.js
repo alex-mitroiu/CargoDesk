@@ -164,7 +164,7 @@ async function login() {
     }
 
     console.log("\nDelete — happy path (non-posted line), auto-cleans an orphaned draft invoice");
-    const scratchLine = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "OT", currency: "USD", amount: 50 }, token);
+    const scratchLine = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, { type: "SELL", chargeCode: "Other", currency: "USD", amount: 50 }, token);
     const delOk = await request("DELETE", `/api/shipments/${shipmentId}/cost-lines/${scratchLine.body.id}`, null, token);
     assert("delete succeeds on a non-posted line", delOk.status === 200);
     const del404 = await request("DELETE", `/api/shipments/${shipmentId}/cost-lines/${scratchLine.body.id}`, null, token);

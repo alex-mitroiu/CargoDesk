@@ -99,10 +99,10 @@ async function login() {
     assert("SEA leg created", leg.status === 201, JSON.stringify(leg.body));
 
     const buy = await request("POST", `/api/shipments/${shipmentId}/cost-lines`,
-      { type: "BUY", chargeCode: "OFR", currency: "USD", amount: 1000, exchangeRate: 1 }, token);
+      { type: "BUY", chargeCode: "Ocean Freight", currency: "USD", amount: 1000, exchangeRate: 1 }, token);
     assert("BUY cost line created", buy.status === 201);
     const sell = await request("POST", `/api/shipments/${shipmentId}/cost-lines`,
-      { type: "SELL", chargeCode: "OFR", currency: "USD", amount: 1500, exchangeRate: 1 }, token);
+      { type: "SELL", chargeCode: "Ocean Freight", currency: "USD", amount: 1500, exchangeRate: 1 }, token);
     assert("SELL cost line created", sell.status === 201);
 
     console.log("\nGET /api/export/shipments.csv — no ?fields= means every column");

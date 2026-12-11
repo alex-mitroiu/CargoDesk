@@ -4,7 +4,7 @@ import { api } from "../../api";
 import { IconTag, IconCoin } from "../../components/primitives/Icon";
 
 // ─── Finance (hub) ──────────────────────────────────────────────────────────
-// Landing page for the finance-adjacent Master Data registries — automated charge codes, duty
+// Landing page for the finance-adjacent Master Data registries — the Charge Codes list (K1), automated charges, duty
 // rate chapters, invoice status reason codes. A clickable nav page rather than a plain section
 // header, per direct request (same pattern as the Equipment hub) — each card below is the
 // "button to access it directly", and the sidebar keeps its own direct links to all three too.
@@ -31,15 +31,16 @@ const FinanceCard = ({ icon: IconComp, title, description, count, onClick }) => 
 );
 
 const MdmFinancePage = ({ navigate }) => {
-  const [counts, setCounts] = useState({ chargeCodes: null, dutyRates: null, reasonCodes: null });
+  const [counts, setCounts] = useState({ chargeList: null, chargeCodes: null, dutyRates: null, reasonCodes: null });
 
   useEffect(() => {
     Promise.all([
+      api.chargeCodeList.list().catch(() => []),
       api.chargeCodes.list().catch(() => []),
       api.dutyRates.list().catch(() => []),
       api.invoiceReasonCodes.list().catch(() => []),
-    ]).then(([chargeCodes, dutyRates, reasonCodes]) => {
-      setCounts({ chargeCodes: chargeCodes.length, dutyRates: dutyRates.length, reasonCodes: reasonCodes.length });
+    ]).then(([chargeList, chargeCodes, dutyRates, reasonCodes]) => {
+      setCounts({ chargeList: chargeList.filter(c => !c.retired).length, chargeCodes: chargeCodes.length, dutyRates: dutyRates.length, reasonCodes: reasonCodes.length });
     });
   }, []);
 
@@ -48,7 +49,7 @@ const MdmFinancePage = ({ navigate }) => {
       <div style={{ marginBottom: 28 }}>
         <h1 style={{ fontFamily: T.head, fontSize: 26, fontWeight: 800, color: T.text, margin: 0 }}>Finance</h1>
         <p style={{ fontFamily: T.body, fontSize: 13, color: T.textMuted, margin: "4px 0 0" }}>
-          Automated charge codes, duty rate chapters, and invoice status reason codes
+          Charge codes, automated charges, duty rate chapters, and invoice status reason codes
         </p>
       </div>
 
@@ -56,6 +57,13 @@ const MdmFinancePage = ({ navigate }) => {
         <FinanceCard
           icon={IconTag}
           title="Charge Codes"
+          description="The list every cost line names its charge from, with the carriers' codes for each, and the names on lines that still need correcting."
+          count={counts.chargeList}
+          onClick={() => navigate("mdm-charge-code-list")}
+        />
+        <FinanceCard
+          icon={IconTag}
+          title="Automated Charges"
           description="Automated per-container charge definitions that auto-inject into a split-per-container invoice generation."
           count={counts.chargeCodes}
           onClick={() => navigate("mdm-charge-codes")}

@@ -1369,6 +1369,32 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-11: v0.91.22 "Tariff" release run (phase 2b, C1–C3, K1, R6/R7, TKT-OM8V4W, audit TKT-T391WX)
+
+On the CI replica's emptied databases (no seed step, CI's environment), after the audit's six fixes. Everything built since
+v0.91.21 had run on the replica file by file while it was built (TEST-PLAN.md, each feature's line); this is the first full run.
+
+| Check | Result |
+|---|---|
+| Backend, every file on its own | **161/161 files (159/161 in the full run: definitions-registries, not updated for K1, and the audit test's own check, both fixed, then 28/28 and 20/20)**; `tests/office-side-permissions.test.js` (outside the npm chain) **52/52** |
+| The audit's own checks | **`tests/release-audit-0922.test.js` 20/20** (A2 runs lib/booking-notices.js with a PDF renderer that fails, no server needed) |
+| Vitest | **783/783 in 81 files** |
+| Cypress in Edge | **339/340 in one run of all 46 specs (the one failure: every request answered 502 for a moment late in the run; leave-page-registry alone 10/10)** |
+| Production build | OK |
+
+The audit (TKT-T391WX, ARCHITECTURE.md §11): A1 a put-back on an imported shipment answered "No active booking integration" (nothing
+was sent: the request runs in the imported-shipment context), now 409 IMPORTED_SHIPMENT; A2 a BC01 that couldn't be rendered stopped
+the carrier-answer e-mail; A3 two GL Export runs at once reported each other's held-back lines; A4 a charge name only a Charge Default
+line or a GL mapping used could be renamed; A5 an office save without the switch switched the e-mails off; A6 a recipient's name went
+into the To header with angle brackets or line breaks. The PDF render service's headless Edge processes stopped by their profile after
+each run.
+
+Found by the full run (159/161 the first time): `tests/definitions-registries.test.js`, outside K1's file-by-file set, created automated
+charge definitions labelled "Test Handling Fee" and others the Charge Codes list doesn't have, which K1 refuses on purpose (a
+definition's label is the charge on the line it adds). The test now adds its labels to the list first (`ensureChargeNames`) and checks
+that a label off the list is refused: 28/28. The other failure was the audit test's own check of GET …/put-back, which expected 200 or
+409 where the answer is 400 "isn't a part of a split order" (correct for a shipment that isn't a split part); the check was fixed.
+
 ### 2026-12-04: v0.91.21 "Survey" release run (phases 3 and 4, the Next restyle, audit TKT-T9YOX9)
 
 On the CI replica's emptied databases, after the audit's fix (A1, the refused-save list).

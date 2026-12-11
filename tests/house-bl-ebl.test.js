@@ -117,7 +117,7 @@ const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
 
     console.log("\nUnpaid collect charges: SREQ is rejected (SREJ); AREQ surrenders for amendment");
     const b = await ready("B", { freightTerms: "Collect" });
-    await request("POST", `/api/shipments/${b.shipment.id}/cost-lines`, { type: "SELL", chargeCode: "OFR", amount: 2150, currency: "USD", paymentIndicator: "Collect" }, token);
+    await request("POST", `/api/shipments/${b.shipment.id}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", amount: 2150, currency: "USD", paymentIndicator: "Collect" }, token);
     await issuePaper(b.shipment.id);
     await request("POST", `/api/customers/${b.shipper.id}/identifiers`, { idType: "WAVE", idCode: `WAVE-VLF-B${rand}`, countryIso2: "NL" }, token);
     const bSent = await issueEbl(b.shipment.id);

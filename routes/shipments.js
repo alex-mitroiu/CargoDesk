@@ -5,6 +5,7 @@ const { impliedPrincipal, followPrincipal, payerOf } = require("../lib/incoterm-
 const { freightTermsValue, incotermFreightTerms, followFreightTerms, freightTermOf } = require("../lib/payment-terms");
 const { routeProblems, routeVerdict, refusal: routeRefusal } = require("../lib/route-rules");
 const shipmentRules = require("../lib/validation/shipment");
+const { nextContractRemoved } = require("../lib/contract-removed");
 const { PACKAGE_CODES, TO_ORDER_MODES } = require("../lib/house-bl");
 const dangerousGoods = require("../lib/dangerous-goods");
 const reeferSettings = require("../lib/reefer-settings");
@@ -68,7 +69,8 @@ module.exports = function shipmentsRoutes(app, ctx) {
              cb.changed_fields AS booking_changed_fields,
              cb.drift AS booking_drift,
              cb.confirmed_teu AS booking_confirmed_teu,
-             COALESCE(ctr_teu.teu, 0) AS teu`;
+             COALESCE(ctr_teu.teu, 0) AS teu,
+             sparts.n AS split_parts`;
   const SHIPMENT_ENRICHMENT_JOINS = `
       LEFT JOIN (SELECT shipment_id, SUM(${COST_LINE_EFFECTIVE_USD_SQL}) AS total
                  FROM shipment_cost_lines WHERE type='BUY' GROUP BY shipment_id) buy
@@ -84,7 +86,10 @@ module.exports = function shipmentsRoutes(app, ctx) {
       LEFT JOIN carrier_bookings cb ON cb.shipment_id = s.id
       LEFT JOIN (SELECT shipment_id, COALESCE(SUM(${TEU_EXPR()}),0) AS teu
                  FROM containers GROUP BY shipment_id) ctr_teu
-             ON ctr_teu.shipment_id = s.id`;
+             ON ctr_teu.shipment_id = s.id
+      LEFT JOIN (SELECT COALESCE(split_from, id) AS root, COUNT(*) AS n
+                 FROM shipments WHERE split_part IS NOT NULL GROUP BY COALESCE(split_from, id)) sparts
+             ON s.split_part IS NOT NULL AND sparts.root = COALESCE(s.split_from, s.id)`;
   // Exposed via ctx (2026-09-12 QA finding) so routes/quotes.js's own shipment-returning route
   // (POST .../convert) can reuse the identical enrichment instead of a 4th hand-copied bare
   // SELECT * that would just recreate the same "one response quietly lags the others" bug this
@@ -1001,6 +1006,17 @@ module.exports = function shipmentsRoutes(app, ctx) {
       throw e;
     }
     if (updatedRows.length === 0) return err(res, "Not found", 404);
+    // The contract came off, or a contract or a type settled it (validation phase 2b, lib/contract-removed.js): the banner on
+    // Contracts & Schedules. Why comes from the screen (contractRemovedWhy { reason, detail }: Save route sends "route"), or
+    // from the cargo-date guard above.
+    {
+      const why = reqBody.contractRemovedWhy && typeof reqBody.contractRemovedWhy === "object" ? reqBody.contractRemovedWhy : {};
+      const by = req.user?.name || req.user?.email || "";
+      const next = nextContractRemoved(existing, { contractId: effContractId, contractType: effContractType }, scheduleDropped
+        ? { reason: "dates", detail: `The cargo is ready (${String(cargoReadyDate).slice(0, 10)}) after the ETD (${String(etd).slice(0, 10)}), so the contract and the sailing came off`, by }
+        : { reason: why.reason, detail: why.detail, by });
+      if (next !== undefined) await query("UPDATE shipments SET contract_removed=$1 WHERE id=$2", [next, req.params.id]);
+    }
     // The House B/L facts outside the big UPDATE: to order, and where the number came from (typed now).
     if (blToOrder !== (existing.bl_to_order || "") || blNumberChanged) {
       await query("UPDATE shipments SET bl_to_order=$1, bl_number_source=$2 WHERE id=$3",

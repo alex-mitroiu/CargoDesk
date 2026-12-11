@@ -9,7 +9,7 @@ const MOVEMENT_TYPES = ["", "FCL", "LCL"];
 // — duplicated rather than imported, same page-scoped-duplication precedent as this codebase's
 // other small, rarely-changing shared constants, so a Charge Defaults change never risks the
 // unrelated Cost Entry modal.
-const CHARGE_CODES = ["Ocean Freight", "Origin THC", "Destination THC", "B/L Fee", "Customs", "Inland", "Haulage", "Other"];
+// The charge names come from the Charge Codes list (K1, lib/charge-codes.js; was a fixed list of 8 names here).
 
 module.exports = function chargeDefaultSetupsRoutes(app, ctx) {
   const { query, ok, err, uid, requireRole, mapChargeDefaultSetup, mapChargeDefaultLine } = ctx;
@@ -41,11 +41,13 @@ module.exports = function chargeDefaultSetupsRoutes(app, ctx) {
       originRegion, originCountry, originLocation, destRegion, destCountry, destLocation } };
   }
 
-  function validateLines(lines) {
+  async function validateLines(lines) {
     if (!Array.isArray(lines) || !lines.length) return { error: "Add at least one charge or cost line" };
     for (const l of lines) {
       if (!["BUY", "SELL"].includes(l.type)) return { error: "Each line's type must be BUY or SELL" };
-      if (!CHARGE_CODES.includes(l.chargeCode)) return { error: `Each line's chargeCode must be one of: ${CHARGE_CODES.join(", ")}` };
+      const picked = await ctx.chargeCodes.checkTyped(l.chargeCode, { type: l.type });
+      if (!picked.ok) return { error: picked.error };
+      l.chargeCode = picked.name;
       if (l.amount == null || !Number.isFinite(Number(l.amount)) || Number(l.amount) < 0) return { error: "Each line needs a non-negative amount" };
     }
     return { lines };
@@ -67,7 +69,7 @@ module.exports = function chargeDefaultSetupsRoutes(app, ctx) {
   app.post("/api/charge-default-setups", write, async (req, res) => {
     const { scope, error: scopeError } = validateAndNormalizeScope(req.body || {});
     if (scopeError) return err(res, scopeError);
-    const { lines, error: linesError } = validateLines(req.body?.lines);
+    const { lines, error: linesError } = await validateLines(req.body?.lines);
     if (linesError) return err(res, linesError);
 
     const id = `CDS-${uid()}`;
@@ -96,7 +98,7 @@ module.exports = function chargeDefaultSetupsRoutes(app, ctx) {
     if (!existing) return err(res, "Not found", 404);
     const { scope, error: scopeError } = validateAndNormalizeScope(req.body || {});
     if (scopeError) return err(res, scopeError);
-    const { lines, error: linesError } = validateLines(req.body?.lines);
+    const { lines, error: linesError } = await validateLines(req.body?.lines);
     if (linesError) return err(res, linesError);
 
     await query(

@@ -12,6 +12,8 @@
 module.exports = function eblRoutes(app, ctx) {
   const { query, ok, err, requireRole, blockIfWrongSide, dcsaSimulator, eblPlatform } = ctx;
   const write = requireRole(["operator", "admin", "occ_bk"]);
+  // Test Tools lists show only the rows of shipments the user can see (audit R6, lib/test-tools-scope.js).
+  const scope = require("../lib/test-tools-scope")(ctx);
 
   ctx.ebl.registerRoutes(app);
   eblPlatform.registerRoutes(app);
@@ -40,7 +42,7 @@ module.exports = function eblRoutes(app, ctx) {
     const rows = refs.length ? await query(`SELECT reference, shipment_id FROM transport_documents WHERE role='HOUSE'
       AND reference IN (${refs.map((_, i) => `$${i + 1}`).join(",")})`, refs) : [];
     const shipmentOf = new Map(rows.map(r => [r.reference, r.shipment_id]));
-    ok(res, docs.map(d => ({ ...d, shipmentId: shipmentOf.get(d.transportDocumentReference) || null })));
+    ok(res, await scope.byShipment(req, docs.map(d => ({ ...d, shipmentId: shipmentOf.get(d.transportDocumentReference) || null })), d => d.shipmentId));
   });
   app.post("/api/test-tools/ebl-sim/documents/:ref/:action", write, async (req, res) => {
     if (!(await simOn(res))) return;

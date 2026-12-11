@@ -21,6 +21,7 @@
 import { ensureOffices } from "./helpers/offices.mjs";
 import { carrierActs, waitForCarrierReference, addContainer } from "./helpers/dcsa-sim.mjs";
 import { ensureContract } from "./helpers/contracts.mjs";
+import { officeFills } from "./helpers/quotes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0, failed = 0;
@@ -176,7 +177,7 @@ const offerBody = (over = {}) => ({
     await request("POST", `/api/quotes/${quote.id}/accept`, {}, token);
     r = await request("PUT", `/api/spot-offers/${A.id}`, offerBody({ offerRef: A.offerRef }), token);
     assert("once the quote is sent, the offer is fixed (409)", r.status === 409, JSON.stringify(r.body));
-    r = await request("POST", `/api/quotes/${quote.id}/convert`, {}, token);
+    r = await request("POST", `/api/quotes/${quote.id}/convert`, await officeFills(token, quote.id), token);
     const Q = r.body?.shipmentId;
     if (Q) cleanup.shipments.push(Q);
     assert("converted", r.status === 200 && !!Q, JSON.stringify(r.body).slice(0, 200));

@@ -11,6 +11,7 @@
 
 import http from "node:http";
 import { ensureOffices } from "./helpers/offices.mjs";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0;
@@ -73,7 +74,7 @@ async function scratchShipment(token) {
 
 const SAMPLE_HTML = `<html><body><h1>Freight Invoice (test fixture)</h1></body></html>`;
 
-async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
+async function addSellLine(shipmentId, token, amount, chargeCode = "Ocean Freight") {
   const res = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, {
     type: "SELL", chargeCode, currency: "USD", amount, exchangeRate: 1,
   }, token);
@@ -96,13 +97,14 @@ async function confirmDoc(shipmentId, docId, token) {
   try {
     console.log("Logging in...");
     const token = await login();
+    await ensureChargeNames(token, ["FUM"]);
     console.log("  ✓ Logged in");
 
     console.log("\nScratch shipment + SELL cost lines");
     const shipmentId = await scratchShipment(token);
     assert("scratch shipment created", !!shipmentId);
-    const line1 = await addSellLine(shipmentId, token, 500, "OFR");
-    const line2 = await addSellLine(shipmentId, token, 120, "DOC");
+    const line1 = await addSellLine(shipmentId, token, 500, "Ocean Freight");
+    const line2 = await addSellLine(shipmentId, token, 120, "Documentation Fee");
     assert("two SELL lines created", !!line1.id && !!line2.id);
 
     console.log("\nGenerate + confirm a real FR01 invoice, with sourceCostLineIds recorded");
@@ -116,7 +118,7 @@ async function confirmDoc(shipmentId, docId, token) {
     console.log("\nReversing a draft doc is rejected (generate a second, unconfirmed invoice)");
     // The draft bills a line of its own: the confirmed invoice above already holds line1, and a
     // line can be on only one live billing document (TKT-2F19XD).
-    const draftLine = await addSellLine(shipmentId, token, 35, "DOC");
+    const draftLine = await addSellLine(shipmentId, token, 35, "Documentation Fee");
     const draftDoc = await generateInvoiceDoc(shipmentId, token, { sourceCostLineIds: [draftLine.id] });
     const draftReverse = await request("POST", `/api/shipments/${shipmentId}/documents/${draftDoc.id}/reverse`, {}, token);
     assert("reversing a draft invoice 409s", draftReverse.status === 409, JSON.stringify(draftReverse.body));

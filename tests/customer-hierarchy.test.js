@@ -58,7 +58,7 @@ async function login() {
   return body.token;
 }
 
-async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
+async function addSellLine(shipmentId, token, amount, chargeCode = "Ocean Freight") {
   const res = await request("POST", `/api/shipments/${shipmentId}/cost-lines`, {
     type: "SELL", chargeCode, currency: "USD", amount, exchangeRate: 1,
   }, token);
@@ -109,8 +109,8 @@ async function addSellLine(shipmentId, token, amount, chargeCode = "OFR") {
       principalId: child.body.id, principalName: "Test Hierarchy Regional Branch",
       emoOfficeId: defaultEmoOfficeId, imoOfficeId: defaultImoOfficeId,
     }, token);
-    await addSellLine(shipParent.body.id, token, 1000, "OFR");
-    await addSellLine(shipChild.body.id, token, 500, "OFR");
+    await addSellLine(shipParent.body.id, token, 1000, "Ocean Freight");
+    await addSellLine(shipChild.body.id, token, 500, "Ocean Freight");
 
     console.log("\nWithout rollup — parent and child show as two separate rows");
     const flat = await request("GET", "/api/margin/summary", null, token);

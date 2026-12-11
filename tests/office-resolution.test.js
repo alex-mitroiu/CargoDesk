@@ -164,29 +164,51 @@ function ruleTests() {
       if (half.status === 201) cleanup.shipments.push(half.body.id);
     }
 
+    // Quote conversion (validation phase 2b, TKT-VP6HMB): the rule picks both offices; a side it can't pick is asked for
+    // in the conversion dialog (GET …/conversion says so) and the convert route refuses until it comes. It used to
+    // convert anyway with the side empty and a warning.
     console.log("\nQuote conversion gets both offices");
-    const convertQuote = async (pol, pod) => {
+    const acceptedQuote = async (pol, pod) => {
       const q = await request("POST", "/api/quotes", {
-        customerName: "Office Rule Freight BV", pol, pod, carrierCode: "MAEU", validUntil: futureDate(7),
+        customerName: "Office Rule Freight BV", consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999",
+        pol, pod, carrierCode: "MAEU", validUntil: futureDate(7),
         lines: [{ serviceCode: "OF", description: "Ocean Freight", quantity: "1", rate: "1800", currency: "USD" }],
       }, token);
       if (q.status !== 201) throw new Error(`Quote create failed (${q.status}): ${JSON.stringify(q.body)}`);
       cleanup.quotes.push(q.body.id);
       await request("POST", `/api/quotes/${q.body.id}/send`, {}, token);
       await request("POST", `/api/quotes/${q.body.id}/accept`, {}, token);
-      const c = await request("POST", `/api/quotes/${q.body.id}/convert`, {}, token);
+      return q.body.id;
+    };
+    const convert = async (quoteId, fills = {}) => {
+      const c = await request("POST", `/api/quotes/${quoteId}/convert`, fills, token);
       if (c.status === 200) cleanup.shipments.push(c.body.shipmentId);
       return c;
     };
-    const conv = await convertQuote(route.pol, route.pod);
+    const onRoute = await acceptedQuote(route.pol, route.pod);
+    const seen = (await request("GET", `/api/quotes/${onRoute}/conversion`, null, token)).body;
+    assert("the dialog shows the rule's EMO", seen.offices.emo.officeId === (res.body.emo.officeId || null)
+      && seen.offices.emo.source === (res.body.emo.officeId ? "auto" : "none"), JSON.stringify(seen.offices.emo));
+    assert("the dialog shows the rule's IMO", seen.offices.imo.officeId === (res.body.imo.officeId || null), JSON.stringify(seen.offices.imo));
+    const conv = await convert(onRoute, {
+      ...(res.body.emo.officeId ? {} : { emoOfficeId }), ...(res.body.imo.officeId ? {} : { imoOfficeId }) });
     assert("converted (200)", conv.status === 200, JSON.stringify(conv.body));
-    assert("EMO from the rule", (conv.body.shipment?.emoOfficeId || null) === (res.body.emo.officeId || null), JSON.stringify(conv.body.shipment));
-    assert("IMO from the rule", (conv.body.shipment?.imoOfficeId || null) === (res.body.imo.officeId || null), JSON.stringify(conv.body.shipment));
-    assert("a warning only when a side stayed empty", !!conv.body.officeWarning === !(res.body.emo.officeId && res.body.imo.officeId), conv.body.officeWarning);
-    const convNone = await convertQuote("AQXXX", route.pod);
-    assert("a POL nothing fits still converts (200)", convNone.status === 200, JSON.stringify(convNone.body));
-    assert("…with the EMO left empty", !convNone.body.shipment?.emoOfficeId, JSON.stringify(convNone.body.shipment));
-    assert("…and a warning that says what to do", /No export managing office .*Reassign Office/.test(convNone.body.officeWarning || ""), convNone.body.officeWarning);
+    assert("EMO from the rule", conv.body.shipment?.emoOfficeId === (res.body.emo.officeId || emoOfficeId), JSON.stringify(conv.body.shipment));
+    assert("IMO from the rule", conv.body.shipment?.imoOfficeId === (res.body.imo.officeId || imoOfficeId), JSON.stringify(conv.body.shipment));
+    assert("no office warning any more", !conv.body.officeWarning, conv.body.officeWarning);
+
+    const offRoute = await acceptedQuote("AQXXX", route.pod);
+    const none2 = (await request("GET", `/api/quotes/${offRoute}/conversion`, null, token)).body;
+    assert("a POL nothing fits: the dialog asks for the EMO", none2.offices.emo.source === "none" && none2.needs.some(n => n.field === "emoOfficeId"), JSON.stringify(none2));
+    assert("…saying why", /No export office at AQXXX/.test(none2.offices.emo.reason || ""), none2.offices.emo.reason);
+    const bareConv = await convert(offRoute, res.body.imo.officeId ? {} : { imoOfficeId });
+    assert("converting without it is refused (400 VALIDATION, emoOfficeId)", bareConv.status === 400 && bareConv.body.code === "VALIDATION"
+      && bareConv.body.problems.some(p => p.field === "emoOfficeId"), JSON.stringify(bareConv.body));
+    const wrongDept = await convert(offRoute, { emoOfficeId: imoOfficeId, ...(res.body.imo.officeId ? {} : { imoOfficeId }) });
+    assert("an import office picked as the EMO is refused (400)", wrongDept.status === 400
+      && wrongDept.body.problems?.some(p => p.field === "emoOfficeId" && p.rule === "office-department"), JSON.stringify(wrongDept.body));
+    const picked = await convert(offRoute, { emoOfficeId, ...(res.body.imo.officeId ? {} : { imoOfficeId }) });
+    assert("the EMO picked in the dialog converts it (200)", picked.status === 200 && picked.body.shipment?.emoOfficeId === emoOfficeId, JSON.stringify(picked.body.shipment || picked.body));
   } catch (e) {
     console.error(e);
     failed++;

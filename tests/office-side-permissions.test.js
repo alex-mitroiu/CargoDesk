@@ -21,6 +21,7 @@
  */
 
 import http from "node:http";
+import { ensureChargeNames } from "./helpers/charge-codes.mjs";
 
 const BASE = "http://localhost:3001";
 let passed = 0;
@@ -69,6 +70,7 @@ async function login(email, password) {
   try {
     admin = await login("claudeagent@localhost", "TestFixture!2026Zq");
     const rand = Math.random().toString(36).slice(2, 8);
+    await ensureChargeNames(admin, [`OSP Unclassified ${rand}`]);
 
     console.log("Setup — two scratch offices, one shipment straddling both, two scoped users");
     const offA = await request("POST", "/api/offices", { name: `OSP Export ${rand}`, unlocode: `Y${rand.slice(0, 4).toUpperCase()}`, countryCode: "NL", department: "SE" }, admin);

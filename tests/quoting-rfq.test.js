@@ -15,6 +15,7 @@
  */
 
 import http from "node:http";
+import { officeFills } from "./helpers/quotes.mjs";
 
 let passed = 0;
 let failed = 0;
@@ -172,8 +173,35 @@ const pastDate = days => new Date(Date.now() - days * 86400000).toISOString().sl
     const accept3 = await request("POST", `/api/quotes/${quote3Id}/accept`, {}, token);
     assert("quote3 accepted", accept3.status === 200 && accept3.body.status === "Accepted", JSON.stringify(accept3.body));
 
-    const convert = await request("POST", `/api/quotes/${quote3Id}/convert`, {}, token);
+    // Validation phase 2b (TKT-VP6HMB): the quote has no consignee, Incoterm or commodity; a shipment needs them on every
+    // path, so the conversion dialog asks for them and the convert route refuses until they come.
+    console.log("\nConvert — what the quote lacks is asked for, and the quote itself doesn't change");
+    const conversion = await request("GET", `/api/quotes/${quote3Id}/conversion`, null, token);
+    const needed = (conversion.body.needs || []).map(n => n.field);
+    assert("the dialog's answer lists what the quote gives", conversion.status === 200
+      && ["Shipper", "Route", "Contract"].every(l => conversion.body.have.some(h => h.label === l)), JSON.stringify(conversion.body.have));
+    assert("…and what a shipment still needs: consignee, Incoterm, commodity", ["consigneeId", "incoterm", "commodityCode"].every(f => needed.includes(f)), JSON.stringify(needed));
+    assert("…nothing the quote itself would have to change", conversion.body.blocked.length === 0, JSON.stringify(conversion.body.blocked));
+    assert("…the principal follows the Incoterm (the quote names none)", conversion.body.principal.fromQuote === false, JSON.stringify(conversion.body.principal));
+    const bare = await request("POST", `/api/quotes/${quote3Id}/convert`, {}, token);
+    assert("converting without them is refused (400 VALIDATION)", bare.status === 400 && bare.body.code === "VALIDATION", JSON.stringify(bare.body));
+    assert("…naming each missing field", ["consigneeId", "incoterm", "commodityCode"].every(f => (bare.body.problems || []).some(p => p.field === f)),
+      JSON.stringify((bare.body.problems || []).map(p => p.field)));
+    assert("…and nothing is created: the quote is still Accepted", (await request("GET", `/api/quotes/${quote3Id}`, null, token)).body.status === "Accepted");
+    const offices = await officeFills(token, quote3Id);
+    const badIncoterm = await request("POST", `/api/quotes/${quote3Id}/convert`, { consigneeName: "Hudson Import Inc", incoterm: "FOX", commodityCode: "9999", ...offices }, token);
+    assert("an Incoterm that isn't one is refused (400)", badIncoterm.status === 400 && /FOX isn't an Incoterm/.test(badIncoterm.body?.error || ""), JSON.stringify(badIncoterm.body));
+    const fills = { consigneeName: "Hudson Import Inc", incoterm: "CIF", commodityCode: "9999", ...offices };
+    const convert = await request("POST", `/api/quotes/${quote3Id}/convert`, fills, token);
     assert("convert succeeds (200)", convert.status === 200, JSON.stringify(convert.body));
+    assert("the shipment has what was filled in", convert.body.shipment?.consigneeName === "Hudson Import Inc" && convert.body.shipment?.incoterm === "CIF"
+      && convert.body.shipment?.commodityCode === "9999", JSON.stringify(convert.body.shipment));
+    assert("CIF: the principal is the shipper (the quote's customer)", convert.body.shipment?.principalName === "Gamma Freight", convert.body.shipment?.principalName);
+    assert("the quote stays as the customer accepted it", convert.body.quote?.incoterm === "" && convert.body.quote?.consigneeName === ""
+      && convert.body.quote?.commodityCode === "", JSON.stringify(convert.body.quote));
+    const created = ((await request("GET", `/api/shipments/${convert.body.shipmentId}/events?types=SHIPMENT_CREATED`, null, token)).body?.results || [])[0];
+    assert("the History says what was filled in at conversion", created?.meta?.filledAtConversion?.incoterm === "CIF"
+      && created.meta.filledAtConversion.consigneeName === "Hudson Import Inc", JSON.stringify(created));
     assert("quote status is Converted", convert.body.quote.status === "Converted", JSON.stringify(convert.body.quote));
     assert("convertedShipmentId is set", !!convert.body.shipmentId);
     // The full mapped shipment must come back inline — the frontend drops it straight into its own

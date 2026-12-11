@@ -8,6 +8,8 @@ import { Inp, Sel, Field } from "../../components/primitives/Form";
 import { Modal, ConfirmModal } from "../../components/primitives/Modal";
 import ActionMenu from "../../components/primitives/ActionMenu";
 import { IconPencil, IconClose } from "../../components/primitives/Icon";
+import useChargeCodes from "../../hooks/useChargeCodes";
+import { chargeOptions } from "../../utils/chargeCodes";
 
 // ─── GL Export — Charge Code -> GL Account mapping (Master Data -> Finance) ────────────
 // Drives lib/gl-export.js's journal-entry export: every BUY/SELL charge code the app actually
@@ -15,11 +17,12 @@ import { IconPencil, IconClose } from "../../components/primitives/Icon";
 // debit/credit. The 3 standing control accounts (AR, AP, and Unmapped/Suspense — where a charge
 // code with no row below falls) live on the generic Application Settings, not a row here.
 
-const CHARGE_CODES = ["Ocean Freight", "Origin THC", "Destination THC", "B/L Fee", "Customs", "Inland", "Haulage", "Other"];
 const TYPES = [{ value: "SELL", label: "SELL (Revenue)" }, { value: "BUY", label: "BUY (Expense)" }];
 
 const MappingForm = ({ init = {}, onSave, onCancel }) => {
-  const [chargeCode, setChargeCode] = useState(init.chargeCode || CHARGE_CODES[0]);
+  // K1 (2026-12-09): the charges come from the Charge Codes list; the server checks the name against it.
+  const { rows: chargeRows } = useChargeCodes();
+  const [chargeCode, setChargeCode] = useState(init.chargeCode || "Ocean Freight");
   const [type, setType] = useState(init.type || "SELL");
   const [glAccountCode, setGlAccountCode] = useState(init.glAccountCode || "");
   const [glAccountName, setGlAccountName] = useState(init.glAccountName || "");
@@ -30,7 +33,7 @@ const MappingForm = ({ init = {}, onSave, onCancel }) => {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         <Sel label="Charge Code" value={chargeCode} onChange={setChargeCode} disabled={isEdit}
-          options={CHARGE_CODES.map(c => ({ value: c, label: c }))} />
+          options={chargeOptions(chargeRows, type, chargeCode)} />
         <Sel label="Type" value={type} onChange={setType} disabled={isEdit} options={TYPES} />
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 12 }}>

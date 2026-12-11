@@ -106,6 +106,8 @@ const GenerateStatementModal = ({ onClose, onGenerated }) => {
   const currency = chosen[0]?.currency;
   const mixedCurrency = chosen.length > 0 && chosen.some(r => r.currency !== currency);
   const held = data ? data.held.filter(h => (h.entityId || "") === (entityId ?? "")) : [];
+  // K1: charges whose name is off the Charge Codes list, left out until corrected on Cost Entry.
+  const needName = data ? (data.needName || []).filter(h => (h.entityId || "") === (entityId ?? "")) : [];
   const others = entities.filter(e => e.id !== entityId);
 
   const generate = async () => {
@@ -199,6 +201,12 @@ const GenerateStatementModal = ({ onClose, onGenerated }) => {
               <div data-testid="statement-held" style={{ padding: "8px 12px", fontFamily: T.body, fontSize: 12, color: T.textMuted, background: T.bg, borderTop: `1px solid ${T.border}` }}>
                 {held.length} charge{held.length !== 1 ? "s are" : " is"} already billed — not offered
                 ({held.map(h => `${h.chargeCode} on ${h.billedOn?.kind === "statement" ? h.billedOn.id : (h.billedOn?.label || h.billedOn?.docType)}`).join(", ")})
+              </div>
+            )}
+            {needName.length > 0 && (
+              <div data-testid="statement-need-name" style={{ padding: "8px 12px", fontFamily: T.body, fontSize: 12, color: T.warning, background: T.bg, borderTop: `1px solid ${T.border}` }}>
+                {needName.length} charge{needName.length !== 1 ? "s need" : " needs"} a name from the Charge Codes list first — not offered; correct {needName.length !== 1 ? "them" : "it"} on the shipment's Cost Entry
+                ({needName.map(h => `${h.chargeCode} on ${h.shipmentId}`).join(", ")})
               </div>
             )}
           </div>

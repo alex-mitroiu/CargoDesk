@@ -3,6 +3,7 @@ import { api } from "../../api";
 import { T } from "../../tokens";
 import { toast } from "../../toast";
 import { useAuth } from "../../AuthContext";
+import OfficeBookingNotices from "../../components/shared/OfficeBookingNotices";
 
 const DEPT_COLOR  = { SE: { bg: "#3b82f618", text: "#3b82f6" }, SI: { bg: "#10b98118", text: "#10b981" } };
 const DEPT_LABELS = { SE: "Sea Export", SI: "Sea Import" };
@@ -234,6 +235,9 @@ function OfficeMailSettingsModal({ officeId, onClose }) {
             style={{ accentColor: T.accent, width: 16, height: 16 }} />
           <span style={{ fontFamily: T.body, fontSize: 13, color: T.text }}>Active</span>
         </label>
+
+        {/* C2: e-mails to each shipment's addresses when the carrier answers its booking (off until switched on here). */}
+        <OfficeBookingNotices officeId={officeId} accountSaved={!!data?.id} accountActive={!!data?.isActive} />
 
         {testOpen && (
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 14,

@@ -91,8 +91,11 @@ export function bookingBanner(booking, { latestInbound = null, latestAmendment =
   // L4 (2026-11-25, option A, approved): the carrier confirmed fewer containers than asked; space counts what it confirmed.
   if (status === "Confirmed" && booking.partial?.lines?.length) {
     const what = booking.partial.lines.map(l => `${l.confirmed} of the ${l.asked} × ${l.code}`).join(" and ");
+    // "Book the other N separately" (C1, mockup c5ba86a6 question 2 A): opens the split with those containers and the next sailing.
+    const rest = booking.partial.lines.reduce((n, l) => n + Math.max(0, (Number(l.asked) || 0) - (Number(l.confirmed) || 0)), 0);
     return { tone: "act", title: `${carrier} confirmed ${what} you asked for.`,
-      text: `Space counts only what ${carrier} confirmed (${booking.partial.confirmedTeu} TEU). Ask ${carrier} to amend, or take a container off the shipment and book it separately.` };
+      text: `Space counts only what ${carrier} confirmed (${booking.partial.confirmedTeu} TEU). Book the other ${rest} on a part of their own, on the next sailing, or ask ${carrier} to amend.`,
+      ...(rest > 0 ? { cta: "split", splitCount: rest } : {}) };
   }
   if (status === "Pending")
     return { tone: "wait", title: `Waiting for ${carrier}.`, text: `The booking request was ${dcsaState ? `answered ${dcsaState} (${dcsaLabel(dcsaState).toLowerCase()})` : "sent"}. ${carrier} confirms or rejects it; nothing is needed from you.` };

@@ -208,7 +208,7 @@ async function setSource(token, value) {
     }, token);
     assert("rollup shipment create succeeds", rollupShip.status === 201, JSON.stringify(rollupShip.body));
     rollupShipId = rollupShip.body.id;
-    const costLine = await request("POST", `/api/shipments/${rollupShipId}/cost-lines`, { type: "SELL", chargeCode: "OFR", amount: 750 }, token);
+    const costLine = await request("POST", `/api/shipments/${rollupShipId}/cost-lines`, { type: "SELL", chargeCode: "Ocean Freight", amount: 750 }, token);
     assert("SELL cost line created", costLine.status === 201, JSON.stringify(costLine.body));
 
     const margin = await request("GET", "/api/margin/summary?groupByParent=true", null, token);

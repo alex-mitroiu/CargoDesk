@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { T, IMDG_CLASSES } from "../../tokens";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -10,13 +11,16 @@ import { deriveHaulageNeeds } from "../../pages/shipments/ShipmentFormPage";
 import useContractMismatch from "../../hooks/useContractMismatch";
 import ContractMismatchModal from "./ContractMismatchModal";
 import { AnyIcon, IconClipboard, IconLink, IconRefresh, IconPencil, IconWarning, IconCheck,
-  IconMail, IconMailUnread, IconLock, IconGroup, IconArrowUp, IconArrowDown, IconDownload } from "../primitives/Icon";
+  IconMail, IconMailUnread, IconLock, IconGroup, IconArrowUp, IconArrowDown, IconDownload, IconCopy } from "../primitives/Icon";
 import ShipmentQaExportModal, { ImportedChip, ImportedShipmentBanner } from "./ShipmentQaExport";
+import CopyShipmentModal from "./CopyShipmentModal";
 import { fmtCurr } from "../../utils/invoiceGenerator";
 import { onCargoValueChanged } from "../../cargoValueBus";
 import { onLegsScheduleChanged } from "../../legsScheduleBus";
 import { deriveLoopCode } from "../../utils/scheduleLoop";
 import { isShipmentLocked } from "../../utils/shipmentLock";
+import { canEditShipmentSide } from "../../utils/officeSide";
+import PutBackModal from "./PutBackModal";
 import LoopRouteModal from "./LoopRouteModal";
 import { LegRoleChip, viaText } from "./LegRoles";
 import { ACTUAL_SOURCES } from "../../utils/legChain";
@@ -279,7 +283,63 @@ const RouteStrip = ({ shipment, legs, ctrs, teu, dgClasses, dgMeaning, isDg }) =
 // horizonNext: the Trade Horizon next header (route strip, the user's facts and order) — App.jsx passes it on the pages
 // built in Next (src/utils/horizonNextPages.js: Contracts & Schedules, Carrier Booking). The user's rule (2026-11-18):
 // every design and build uses the latest patterns, so a page gets this header when it is next built.
-const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, onNavigateToParties, onUpdate, onRefresh, onEdit, horizonNext = false }) => {
+// The parts of a split order (C1, TKT-7ZSQ0F; mockup c5ba86a6 "After the split"): every part, this one marked; a link opens
+// it (a hash change, so App's leave-page guard runs). GET /api/shipments/:id/parts; nothing until the shipment is split.
+export const PartsStrip = ({ shipment }) => {
+  const auth = useAuth();
+  const [parts, setParts] = useState(null);
+  const [putBack, setPutBack] = useState(null);
+  const [putBackOpen, setPutBackOpen] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    let live = true;
+    if (!shipment.splitPart) { setParts(null); setPutBack(null); return undefined; }
+    api.shipments.parts(shipment.id).then(r => { if (!live) return; setParts(r?.parts?.length > 1 ? r.parts : null); setPutBack(r?.putBack || null); })
+      .catch(() => { if (live) { setParts(null); setPutBack(null); } });
+    return () => { live = false; };
+  }, [shipment.id, shipment.splitPart, shipment.splitParts, shipment.status, nonce]);
+  if (!parts) return null;
+  // Putting this part back (C1 question 6 A): a part, export side, not locked, nothing already under way.
+  const canPutBack = !!shipment.splitFrom && !putBack && !isShipmentLocked(shipment) && canEditShipmentSide(auth, shipment, "export");
+  return (
+    <>
+      <span data-testid="shipment-detail-header-parts" aria-label="Parts of this order" style={{ display: "inline-flex", gap: 2, marginLeft: 6, padding: 2,
+        border: `1px solid ${HZ.border}`, borderRadius: 999 }}>
+        {parts.map(p => {
+          const here = p.id === shipment.id;
+          return (
+            <a key={p.id} href={`#shipments/${p.id}`} aria-current={here ? "page" : undefined} data-testid={`shipment-detail-header-part-${p.part}`}
+              title={`${p.id}: part ${p.part} of ${parts.length}${p.status === "Cancelled" ? " (cancelled)" : ""}`}
+              style={{ fontFamily: HZ_MONO, fontSize: 11, fontWeight: 600, padding: "2px 9px", borderRadius: 999, textDecoration: p.status === "Cancelled" ? "line-through" : "none",
+                color: here ? HZ.cyan : HZ.textMuted, background: here ? HZ.cyanBg : "transparent", whiteSpace: "nowrap" }}>
+              {p.id} · {p.part}
+            </a>
+          );
+        })}
+      </span>
+      {putBack && (
+        <span data-testid="shipment-detail-header-put-back" title={putBack.note || undefined} style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 6,
+          fontFamily: HZ_BODY, fontSize: 11, fontWeight: 600, padding: "2px 10px", borderRadius: 999, border: `1px solid ${HZ.border}`, color: HZ.warn, whiteSpace: "nowrap" }}>
+          <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: HZ.warn, boxShadow: `0 0 8px ${HZ.warn}` }} />
+          Putting {putBack.partId} back: {putBack.status === "amending" ? `waiting for the carrier to confirm ${putBack.intoId}'s ${putBack.intoBookingStatus === "Confirmed" ? "amendment" : "update"}`
+            : `waiting for the carrier to cancel ${putBack.partId}'s booking`}
+        </span>
+      )}
+      {canPutBack && (
+        <button type="button" data-testid="shipment-detail-header-put-back-btn" onClick={() => setPutBackOpen(true)}
+          style={{ marginLeft: 6, fontFamily: HZ_BODY, fontSize: 11, fontWeight: 600, padding: "2px 10px", borderRadius: 999, cursor: "pointer",
+            border: `1px solid ${HZ.border}`, background: HZ.tint, color: HZ.text, whiteSpace: "nowrap" }}>
+          Put back into {shipment.splitFrom}…
+        </button>
+      )}
+      {/* Portaled: the header's backdrop-filter would make the dialog's position: fixed resolve against the header. */}
+      {putBackOpen && createPortal(<PutBackModal shipment={shipment} onClose={() => setPutBackOpen(false)}
+        onDone={r => { setPutBackOpen(false); setNonce(n => n + 1); if (r?.putBack?.intoId) window.location.hash = `#shipments/${r.putBack.intoId}`; }} />, document.body)}
+    </>
+  );
+};
+
+const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, onNavigateToParties, onUpdate, onRefresh, onEdit, onCopied, horizonNext = false }) => {
   // Minimized by default (direct request) — resets to minimized on every new shipment rather
   // than persisting a preference, so "minimized by default" holds for every shipment visited,
   // not just the first one. Stays whatever the operator leaves it at while navigating between
@@ -291,6 +351,7 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
   const { canEditShipments: canEdit, shipmentLock, isAdmin } = useAuth();
   // Export for QA (2026-11-13): admins save the shipment as one JSON file for a test system.
   const [qaExportOpen, setQaExportOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
   const [schedules, setSchedules] = useState([]);
   const [screening, setScreening] = useState(null);
   const [complianceOpen, setComplianceOpen] = useState(false);
@@ -510,6 +571,7 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
             <IconClipboard size={12} />
           </button>
           {shipment.importedFrom && <ImportedChip style={{ marginLeft: 4 }} />}
+          <PartsStrip shipment={shipment} />
         </span>
         <span id="shphdr-movement-type" data-testid="shipment-detail-header-movement-type" style={{ fontFamily: HZ_MONO, fontSize: 10.8, fontWeight: 700, letterSpacing: "0.03em",
           padding: "3px 9px", borderRadius: 6, background: HZ.cyanBg, color: HZ.cyan,
@@ -592,6 +654,8 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
             title: openTicketCount > 0 ? `${openTicketCount} open ticket${openTicketCount > 1 ? "s" : ""}` : "Related tickets",
             onClick: () => setTicketsOpen(true) },
           ...(canEdit && !isShipmentLocked(shipment) ? [{ key: "edit", icon: IconPencil, title: "Edit Shipment", onClick: () => onEdit?.() }] : []),
+          // C3: a repeat order. Not gated by the lock: a Completed shipment is the usual one to copy.
+          ...(canEdit ? [{ key: "copy", icon: IconCopy, title: "Copy shipment…", onClick: () => setCopyOpen(true) }] : []),
           ...(isAdmin ? [{ key: "qa-export", icon: IconDownload, title: "Export for QA", onClick: () => setQaExportOpen(true) }] : []),
         ]} />
 
@@ -783,6 +847,7 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
       {ticketsOpen && <TicketsDrawer shipment={shipment} onClose={() => setTicketsOpen(false)} />}
 
       {qaExportOpen && <ShipmentQaExportModal shipment={shipment} onClose={() => setQaExportOpen(false)} />}
+      {copyOpen && <CopyShipmentModal shipmentId={shipment.id} onClose={() => setCopyOpen(false)} onDone={r => { setCopyOpen(false); onCopied?.(r); }} />}
 
       {loopModalOpen && (
         <LoopRouteModal code={loopCode} polCode={shipment.pol} podCode={shipment.pod}

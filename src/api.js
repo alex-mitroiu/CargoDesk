@@ -263,6 +263,22 @@ export const api = {
     get:    (id)      => req("GET",    `/shipments/${id}`),
     // Re-check on open (validation phase 4): today's rules over the saved shipment → { shipmentId, locked, checkedAt, problems }
     check:  (id)      => req("GET",    `/shipments/${id}/check`),
+    // Splitting a shipment (C1, lib/shipment-split.js): what the dialog shows, the split ({ containerIds, sailing: same | next
+    // | later }), and the parts of the order it belongs to.
+    splitOptions: (id)       => req("GET",  `/shipments/${id}/split`),
+    split:        (id, body) => req("POST", `/shipments/${id}/split`, body),
+    parts:        (id)       => req("GET",  `/shipments/${id}/parts`),
+    // Putting a part back into the order's first shipment (C1, question 6 A).
+    putBackOptions: (id)     => req("GET",  `/shipments/${id}/put-back`),
+    putBack:      (id)       => req("POST", `/shipments/${id}/put-back`, {}),
+    // Who is e-mailed when the carrier answers the booking (C2, lib/booking-notices.js): { recipients, office, sent, choices }.
+    notifyRecipients:      (id)              => req("GET",    `/shipments/${id}/notify-recipients`),
+    addNotifyRecipient:    (id, body)        => req("POST",   `/shipments/${id}/notify-recipients`, body),
+    removeNotifyRecipient: (id, recipientId) => req("DELETE", `/shipments/${id}/notify-recipients/${recipientId}`),
+    // Copying a shipment (C3, lib/shipment-copy.js): what the dialog shows, and the copy ({ containers, services, copies 1–10 })
+    // → { ids, shipment (the first) }.
+    copyOptions: (id)       => req("GET",  `/shipments/${id}/copy`),
+    copy:        (id, body) => req("POST", `/shipments/${id}/copy`, body),
     create: (data)    => req("POST",   "/shipments", data),
     update: (id, data)=> req("PUT",    `/shipments/${id}`, data),
     remove: (id)      => req("DELETE", `/shipments/${id}`),
@@ -613,6 +629,8 @@ export const api = {
     post:           (shipmentId, lineId)       => req("PATCH",  `/shipments/${shipmentId}/cost-lines/${lineId}/post`, {}),
     postBatch:      (shipmentId, ids)          => req("POST",   `/shipments/${shipmentId}/cost-lines/post-batch`, { ids }),
     adjust:         (shipmentId, lineId, d)    => req("POST",   `/shipments/${shipmentId}/cost-lines/${lineId}/adjust`, d),
+    // K1: a line whose name is off the Charge Codes list gets one from it (only the name changes).
+    correctCharge:  (shipmentId, lineId, chargeCode) => req("PUT", `/shipments/${shipmentId}/cost-lines/${lineId}/charge-code`, { chargeCode }),
   },
   carrierInvoices: {
     list:      (p = {})    => req("GET",    `/carrier-invoices?${tableQs(p)}`),
@@ -654,6 +672,16 @@ export const api = {
     create: (d)     => req("POST",   "/charge-code-definitions", d),
     update: (id, d) => req("PUT",    `/charge-code-definitions/${id}`, d),
     remove: (id)    => req("DELETE", `/charge-code-definitions/${id}`),
+  },
+  // The Charge Codes list (K1, lib/charge-codes.js): every cost line names its charge from it. Not the automated charge
+  // definitions above (api.chargeCodes, an older name).
+  chargeCodeList: {
+    list:             ()             => req("GET",    "/charge-codes"),
+    create:           (d)            => req("POST",   "/charge-codes", d),
+    update:           (code, d)      => req("PUT",    `/charge-codes/${encodeURIComponent(code)}`, d),
+    remove:           (code)         => req("DELETE", `/charge-codes/${encodeURIComponent(code)}`),
+    namesToCorrect:   ()             => req("GET",    "/charge-codes/names-to-correct"),
+    shipmentsForName: (name)         => req("GET",    `/charge-codes/names-to-correct/shipments?name=${encodeURIComponent(name)}`),
   },
   packTypes: {
     list:   ()      => req("GET",    "/pack-type-definitions"),
@@ -1087,7 +1115,10 @@ export const api = {
     send:    (id)        => req("POST",   `/quotes/${id}/send`),
     accept:  (id)        => req("POST",   `/quotes/${id}/accept`),
     decline: (id, data)  => req("POST",   `/quotes/${id}/decline`, data),
-    convert: (id)        => req("POST",   `/quotes/${id}/convert`),
+    // What converting needs (validation phase 2b): what the quote gives, what a shipment still needs, the offices.
+    conversion: (id)     => req("GET",    `/quotes/${id}/conversion`),
+    // fills: { consigneeId, consigneeName, incoterm, commodityCode, carrierCode, emoOfficeId, imoOfficeId }, shipment only.
+    convert: (id, fills = {}) => req("POST", `/quotes/${id}/convert`, fills),
     expiring: (days)     => req("GET",    `/quotes/expiring${days ? `?days=${days}` : ""}`),
   },
   opportunities: {
@@ -1135,6 +1166,9 @@ export const api = {
     get:      (officeId)       => req("GET",  `/offices/${officeId}/mail-settings`),
     update:   (officeId, data) => req("PUT",  `/offices/${officeId}/mail-settings`, data),
     sendTest: (officeId, data) => req("POST", `/offices/${officeId}/mail-settings/test`, data),
+    // E-mails when the carrier answers a booking (C2): { enabled, events (the answers chosen), hasMailAccount, choices (every answer) }.
+    bookingNotices:       (officeId)       => req("GET", `/offices/${officeId}/booking-notices`),
+    updateBookingNotices: (officeId, data) => req("PUT", `/offices/${officeId}/booking-notices`, data),
   },
   officeWebhook: {
     get:      (officeId)       => req("GET",  `/offices/${officeId}/webhook-settings`),

@@ -18,6 +18,13 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
   const { query, ok, err, uid, requireRole, mapCarrierInvoice, mapCarrierInvoiceLine, mapCostLine,
           logEntityEvent, toUsd, SERVICE_CODE_MAP, getSettings, callContractService,
           applyShipmentAccessFilter, mapShipment } = ctx;
+  // K1 answer 4 A: a carrier's code is an alias on the Charge Codes list (SERVICE_CODE_MAP is refilled from it); one the list
+  // doesn't know lands as Other, and the line says so (codeUnknown) so Freight Audit can warn.
+  const withChargeName = l => {
+    const m = mapCarrierInvoiceLine(l);
+    const known = SERVICE_CODE_MAP[String(l.service_code || "").toUpperCase()];
+    return { ...m, chargeName: known || "Other", codeUnknown: !known && !!String(l.service_code || "").trim() };
+  };
 
   const invoiceWrite = requireRole(["admin", "operator", "occ_bk"]);
   // Same tier as routes/shipment-ops.js's postGate — approving a line writes/actualizes a real
@@ -221,7 +228,7 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
     const shipmentRows = await query(`SELECT * FROM shipments WHERE id IN (${ph})`, shipmentIds);
     const allowedIds = new Set((await applyShipmentAccessFilter(shipmentRows.map(mapShipment), req.user, req)).map(s => s.id));
     return rows.filter(r => allowedIds.has(r.shipment_id)).map(r => ({
-      ...mapCarrierInvoiceLine(r),
+      ...withChargeName(r),
       shipmentId: r.shipment_id, carrierCode: r.carrier_code || "",
       invoiceNumber: r.invoice_number || "", invoiceDate: r.invoice_date || "",
     }));
@@ -368,7 +375,7 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
     const lines = await query("SELECT * FROM carrier_invoice_lines WHERE invoice_id=$1 ORDER BY sort_order", [req.params.id]);
     const [office] = inv.issuing_office_id ? await query("SELECT creditor_code, unlocode FROM carrier_offices WHERE id=$1", [inv.issuing_office_id]) : [];
     ok(res, { ...mapCarrierInvoice(inv), issuingCreditorCode: office?.creditor_code || "", issuingOfficeUnlocode: office?.unlocode || "",
-      lines: lines.map(mapCarrierInvoiceLine) });
+      lines: lines.map(withChargeName) });
   });
 
   // Another office of the carrier as the issuer (null = none), until a line is approved: approving posts the line to
@@ -427,7 +434,7 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
       JSON.stringify({ shipmentId, carrierCode, invoiceNumber, lineCount: lines.length, issuedBy: issuer?.officeName || null }));
     const [inv] = await query("SELECT * FROM carrier_invoices WHERE id=$1", [id]);
     const savedLines = await query("SELECT * FROM carrier_invoice_lines WHERE invoice_id=$1 ORDER BY sort_order", [id]);
-    ok(res, { ...mapCarrierInvoice({ ...inv, status }), lines: savedLines.map(mapCarrierInvoiceLine) }, 201);
+    ok(res, { ...mapCarrierInvoice({ ...inv, status }), lines: savedLines.map(withChargeName) }, 201);
   });
 
   app.delete("/api/carrier-invoices/:id", invoiceWrite, async (req, res) => {
@@ -465,7 +472,7 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
     const status = await recomputeInvoiceStatus(req.params.id);
     const [inv2] = await query("SELECT * FROM carrier_invoices WHERE id=$1", [req.params.id]);
     const savedLines = await query("SELECT * FROM carrier_invoice_lines WHERE invoice_id=$1 ORDER BY sort_order", [req.params.id]);
-    ok(res, { ...mapCarrierInvoice({ ...inv2, status }), lines: savedLines.map(mapCarrierInvoiceLine) });
+    ok(res, { ...mapCarrierInvoice({ ...inv2, status }), lines: savedLines.map(withChargeName) });
   });
 
   // ─── Line resolution ────────────────────────────────────────────────────────
@@ -512,7 +519,9 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
         (id, shipment_id, type, charge_code, currency, amount, exchange_rate, notes, created_at, container_id, source, status, actual_amount, actual_exchange_rate, actualized_at, actualized_by)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [costLineId, inv.shipment_id, "BUY", chargeCode, line.currency, accrualAmount, exchangeRate,
-             line.description || "", now, line.container_id || "", "carrier_invoice", "actualized",
+             // An unknown carrier code lands as Other with the code in its note (K1 answer 4 A).
+             chargeCode === "Other" && line.service_code && !SERVICE_CODE_MAP[(line.service_code || "").toUpperCase()]
+               ? [`Carrier code ${line.service_code}`, line.description].filter(Boolean).join(" — ") : (line.description || ""), now, line.container_id || "", "carrier_invoice", "actualized",
              line.amount, exchangeRate, now, actor]);
       await logEntityEvent("cost_line", costLineId, "IMPORTED", null, null, null,
         JSON.stringify({ shipmentId: inv.shipment_id, chargeCode, source: "carrier_invoice", carrierInvoiceLineId: line.id }));

@@ -463,19 +463,23 @@ module.exports = function systemRoutes(app, ctx) {
   // One carrier's sailings: its own catalog sailings, else its schedules integration, else the demo
   // sailings (when they're on). What booking-escalation alternatives and the no-answer switch offer
   // (Epic TKT-ASIYFL) — the plain search below returns every carrier's catalog sailings first.
-  async function carrierSailings({ pol, pod, carrierCode, weeks = 4 }) {
-    let sailings = (await catalogSailings(pol, pod, weeks)).filter(s => s.carrier === carrierCode);
-    if (!sailings.length) {
-      const integ = await carrierIntegrationFor(carrierCode, "schedules");
-      if (integ) {
-        const result = await integ.adapter.searchSchedules(integ.config, { pol, pod, carrierCode, weeks });
-        if (result.ok) sailings = result.sailings;
-        else console.error(`Carrier integration ${carrierCode}/${integ.row.adapter_key}: searchSchedules failed:`, result.error);
-      }
+  // all: the catalog's sailings AND the carrier's (or the demo ones), the same voyage once. A split part's "next sailing"
+  // (C1, lib/shipment-split.js) asks for all: the catalog holds the shipment's own sailing, which alone would hide the
+  // carrier's later ones.
+  async function carrierSailings({ pol, pod, carrierCode, weeks = 4, all = false }) {
+    const catalog = (await catalogSailings(pol, pod, weeks)).filter(s => s.carrier === carrierCode);
+    if (catalog.length && !all) return catalog.map(withMainVessel);
+    let more = [];
+    const integ = await carrierIntegrationFor(carrierCode, "schedules");
+    if (integ) {
+      const result = await integ.adapter.searchSchedules(integ.config, { pol, pod, carrierCode, weeks });
+      if (result.ok) more = result.sailings;
+      else console.error(`Carrier integration ${carrierCode}/${integ.row.adapter_key}: searchSchedules failed:`, result.error);
     }
-    if (!sailings.length && (await getSettings()).demo_schedules_enabled !== 'false')
-      sailings = mockSailings(pol, pod, carrierCode, weeks).map(s => ({ ...s, source: "mock" }));
-    return sailings.map(withMainVessel);
+    if (!more.length && (await getSettings()).demo_schedules_enabled !== 'false')
+      more = mockSailings(pol, pod, carrierCode, weeks).map(s => ({ ...s, source: "mock" }));
+    const same = (a, b) => a.vesselName === b.vesselName && a.voyageNumber === b.voyageNumber;
+    return [...catalog, ...more.filter(m => !catalog.some(c => same(c, m)))].map(withMainVessel);
   }
   ctx.carrierSailings = carrierSailings;
 
