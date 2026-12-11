@@ -148,6 +148,13 @@ const header = (data, name) => {
       await waitUntil(async () => { last = (await notices(id))?.sent?.[0]; return last && last.status !== "sending"; }, ms);
       return last;
     };
+    // The shipment's count-th notice, once it has left "sending". The row is claimed (status "sending", no subject yet)
+    // before the e-mail goes out, so a check on the count alone can read it half-done: CI #147 read one 15 ms after the claim.
+    const nthSentFor = async (id, count, ms = 15000) => {
+      let sent = [];
+      await waitUntil(async () => { sent = (await notices(id))?.sent || []; return sent.length >= count && sent[0].status !== "sending"; }, ms);
+      return sent.length >= count ? sent[0] : null;
+    };
 
     console.log("\nThe office's switch (admins; the mail account first)");
     const before = await request("GET", `/api/offices/${officeId}/booking-notices`, null, token);
@@ -254,8 +261,7 @@ const header = (data, name) => {
     const cxl = await request("PATCH", `/api/shipments/${A}/carrier-booking/cancel`, { reason: "The shipper postponed the order" }, token);
     const agreed = await carrierActs(request, token, A, "confirmCancellation");
     assert("cancellation asked and confirmed", cxl.status < 300 && agreed.status < 300, `${cxl.status} ${agreed.status} ${JSON.stringify(agreed.body)}`);
-    await waitUntil(async () => (await notices(A)).sent.length === 2, 15000);
-    const sentA2 = (await notices(A)).sent[0];
+    const sentA2 = await nthSentFor(A, 2);
     assert("a cancellation notice, no document", sentA2?.status === "sent" && sentA2.event === "cancellation_confirmed" && !sentA2.documentId
       && /^Booking cancellation confirmed: /.test(sentA2.subject || ""), JSON.stringify(sentA2));
 
@@ -291,11 +297,11 @@ const header = (data, name) => {
     const optIn = await request("PUT", `/api/offices/${officeId}/booking-notices`, { enabled: true, events: [...DEFAULT_KEYS, "changed_after_confirming"] }, token);
     assert("opted in", optIn.body?.events?.includes("changed_after_confirming"), JSON.stringify(optIn.body));
     const roll2 = await carrierActs(request, token, R, "rollOver");
-    await waitUntil(async () => (await notices(R)).sent.length === 2, 15000);
-    const sentR = (await notices(R)).sent[0];
+    const sentR = await nthSentFor(R, 2);
     assert("rolled again, opted in: sent", roll2.status < 300 && sentR?.status === "sent" && sentR.event === "changed_after_confirming", `${roll2.status} ${JSON.stringify(sentR)}`);
     assert("subject: Booking changed by the carrier; nothing attached", /^Booking changed by the carrier: /.test(sentR?.subject || "") && !sentR.documentId, sentR?.subject);
-    const mailR = mails[mails.length - 1]?.data?.replace(/=\r\n/g, "") || "";
+    // The roll's own e-mail (the fake SMTP server keeps it before answering, so a sent notice means it is here).
+    const mailR = mails[n0]?.data?.replace(/=\r\n/g, "") || "";
     assert("what changed, as it was and as it is now", /changed the booking/.test(mailR) && /was /.test(mailR) && /now /.test(mailR), mailR.slice(-600));
 
     console.log("\nThe SMTP server gone: the notice says so, the booking is confirmed anyway");
@@ -313,9 +319,10 @@ const header = (data, name) => {
     console.error("\nFatal:", e.message);
     failed++;
   } finally {
-    // The office's switch goes off (it changes what other bookings on the office do); shipments and customers stay
-    // (verification data). The mail account is left pointing at a closed port: no other suite uses this office.
-    if (token && officeId) await request("PUT", `/api/offices/${officeId}/booking-notices`, { enabled: false }, token).catch(() => {});
+    // The office's switch goes off (it changes what other bookings on the office do) and its answers back to the six usual
+    // ones, as a new office starts, so a rerun's first check finds it so; shipments and customers stay (verification data).
+    // The mail account is left pointing at a closed port: no other suite uses this office.
+    if (token && officeId) await request("PUT", `/api/offices/${officeId}/booking-notices`, { enabled: false, events: DEFAULT_KEYS }, token).catch(() => {});
     if (smtp.listening) await new Promise(r => smtp.close(r));
     console.log(`\n${passed} passed, ${failed} failed`);
     process.exit(failed ? 1 : 0);

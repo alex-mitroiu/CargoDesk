@@ -1369,6 +1369,24 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-11: CI #147 after the v0.91.22 push: the backend job red, a test race
+
+Frontend tests and Cypress were green. The backend job stopped at chain file #60, `tests/booking-notices.test.js` (51 passed, 5
+failed), so the 101 files after it never ran. The cause was in the test, not the product: the cancellation and roll checks waited
+only for the shipment's notice count, then read the newest notice at once. A notice is claimed (status `sending`, no subject yet)
+before its e-mail goes out, and on CI the check read it 15 ms after the claim. The other three failures followed from that: the
+late mail landed inside the next section's count, and the roll check read the previous mail. Locally the mail was always out first.
+
+The fix: those checks wait until the notice has left `sending` (`nthSentFor`), the roll's mail is read by its own position, and the
+cleanup puts the office's answers back to the six usual ones (a rerun's first check had failed on them).
+
+| Check | Result |
+|---|---|
+| The fixed test on an emptied database (Node 22, TZ=UTC, one server start, as on CI) | **56/56** |
+| Proof: a copy whose fake SMTP server answers 400 ms late | **the committed test fails CI's three checks; the fixed one 54/54** (a rerun: the two "no mail account yet" checks are skipped by design) |
+| The rerun on the same database | **54/54** |
+| Every chain file from booking-notices to the end, then the service suites (Node 22, TZ=UTC, one start) | **101/101 files** |
+
 ### 2026-12-11: v0.91.22 "Tariff" release run (phase 2b, C1–C3, K1, R6/R7, TKT-OM8V4W, audit TKT-T391WX)
 
 On the CI replica's emptied databases (no seed step, CI's environment), after the audit's six fixes. Everything built since
