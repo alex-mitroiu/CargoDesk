@@ -46,6 +46,9 @@ const SERVICE_CODES = [
 const CONTAINER_OPTIONS = CONTAINER_OPTION_DEFS.map(o => o.code);
 const CURRENCIES = ["USD","EUR","GBP","CHF","JPY","CNY","SGD","HKD","AED","SAR","AUD","CAD","DKK","NOK","SEK"];
 const UNITS = ["per_container","per_bl","per_kg","per_cbm"];
+// Which containers a rate row applies to (S10a, decided 2026-12-11: marked on each contract rate row; phase 2 §8.72): every
+// container, reefers only (a reefer's charges, also added to a reefer priced at its dry type, S10b), or dangerous goods only.
+const APPLIES_TO = [["", "Every container"], ["reefer", "Reefers only"], ["dg", "DG only"]];
 const MOVEMENT_TYPES = ["FCL","LCL"];
 const CONTRACT_STATUSES = ["Active","Draft","Expired","On Hold"];
 
@@ -286,7 +289,7 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
   };
 
   const addRate = () =>
-    setF(p => ({ ...p, rates: [...p.rates, { serviceCode:"OF", description:"", containerType:"", amount:0, currency: p.currency, amountUsd:0, unit:"per_container", notes:"", validFrom:"", validTo:"", routingIndex:-1 }] }));
+    setF(p => ({ ...p, rates: [...p.rates, { serviceCode:"OF", description:"", containerType:"", appliesTo:"", amount:0, currency: p.currency, amountUsd:0, unit:"per_container", notes:"", validFrom:"", validTo:"", routingIndex:-1 }] }));
 
   const removeRate = i =>
     setF(p => ({ ...p, rates: p.rates.filter((_, idx) => idx !== i) }));
@@ -369,8 +372,8 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
   // Rate table grid — gains a leading Routing column only once the contract has at least one
   // named routing, so a plain single-routing contract's table is untouched.
   const rateCols = f.routings.length > 0
-    ? "130px 130px 1fr 90px 80px 70px 70px 100px 108px 108px 1fr 32px"
-    : "130px 1fr 90px 80px 70px 70px 100px 108px 108px 1fr 32px";
+    ? "130px 130px 1fr 90px 112px 80px 70px 70px 100px 108px 108px 1fr 32px"
+    : "130px 1fr 90px 112px 80px 70px 70px 100px 108px 108px 1fr 32px";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
@@ -613,6 +616,7 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
             <span>Service</span>
             <span>Description</span>
             <span>Container</span>
+            <span title="Which of the shipment's containers the row prices: every one, reefers only, or dangerous goods only">Applies to</span>
             <span>Amount</span>
             <span>Currency</span>
             <span>≈ USD</span>
@@ -654,6 +658,11 @@ const ContractModal = ({ editing, prefill, onSave, onClose }) => {
                 style={{ ...inputBase, fontFamily: T.mono, fontSize: 11, padding: "5px 6px" }}>
                 <option value="">All</option>
                 {CONTAINER_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              {/* Applies to (S10a) */}
+              <select value={r.appliesTo || ""} onChange={e => updateRate(i, { appliesTo: e.target.value })} aria-label="Applies to"
+                data-testid={`contract-rate-applies-to-${i}`} style={{ ...inputBase, fontFamily: T.body, fontSize: 11, padding: "5px 6px" }}>
+                {APPLIES_TO.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
               </select>
               {/* Amount */}
               <input type="number" min={0} step="0.01"

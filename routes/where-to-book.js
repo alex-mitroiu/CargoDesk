@@ -6,6 +6,8 @@
 // haulage flags the space match takes), which is Lane Steering's Check box. Read-only, open to every
 // signed-in user; a shipment only to those who can see it.
 
+const contractPrice = require("../lib/contract-price");
+
 module.exports = function whereToBookRoutes(app, ctx) {
   const { query, ok, err, auth, mapShipment, applyShipmentAccessFilter } = ctx;
   const flag = v => v === "1" || v === "true";
@@ -24,7 +26,31 @@ module.exports = function whereToBookRoutes(app, ctx) {
       commodityCode: q.commodityCode, loopCode: q.loopCode, teu: q.teu,
       needsPolHaulage: flag(q.needsPolHaulage), needsPodHaulage: flag(q.needsPodHaulage), pkuLocation: q.pkuLocation, delLocation: q.delLocation,
       pkuLocType: q.pkuLocType, delLocType: q.delLocType, pkuMode: q.pkuMode, delMode: q.delMode,
+      // The typed shipment's containers, one type each ("40HC,40HC,20DC"; RF = a reefer; -DG, -NOR): each option's price (S10, §8.72).
+      containers: contractPrice.containersFromParam(q.containers),
     }));
+  });
+
+  // GET /api/shipments/:id/space-check (S7, §8.72): is the shipment past its space configuration's space and overbooking right
+  // now? Send booking request asks before sending and warns (never blocks) while it is: { over, intoOverbooking, overBy, … }.
+  app.get("/api/shipments/:id/space-check", auth(), async (req, res) => {
+    const [row] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    const [seen] = row ? await applyShipmentAccessFilter([mapShipment(row)], req.user, req) : [];
+    if (!seen) return err(res, "Shipment not found", 404);
+    if (!row.allocation_id || !ctx.allocationFigures) return ok(res, { allocationId: "", over: false, intoOverbooking: false });
+    const date = String(row.etd || row.cargo_ready_date || "").slice(0, 10);
+    // Everyone else's figures, the shipment left out, then this one's TEU on top (release audit A1: the figures hold the shipment
+    // only while its booking counts, so taking its whole TEU off them was wrong for a rejected booking sent again).
+    // confirmedTEU and pendingTEU in the answer are the other shipments'.
+    const a = await ctx.allocationFigures(row.allocation_id, date, { exceptShipmentId: row.id });
+    if (!a) return ok(res, { allocationId: "", over: false, intoOverbooking: false });
+    const [{ teu }] = await query(`SELECT COALESCE(SUM(${ctx.TEU_EXPR()}),0) AS teu FROM containers WHERE shipment_id=$1`, [row.id]);
+    const space = Number(a.spaceTEU ?? a.allocatedTEU) || 0, ob = Number(a.overbookTEU) || 0, mine = Number(teu) || 0;
+    const others = (Number(a.confirmedTEU) || 0) + (Number(a.pendingTEU) || 0), free = space - others, room = free + ob;
+    ok(res, { allocationId: a.id, carrierCode: row.carrier_code || "", spaceTEU: space, overbookTEU: ob, confirmedTEU: Number(a.confirmedTEU) || 0,
+      pendingTEU: Number(a.pendingTEU) || 0, shipmentTEU: mine, freeTEU: Math.max(0, free), roomLeft: Math.max(0, Math.min(ob, room)),
+      over: mine > room, intoOverbooking: mine > Math.max(0, free) && mine <= room, overBy: Math.max(0, mine - Math.max(0, room)),
+      week: a.week || "", weekNumber: a.weekNumber ?? null });
   });
 
   // GET /api/reports/steering (Story 4 TKT-Q2E7WN): the shipments with an ETD (else a cargo-ready date)
@@ -35,7 +61,7 @@ module.exports = function whereToBookRoutes(app, ctx) {
   // Optional carrier (comma list), lane ("EU-N → NAM") and office (either side's). Scoped like the
   // Shipments list.
   const FOLLOWED = ["steered", "rebooked"];
-  const NOT_FOLLOWED = ["out_of_order", "other_contract", "other_carrier", "spot", "other_loop"];
+  const NOT_FOLLOWED = ["out_of_order", "other_contract", "other_carrier", "spot", "other_loop", "unsteered"];
   const VERDICTS = [...FOLLOWED, ...NOT_FOLLOWED, "not_covered", "not_recorded"];
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
   const rateOf = (followed, inRate) => (inRate ? Math.round((followed / inRate) * 1000) / 10 : null);

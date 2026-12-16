@@ -48,9 +48,15 @@ export function weekRange(monday) {
 // of the range inside its period (decided in the scope doc, 2026-10-21); period space its whole
 // TEU, as the dashboards have always counted it. Totals that add configurations up use this, so
 // a weekly configuration's per-week TEU is never added to another's whole-period TEU.
+// By ISO week since the planner (TKT-PH7H6Y): the planned TEU of each week (plannedWeeks, from the server) — the same sum as
+// spacePlan.js spaceOverRange; a configuration without planned weeks (an old payload) keeps its TEU per week.
 export function teuOverRange(a, from, to) {
   const teu = Number(a?.allocatedTEU) || 0;
-  return a?.spaceBasis !== "week" ? teu : teu * rangeWeeksOf(a, from, to).length;
+  if (a?.spaceBasis !== "week") return teu;
+  const weeks = rangeWeeksOf(a, from, to), planned = a.plannedWeeks;
+  return planned && Object.keys(planned).length
+    ? weeks.reduce((n, m) => n + (planned[m] != null ? Math.max(0, Math.round(Number(planned[m]) || 0)) : 0), 0)
+    : teu * weeks.length;
 }
 // The Mondays of a weekly configuration's weeks that fall in a date range and in its period.
 export function rangeWeeksOf(a, from, to) {
@@ -59,5 +65,6 @@ export function rangeWeeksOf(a, from, to) {
 }
 // Its TEU over its whole period.
 export const periodTeuOf = a => teuOverRange(a, a?.effectiveDate, a?.endDate);
-// "40 TEU" or "15 TEU/wk".
-export const spaceTeuLabel = a => `${a?.allocatedTEU ?? 0} TEU${a?.spaceBasis === "week" ? "/wk" : ""}`;
+// "40 TEU" or "15 TEU/wk" (read for each week), "40 TEU · by ISO week" (the whole period, planned by week; TKT-PH7H6Y).
+// With the overbooking, spacePlan.js spaceLabel says more.
+export const spaceTeuLabel = a => `${a?.allocatedTEU ?? 0} TEU${a?.spaceBasis !== "week" ? "" : a.weekReading === "period" && a.plannedWeeks ? " · by ISO week" : "/wk"}`;

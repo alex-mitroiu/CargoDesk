@@ -279,6 +279,9 @@ export const api = {
     // → { ids, shipment (the first) }.
     copyOptions: (id)       => req("GET",  `/shipments/${id}/copy`),
     copy:        (id, body) => req("POST", `/shipments/${id}/copy`, body),
+    // Past its space configuration's space and overbooking right now? (S7, §8.72) → { over, intoOverbooking, overBy, … };
+    // Send booking request warns while it is.
+    spaceCheck:  (id)       => req("GET",  `/shipments/${id}/space-check`),
     create: (data)    => req("POST",   "/shipments", data),
     update: (id, data)=> req("PUT",    `/shipments/${id}`, data),
     remove: (id)      => req("DELETE", `/shipments/${id}`),
@@ -341,6 +344,11 @@ export const api = {
     remove:    (id)          => req("DELETE", `/allocations/${id}`),
     conflicts: (params)      => req("GET",    `/allocations/conflicts?${new URLSearchParams(params)}`),
     match:     (params)      => req("GET",    `/allocations/match?${new URLSearchParams(params)}`),
+    // The form's contract search and its finder (TKT-PH7H6Y): q (number/reference), carriers, pol, pod, account, validOn,
+    // drafts, include, limit → { results, total, accounts, carriers }.
+    contracts: (params = {}) => req("GET",    `/allocations/contracts?${new URLSearchParams(params)}`),
+    // The customer lookup's order: a customer's group (the named account's) → { ids }.
+    customerGroup: (customerId) => req("GET", `/allocations/customer-group?${new URLSearchParams({ customerId })}`),
   },
   ports: {
     search: (params)     => req("GET",    `/port-locations?${new URLSearchParams(params)}`),
@@ -682,6 +690,16 @@ export const api = {
     remove:           (code)         => req("DELETE", `/charge-codes/${encodeURIComponent(code)}`),
     namesToCorrect:   ()             => req("GET",    "/charge-codes/names-to-correct"),
     shipmentsForName: (name)         => req("GET",    `/charge-codes/names-to-correct/shipments?name=${encodeURIComponent(name)}`),
+  },
+  // Reason codes (TKT-JD3KC8, lib/reason-codes.js, §8.72): the reasons a person gives, each for its functions (steer_against,
+  // steer_without, space_skip). list(fn) = one function's codes in use; all() = the Master Data page's, retired ones too.
+  reasonCodes: {
+    list:      (fn = "")  => req("GET",    `/reason-codes${fn ? `?function=${encodeURIComponent(fn)}` : ""}`),
+    all:       ()         => req("GET",    "/reason-codes?all=1"),
+    functions: ()         => req("GET",    "/reason-codes/functions"),
+    create:    (d)        => req("POST",   "/reason-codes", d),
+    update:    (code, d)  => req("PUT",    `/reason-codes/${encodeURIComponent(code)}`, d),
+    remove:    (code)     => req("DELETE", `/reason-codes/${encodeURIComponent(code)}`),
   },
   packTypes: {
     list:   ()      => req("GET",    "/pack-type-definitions"),

@@ -47,6 +47,24 @@ export default defineConfig({
         });
       },
     },
+    {
+      // The whole dev stack stops together (2026-12-16; the user: "we are ending up with stale instances again"): the
+      // monolith's Shutdown Dev Server asks Vite to stop too (lib/dev-stack.js), so `npm run dev` ends instead of leaving this
+      // server running. Loopback only. Run from the vite command the process then exits; started from a script through Vite's
+      // own API (the test runners), only the server closes.
+      name: "dev-stack-shutdown",
+      configureServer(server) {
+        server.middlewares.use("/__cargodesk/dev-shutdown", (req, res, next) => {
+          if (req.method !== "POST") return next();
+          const ip = req.socket.remoteAddress || "";
+          if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip)) { res.statusCode = 403; return res.end(); }
+          res.setHeader("Content-Type", "application/json");
+          res.end('{"ok":true}');
+          const fromCli = /[\\/]vite[\\/]bin[\\/]vite\.js$/.test(process.argv[1] || "");
+          setTimeout(() => { server.close().finally(() => { if (fromCli) process.exit(0); }); }, 50);
+        });
+      },
+    },
   ],
   server: {
     port: 5173,

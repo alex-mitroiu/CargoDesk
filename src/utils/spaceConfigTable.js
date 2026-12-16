@@ -1,4 +1,5 @@
 import { diffDays } from "../tokens";
+import { spaceLabel } from "./spacePlan";
 
 // Everything the Space Configurations table needs to know about a row, kept out of the component so
 // it is testable without rendering and so the table's filters, sorts and search all read ONE
@@ -37,11 +38,14 @@ export function buildSpaceRows({ allocations, carriers = [], portInfo = {}, toda
     return d ? { code: d, derived: true } : null;
   };
   return allocations.filter(a => a.endDate >= today).map(a => {
+    // The space shown: the server's spaceTEU (this week's planned TEU by ISO week, else the Confirmed TEU; TKT-PH7H6Y,
+    // lib/space-plan.js). Falls back to the Confirmed TEU for a row from before the field.
+    const space     = a.spaceTEU ?? a.allocatedTEU;
     const confirmed = a.confirmedTEU ?? 0;
     const pending   = a.pendingTEU ?? 0;
     const rejected  = a.rejectedTEU ?? 0;
-    const remaining = a.remainingTEU ?? Math.max(0, a.allocatedTEU - confirmed);
-    const pct       = a.allocatedTEU > 0 ? (confirmed / a.allocatedTEU) * 100 : 0;
+    const remaining = a.remainingTEU ?? Math.max(0, space - confirmed);
+    const pct       = space > 0 ? (confirmed / space) * 100 : 0;
     const thresh    = a.alertThreshold ?? 80;
     const alerting  = pct >= thresh;
 
@@ -69,9 +73,13 @@ export function buildSpaceRows({ allocations, carriers = [], portInfo = {}, toda
       dest:   laneOf(a.destLane, a.pod),
       contract: a.contractNumber || "",
       notes: a.notes || "",
-      allocated: a.allocatedTEU, confirmed, pending, rejected, remaining, pct, thresh,
-      // Weekly space: every figure above is this week's (weekNumber), allocated is the TEU per week.
+      allocated: space, confirmed, pending, rejected, remaining, pct, thresh,
+      // Weekly space: every figure above is this week's (weekNumber), allocated is that week's planned TEU.
       weekly, weekNumber: weekly ? a.weekNumber ?? null : null, mqcConfirmed,
+      // TKT-PH7H6Y: the space in words ("140 TEU + 10 %"), routings added to this configuration only, an open contract's
+      // ports, and a customer who isn't the contract's named account (answer 4: shown on the list too).
+      spaceLabel: spaceLabel(a), overbook: !!a.overbookMode,
+      ownRoutings: (a.ownRoutings || []).length, notNamedAccount: !!a.notNamedAccount,
       status: statusOf(a, today, pct, thresh),
       alertLevel: !alerting ? null : pct >= 100 ? "over" : "at",
       // The bar's colour: red once full, amber/red from the threshold (red when the threshold is 90+).

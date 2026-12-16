@@ -35,6 +35,32 @@ process.on("uncaughtException", (e) => console.error("⚠ Uncaught exception (pr
 
 app.use(express.json({ limit: "5mb" }));
 
+// A clean stop (2026-12-16; the user: "we are ending up with stale instances again"): Ctrl+C, SIGTERM, or the monolith's
+// Shutdown Dev Server (POST /internal/dev/shutdown here: loopback only, never in production; registered before the /internal
+// token check, the loopback check is its guard) closes the HTTP server and this service's database before the process exits,
+// so its pglite data is never left mid-write and `npm run dev` doesn't leave the service running.
+const devStop = { server: null, stopping: false };
+async function stopService(why) {
+  if (devStop.stopping) return;
+  devStop.stopping = true;
+  console.log(`⚓  ${why}: closing the database and stopping`);
+  await Promise.race([new Promise(r => (devStop.server ? devStop.server.close(r) : r())), new Promise(r => setTimeout(r, 3000))]);
+  try { await require("./lib/db").close(); } catch (e) { console.error("Closing the database:", e.message); }
+  process.exit(0);
+}
+if (require.main === module) {
+  process.on("SIGINT", () => stopService("SIGINT"));
+  process.on("SIGTERM", () => stopService("SIGTERM"));
+}
+if (process.env.NODE_ENV !== "production") {
+  app.post("/internal/dev/shutdown", (req, res) => {
+    const ip = req.socket.remoteAddress || "";
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip)) return res.status(403).end();
+    res.json({ ok: true });
+    stopService("HTTP /internal/dev/shutdown");
+  });
+}
+
 const uid = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 const ok = (res, data, status = 200) => res.status(status).json(data);
 const err = (res, msg, status = 400) => res.status(status).json({ error: msg });
@@ -126,6 +152,7 @@ async function initSchema() {
       routing_id     TEXT DEFAULT ''
     )
   `);
+  await query(`ALTER TABLE contract_rates ADD COLUMN IF NOT EXISTS applies_to TEXT NOT NULL DEFAULT ''`);
   await query(`CREATE INDEX IF NOT EXISTS idx_contract_rates_contract ON contract_rates(contract_id)`);
 
   await query(`
@@ -209,6 +236,8 @@ const mapRate = r => ({
   description: r.description, amount: r.amount, currency: r.currency, amountUsd: r.amount_usd,
   unit: r.unit, containerType: r.container_type, sortOrder: r.sort_order, notes: r.notes,
   validFrom: r.valid_from || "", validTo: r.valid_to || "",
+  // Where the row applies (S10a, the monolith's ARCHITECTURE.md §8.72): '' every container, 'reefer', 'dg'.
+  appliesTo: r.applies_to || "",
 });
 const mapContractRouting = r => ({
   id: r.id, contractId: r.contract_id, name: r.name || "", sortOrder: r.sort_order,
@@ -231,10 +260,12 @@ async function getFxRates() {
   return fxCache.rates;
 }
 function roundCents(n) { return Number(Math.round(Number(n + "e2")) + "e-2"); }
+// Pegged to the dollar, not in the ECB-based feed (the monolith's PEGGED_PER_USD, 2026-12-13): units per USD.
+const PEGGED_PER_USD = { AED: 3.6725, SAR: 3.75, QAR: 3.64, OMR: 0.3845, BHD: 0.376, JOD: 0.709 };
 async function toUsd(amount, currency) {
   if (!currency || currency === "USD") return roundCents(amount);
   const rates = await getFxRates();
-  const rate = rates[currency];
+  const rate = rates[currency] || PEGGED_PER_USD[currency];
   return rate ? roundCents(amount / rate) : roundCents(amount);
 }
 
@@ -379,10 +410,11 @@ async function saveRates(contractId, rates, routingIds = [], oldNameById = {}, n
     await q("DELETE FROM contract_rates WHERE contract_id=$1", [contractId]);
     for (let i = 0; i < resolved.length; i++) {
       const r = resolved[i];
-      await q(`INSERT INTO contract_rates (id,contract_id,service_code,description,amount,currency,amount_usd,unit,container_type,sort_order,notes,valid_from,valid_to,routing_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      await q(`INSERT INTO contract_rates (id,contract_id,service_code,description,amount,currency,amount_usd,unit,container_type,sort_order,notes,valid_from,valid_to,routing_id,applies_to)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [`RATE-${uid()}`, contractId, r.serviceCode || "", r.description || "", r.amount || 0, r.currency || "USD", r.usd,
-         r.unit || "per_container", r.containerType || "", i, r.notes || "", r.validFrom || "", r.validTo || "", resolveRoutingId(r, routingIds, oldNameById, newIndexByName)]);
+         r.unit || "per_container", r.containerType || "", i, r.notes || "", r.validFrom || "", r.validTo || "", resolveRoutingId(r, routingIds, oldNameById, newIndexByName),
+         ["reefer", "dg"].includes(r.appliesTo) ? r.appliesTo : ""]);
     }
   });
 }
@@ -850,7 +882,7 @@ if (require.main === module) {
       await expireStaleContracts();
       const expireSweep = setInterval(expireStaleContracts, 60 * 60 * 1000);
       expireSweep.unref?.();
-      app.listen(PORT, () => console.log(`📑  Contract Management Service running on http://localhost:${PORT}`));
+      devStop.server = app.listen(PORT, () => console.log(`📑  Contract Management Service running on http://localhost:${PORT}`));
     })
     .catch(e => { console.error("Failed to initialize database schema:", e); process.exit(1); });
 }

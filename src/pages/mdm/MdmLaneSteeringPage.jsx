@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { spaceLabel } from "../../utils/spacePlan";
 import { T } from "../../tokens";
 import { api } from "../../api";
 import { toast } from "../../toast";
@@ -181,7 +182,7 @@ const SteeringModal = ({ init, tradeLanes, noAnswerHours, onClose, onSaved }) =>
                   ) : o.space.map(a => (
                     <span key={a.id} style={{ fontFamily: T.mono, fontSize: 11, color: T.text, padding: "2px 8px", borderRadius: 6,
                       border: `1px solid ${a.spaceBasis === "week" ? T.accent : T.border}` }}>
-                      {a.id} · {a.allocatedTEU} TEU{a.spaceBasis === "week" ? "/week" : ""} · {fmtDay(a.effectiveDate)} – {fmtDay(a.endDate)}
+                      {a.id} · {spaceLabel(a)} · {fmtDay(a.effectiveDate)} – {fmtDay(a.endDate)}
                       {a.loopCode ? ` · loop ${a.loopCode}` : ""}{a.customerName ? ` · ${a.customerName} only` : ""}{a.commodityCode && a.commodityCode !== "9999" ? ` · commodity ${a.commodityCode}` : ""}
                     </span>
                   ))}

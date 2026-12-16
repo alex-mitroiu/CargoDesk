@@ -63,6 +63,17 @@ process.on("uncaughtException", (e) => console.error("⚠ Uncaught exception (pr
 
 app.use(express.json({ limit: "20mb" })); // generated document HTML can be a few MB with inline styles
 
+// A clean stop from the monolith's Shutdown Dev Server (2026-12-16; the user: "we are ending up with stale instances again"):
+// loopback only, never in production, before the /internal token check. Stops the browser it started, as SIGINT does.
+if (process.env.NODE_ENV !== "production") {
+  app.post("/internal/dev/shutdown", (req, res) => {
+    const ip = req.socket.remoteAddress || "";
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip)) return res.status(403).end();
+    res.json({ ok: true });
+    setTimeout(() => { log(LOG.SHUTDOWN, "HTTP /internal/dev/shutdown"); killBrowserChild(); process.exit(0); }, 50);
+  });
+}
+
 const ok = (res, data, status = 200) => res.status(status).json(data);
 const err = (res, msg, status = 400) => res.status(status).json({ error: msg });
 

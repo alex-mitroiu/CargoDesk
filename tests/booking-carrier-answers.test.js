@@ -135,7 +135,9 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     console.log("\nNo answer: the switch to the next steered option");
     const contract = async carrierCode => {
       const c = (await request("POST", "/api/contracts", { contractNumber: `TC-ANS-${carrierCode}-${rand}`, carrierCode, status: "Active",
-        validFrom: "2026-01-01", validTo: "2027-06-30", legs: [{ pol: "NLRTM", pod: "USNYC" }] }, token)).body;
+        validFrom: "2026-01-01", validTo: "2027-06-30", legs: [{ pol: "NLRTM", pod: "USNYC" }],
+        // Priced like a real contract: since phase 2 (§8.72) a contract that prices none of the containers is never the steering's pick.
+        rates: [{ serviceCode: "OF", amount: 1650, currency: "USD", unit: "per_container", containerType: "40HC" }] }, token)).body;
       cleanup.contracts.push(c.id);
       return c;
     };

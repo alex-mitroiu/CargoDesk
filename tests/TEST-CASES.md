@@ -1619,6 +1619,120 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-146: The pre-release audit of 0.91.23 (2026-12-16, TKT-OUGJ89)
+**Feature:** routes/allocations.js (allocationFigures, matchAllocations), lib/where-to-book.js, lib/steering-booking.js, GET …/space-check, lib/shipment-copy.js, lib/booking-escalations.js, lib/dev-stack.js, every service's clean stop
+**Precondition:** an admin; a customer's own steering line EU-N → NAM: #1 CMDU with a 4 TEU space configuration (+2 TEU overbooking), #2 MSCU (order only); the built-in DCSA carrier
+**Steps:**
+1. X (2 × 40' HC) booked on #1 from Where to book; open Where to book for X
+2. The carrier rejects X; Y (4 TEU) booked on #1; on X: the space check, then book X on #1 again from Where to book
+3. Z (1 × 40' HC) booked on #1; switch the configuration's overbooking off
+4. U booked from the contract search with the reason Price; copy U
+5. The carrier rejects U; escalate, instruct MSCU, book as instructed
+6. `npm run dev`; Settings → Danger Zone → Shutdown Dev Server (or `POST /internal/dev/shutdown?stack=1`)
+
+**Expected Result:**
+- 1: #1 is available to X itself and the pick; its configuration holds 4 TEU of X, pending
+- 2: Y is booked without a warning; X's space check: over by 2 (others' pending 4); booking X again: 409 OVERAGE, over by 2
+- 3: Z In overbooking, then Space exceeded
+- 4: the copy has no steering mode or reason code and isn't judged unsteered
+- 5: U is on MSCU, no steering mode, verdict rebooked
+- 6: every service and Vite stop (each closing its database), then the API server; `npm run dev` ends; nothing left on 3001–3008 or 5173
+
+**Status:** PASS (2026-12-16, automated: tests/release-audit-0923.test.js 15/15 and tests/dev-stack.test.js 7/7 on the CI replica; step 6 live on the replica: three services, Vite and the monolith all exit 0, a service's database reopens)
+
+---
+
+### TC-145: Steering on the shipment: Where to book, prices, reason codes (2026-12-13, TKT-H1RG0U phase 2, ARCHITECTURE.md §8.72)
+**Feature:** src/components/shared/WhereToBookDialog.jsx (+ SpaceBar, OverageWarning), ContractPickerModal (ShipmentFormPage.jsx),
+SchedulesParts.jsx SteeringBlock, Master Data → Reason Codes (MdmReasonCodesPage.jsx), the contract editor's Applies to;
+lib/where-to-book.js, lib/steering-booking.js, lib/contract-price.js, lib/reason-codes.js, GET /api/shipments/:id/space-check
+**Precondition:** an admin; customers Orient Commodities (shipper and principal) and a consignee; contract MAEU-… (OF 40HC $1,250,
+no 20DC rate) with a 4 TEU space configuration for Orient, by period, overbooking off, nothing booked on it yet; contract HLCU-…
+(a flat OF $1,850, no space configuration); Orient's own Lane Steering line EU-N → NAM: #1 MAEU, #2 HLCU. Pending shipments
+NLRTM → USNYC for Orient, ETD in 20 days: A with 2 × 40HC, B with 1 × 20DC, C with 1 × 40HC
+**Steps:**
+1. Master Data → Reason Codes: read the list; filter Skipping a space configuration; Edit PRICE
+2. Master Data → Contracts: edit MAEU-…; add a rate RS $300, container All, Applies to Reefers only; save; reopen
+3. Shipment C → Contracts & Schedules → Where to book; pick option 2; then pick a reason; Book; leave the sailing search
+4. Another shipment, Central on MAEU-… and its configuration, 2 × 40HC (it takes the 4 TEU, pending)
+5. Shipment A → Where to book
+6. Pick option 1; Book on MAEU-…; then Book anyway; leave the sailing search
+7. Shipment A → History; then Carrier Booking → Send Booking Request
+8. Shipment B → Where to book; pick option 1
+9. Don't use the steering: search contracts…; pick Transit time; Search contracts; take HLCU-…; Confirm Selection
+10. New Shipment: Orient, NLRTM → USNYC, 2 × 40HC typed in the containers, Central; open the contract step
+
+**Expected Result:**
+- 1: ten codes (CUSTOMER_CARRIER … OTHER); OTHER needs a note; skipping lists the four old skip reasons and OTHER; PRICE, in use,
+  can only be retired (no Remove)
+- 2: the row reads back Reefers only
+- 3: #1 MAEU the steering pick (4 of 4 TEU free, $1,250); picking #2: "Option 1 (MAEU …) has the space for this shipment and
+  comes first in the steering", Book off until a reason is picked; booked, the verdict is "#2 of 2 · out of order" with the
+  reason, History "Booked out of order"
+- 5: #1 MAEU "full", 0 of 4 TEU free, overbooking off, $2,500 (best rate); #2 HLCU the steering pick, $3,700, order only
+- 6: "MAEU-… has 0 TEU free, and overbooking is off …"; Book opens "MAEU may reject this booking" (+4 TEU over); Book anyway
+  books it; the steering block shows #1 booked here and "Booked over the space: MAEU may reject the booking"; the verdict stays
+  steered (booking #1 while full isn't against the steering); the header reads Space Exceeded
+- 7: History "Space overage · Warned that MAEU may reject the booking; booked anyway · ALC-… · 4 TEU, 0 free, overbooking off";
+  Send Booking Request shows the same warning first, with Send anyway
+- 8: #1 "can't be booked: The contract does not support the following container types: 20DC."; Book stays off
+- 9: the search says "Without the steering · reason: Transit time"; MAEU-… is disabled with the same message; HLCU-… $1,850;
+  taken, the shipment has no space configuration, the block says "booked unsteered · not counted" and "Booked without the
+  steering, from the contract search: Transit time"; History "Booked without steering"
+- 10: the same pop-up, priced for the typed 2 × 40HC; the shipment is created with the pick's contract
+
+**Status:** PASS for 1–9 (2026-12-13, automated: tests/where-to-book-phase2.test.js 32/32, contract-price 16/16, reason-codes
+15/15, contract-applies-to 10/10 on the CI replica; Vitest WhereToBookDialog (9), MdmReasonCodesPage (5), steeringBooking (14),
+SchedulesParts (33); cypress/e2e/where-to-book.cy.js 4/4 and where-to-book-dialog.cy.js 2/2 in Edge; an Edge pass on the replica,
+light and dark: room, against with Other + a note, into the overbooking, past it with the warning, the warning again at Send,
+2 × 20DC, 1 × 45HC unsteered via the search, Reason Codes). Step 10 (the New Shipment form) is covered by code and Vitest only,
+not yet in a browser.
+
+---
+
+### TC-144: A space configuration, contract first (2026-12-12, TKT-PH7H6Y phase 1, ARCHITECTURE.md §8.71)
+**Feature:** src/components/spaceConfig/*, routes/allocations.js resolveConfig + GET /api/allocations/contracts, lib/space-plan.js
+**Precondition:** an admin; customers Orient Commodities and Gulf Star Trading; contract MSCU-2026-MEA-… named for Orient (by its
+customer ID), valid for a year, two lines CNSHA → AEJEA (EMR, direct) and CNSHA → SGSIN → AEJEA (LSX, AMB), with one configuration
+on it already (EMR, 140 TEU); an open contract MAEU-OPEN-… with no routing lines
+**Steps:**
+1. Space Configurations → ＋ Add Configuration; type part of the MSC contract's reference into Contract; then press Enter
+2. Service code: pick EMR
+3. Customer: pick Gulf Star Trading
+4. Valid from a Monday, to the Sunday five weeks later; Confirmed TEU 40; Allocation by ISO week; Overbooking on, 10 %
+5. Plan the first week at 20; then Spread evenly again
+6. ＋ Add a routing: POL type "shanghai" and press Tab, then pick CNSHA from the list; POD AEJEA; then POD type "sohar" and
+   press Tab; the POD magnifier, search "rotter", Use NLRTM, then back to OMSOH; Create
+7. Edit it
+8. ＋ Add Configuration; the magnifier: POL CNSHA, POD AEJEA; Use the line via Singapore
+9. Contract: the open contract; POL NLRTM, POD USNYC; Confirmed TEU 60; Create
+10. Edit a configuration with a minimum of 40 TEU; look at Alerts, minimum and holds folded; unfold it, Own rule 2 days, Flag
+    only, minimum 60 then 45, a note; save
+
+**Expected Result:**
+- 1: typing lists the contract without taking it; Enter takes it: carrier MSCU (from the contract), the reference, POL CNSHA and
+  POD AEJEA (fixed), Service code All (EMR, LSX, AMB), the customer Orient (from the contract), both lines ticked, Valid from
+  the day after the last configuration ends, Confirmed TEU 140 (the last one's)
+- 2: only the direct line stays ticked
+- 3: tagged "not the named account" with "Use the contract's"
+- 4: five weeks of 8 TEU; the overbooking note reads "may add up to 44 TEU: 40 confirmed + 4 overbooking"
+- 5: "8 TEU too many", Create disabled; spread again: 8 a week, Create enabled
+- 6: "shanghai" lists four ports and Tab takes none of them ("4 ports match: pick one"); picked, the field reads CNSHA ✓ Shanghai.
+  CNSHA → AEJEA is refused ("already a routing line on this contract"); "sohar" becomes OMSOH on Tab; in the lookup, "rotter" finds
+  NLRTM and Use puts it in POD. CNSHA → OMSOH is added, "this configuration only".
+  Created: the list row says "+1 added here", "Not the contract's named account", "40 TEU + 10 % · by ISO week"
+- 7: the form reopens as saved (contract, EMR, Gulf Star, the added routing, the five weeks, the overbooking)
+- 8: two rows for the contract (one per line); Use ticks only the line via Singapore
+- 9: POL and POD "enter it" until typed; saved with POL NLRTM, POD USNYC and no lines
+- 10: folded it reads "Alert at 80 % · Minimum 40 TEU · Holds CargoDesk's: 5 days, 7 before ETD · Notes none"; 60 stops Create
+  ("above the 50 confirmed TEU"); saved with the own rule (2 days, 7 before ETD, flag), minimum 45 and the note
+
+**Status:** PASS (2026-12-12, automated: tests/space-config-contract-first.test.js 82/82 and the updated space-config-lines,
+weekly-space, where-to-book, steering-verdict on the CI replica; Vitest spacePlan.parity (26), spaceConfigRules (17),
+SpaceConfigurationsPage (35); cypress/e2e/space-config-form.cy.js 2/2 in Edge; a browser pass in Edge, light and dark)
+
+---
+
 ### TC-143: The pre-release audit of 0.91.22 (2026-12-11, TKT-T391WX)
 **Feature:** server.js IMPORTED_SENDING_PATHS, lib/booking-notices.js, lib/gl-export.js, lib/charge-codes.js
 **Precondition:** an admin; a Central shipment with two containers and a buy Customs line; its QA export imported with that line renamed DOC and posted on 15 Jan 2020; an export office with a mail account

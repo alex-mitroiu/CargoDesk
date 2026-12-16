@@ -2,7 +2,7 @@ import { useState } from "react";
 import { T } from "../../tokens";
 import { Modal } from "../primitives/Modal";
 import { ContractTypeInput, Inp } from "../primitives/Form";
-import { ContractField } from "../../pages/shipments/ShipmentFormPage";
+import { ContractField, bookingFields } from "../../pages/shipments/ShipmentFormPage";
 
 // ─── Contract Mismatch — forcing modal ─────────────────────────────────────
 // Auto-opened by ShipmentHeaderBar whenever a Central contract no longer covers
@@ -43,7 +43,7 @@ const ContractMismatchModal = ({ shipment, pol, pod, haulage, onUpdate }) => {
         {shipment.contractType === "Central" ? (
           <ContractField
             value={{ id: shipment.contractId, ref: shipment.contractRef, allocationId: shipment.allocationId }}
-            onChange={({ id, ref, carrierCode, routingId, allocationId, spaceSkipReason, spaceOverageReason, spaceSelection, steeringReason }) => {
+            onChange={({ id, ref, carrierCode, routingId, allocationId, spaceSkipReason, spaceOverageReason, spaceSelection, steeringReason, booking }) => {
               onUpdate(shipment.id, {
                 ...shipment,
                 contractId: id, contractRef: ref,
@@ -53,12 +53,15 @@ const ContractMismatchModal = ({ shipment, pol, pod, haulage, onUpdate }) => {
                 spaceOverageReason: spaceOverageReason !== undefined ? spaceOverageReason : shipment.spaceOverageReason,
                 spaceSelection: spaceSelection !== undefined ? spaceSelection : shipment.spaceSelection,
                 ...(steeringReason !== undefined ? { steeringReason } : {}),
+                // Booked through Where to book or the contract search (§8.72): checked again by the server.
+                ...bookingFields(booking),
                 ...(carrierCode ? { carrierCode } : {}),
               });
             }}
             pol={pol} pod={pod} etd={shipment.etd} crd={shipment.cargoReadyDate}
             haulage={haulage}
             contractType={shipment.contractType} carrierCode={shipment.carrierCode}
+            shipmentId={shipment.id}
           />
         ) : (
           <Inp label="Contract Reference" value={refVal} onChange={setRefVal} onBlur={saveRef}

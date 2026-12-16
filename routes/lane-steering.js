@@ -100,6 +100,7 @@ module.exports = function laneSteeringRoutes(app, ctx) {
       o.contractValidTo = c && !c.unreachable ? c.validTo : "";
       o.contractStatus = !c ? "Missing" : c.unreachable ? "" : c.status || "";
       o.space = configs.filter(a => a.contract_id === o.contractId).map(a => ({ id: a.id, allocatedTEU: a.allocated_teu, spaceBasis: a.space_basis || "period",
+        weekReading: a.week_reading === "week" ? "week" : "period", overbookMode: a.overbook_mode || "", overbookValue: Number(a.overbook_value) || 0,
         effectiveDate: a.effective_date, endDate: a.end_date, loopCode: a.loop_code || "", customerId: a.customer_id || "", customerName: a.customer_name || "",
         commodityCode: a.commodity_code || "", pol: a.pol || "", pod: a.pod || "" }));
     }

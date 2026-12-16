@@ -16,6 +16,7 @@ function createBackend() {
     const { Pool } = require("pg");
     const pool = new Pool({ connectionString });
     return {
+      close: () => pool.end(),
       query: (sql, params) => pool.query(sql, params),
       connect: () => pool.connect(),
     };
@@ -24,6 +25,7 @@ function createBackend() {
   const dataDir = path.join(__dirname, "..", "pgdata");
   const pglite = new PGlite(dataDir);
   return {
+    close: () => pglite.close(),
     query: (sql, params) => pglite.query(sql, params),
     connect: async () => ({
       query: (sql, params) => pglite.query(sql, params),
@@ -57,4 +59,12 @@ async function transaction(fn) {
   }
 }
 
-module.exports = { query, transaction };
+// Closes the database on a clean stop (2026-12-16, server.js stopService): pglite's data directory released, a pg pool
+// ended. A query after it opens a new one.
+async function close() {
+  const b = backend;
+  backend = null;
+  if (b && b.close) await b.close();
+}
+
+module.exports = { query, transaction, close };

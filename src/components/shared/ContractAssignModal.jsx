@@ -38,14 +38,16 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
   const [validTo, setValidTo] = useState(shipment.contractValidTo || "");
   const [matches, setMatches] = useState(null);
   const [allocs, setAllocs] = useState(null);
-  const [whereToBook, setWhereToBook] = useState(null);
-  // Where to book for this shipment as saved (Epic TKT-KFGL81) — its legs, week, loop and TEU — for
-  // the picker's panel and the SPOT warning.
+  // undefined while asked (the picker waits for it), null when there is none.
+  const [whereToBook, setWhereToBook] = useState(undefined);
+  // Where to book for this shipment as saved (Epic TKT-KFGL81) — its legs, week, loop, TEU and containers — for the
+  // picker (on a steered lane it opens as Where to book, WhereToBookDialog, §8.72) and the SPOT warning.
   useEffect(() => {
     let live = true;
-    api.whereToBook({ shipmentId: shipment.id }).then(w => { if (live) setWhereToBook(w); }).catch(() => {});
+    api.whereToBook({ shipmentId: shipment.id }).then(w => { if (live) setWhereToBook(w); }).catch(() => { if (live) setWhereToBook(null); });
     return () => { live = false; };
   }, [shipment.id]);
+  const ownContainers = containers.filter(c => !c.shipmentId || c.shipmentId === shipment.id);
 
   // Derived straight from the shipment's own Pick-up/Delivery legs — NOT shipment.routingTerm
   // (the door-to-door bookend term), so this agrees with every other haulage-aware match in
@@ -58,7 +60,8 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
     setMatches(null); setAllocs(null);
     const dateRef = shipment.cargoReadyDate || shipment.etd || "";
     const haulageParams = haulageMatchParams(haulage);
-    const matchParams = { pol, pod, ...(dateRef && { crd: dateRef }), ...haulageParams };
+    // shipmentId: each contract priced for this shipment's own containers (S10, §8.72).
+    const matchParams = { pol, pod, ...(dateRef && { crd: dateRef }), ...(shipment.etd && { etd: shipment.etd }), ...haulageParams, shipmentId: shipment.id };
     // Deliberately NOT filtered by shipment.carrierCode — picking a contract from a
     // different carrier is exactly what pickContract/pickAllocation below already support
     // (they update carrierCode from the chosen contract), so narrowing candidates to the
@@ -90,7 +93,8 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
       matchedRoute: matchedRoute && { ...matchedRoute, contractId: fields.contractId || "", routingId: fields.contractRoutingId || "" } });
   };
 
-  const pickContract = (c, skipReason = "", steeringReason = "") => {
+  // booking: the contract search's fields for the save (bookedFrom "search", the reason codes, the overage seen; §8.72).
+  const pickContract = (c, booking = {}) => {
     // matchedLegs is the specific run of legs that satisfied THIS search — not the contract's
     // full leg list, which can include other routings entirely — so the chained sailing
     // search (if one follows) scopes to the route this contract actually covers, not the
@@ -106,16 +110,25 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
     // ContractPickerModal's own card the operator clicked already IS that specific choice.
     finish({ contractId: c.id, contractRef: c.contractNumber, carrierCode: c.carrierCode || shipment.carrierCode,
       contractRoutingId: c.routingId || "",
-      allocationId: "", spaceSkipReason: skipReason, spaceOverageReason: "", spaceSelection: "", steeringReason }, matchedRoute);
+      allocationId: "", spaceSkipReason: booking.spaceSkipReason || "", spaceSkipNote: booking.spaceSkipNote || "", spaceOverageReason: "", spaceSelection: "",
+      ...bookingOf(booking) }, matchedRoute);
   };
-  const pickAllocation = (alloc, overageReason = "", selection = "direct", steeringReason = "") => {
+  const pickAllocation = (alloc, booking = {}) => {
     // matchedRoutingId is the configuration's ticked line that covered this shipment. Without it
     // the shipment kept whatever routing its previous contract had.
     finish({ contractId: alloc.contractId, contractRef: alloc.contractNumber, carrierCode: alloc.carrierCode || shipment.carrierCode,
       contractRoutingId: alloc.matchedRoutingId || "",
-      allocationId: alloc.id, spaceSkipReason: "", spaceOverageReason: overageReason, spaceSelection: selection, steeringReason },
+      allocationId: alloc.id, spaceSkipReason: "", spaceOverageReason: "", spaceSelection: booking.spaceSelection || "direct", ...bookingOf(booking) },
       { pol: alloc.pol, pod: alloc.pod });
   };
+  // Booked from Where to book (WhereToBookDialog, §8.72): the option's contract, routing line and space configuration.
+  const bookSteered = ch => finish({ contractId: ch.contractId, contractRef: ch.contractNumber, carrierCode: ch.carrierCode || shipment.carrierCode,
+    contractRoutingId: ch.routingId || "", allocationId: ch.allocationId || "", spaceSkipReason: "", spaceOverageReason: "",
+    spaceSelection: ch.allocationId ? (ch.overageAcknowledged ? "overbooked" : "direct") : "",
+    ...bookingOf({ ...ch, bookedFrom: "where-to-book" }) }, { pol, pod });
+  // What the save takes from a booking through Where to book or the contract search (lib/steering-booking.js).
+  const bookingOf = b => ({ bookedFrom: b.bookedFrom || "", steeringReasonCode: b.steeringReasonCode || "", steeringReasonNote: b.steeringReasonNote || "",
+    steeringReason: b.steeringReason || "", overageAcknowledged: !!b.overageAcknowledged });
   // SPOT while a steered option has space asks why first (Story 3), like a lower option in the picker.
   const [spotWarn, setSpotWarn] = useState(null);
   const saveRef = (steeringReason = "") => {
@@ -142,7 +155,7 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
     }
     return (
       <ContractPickerModal pol={pol} pod={pod} matches={matches} allocs={allocs} shipmentTEU={shipmentTEU}
-        cargo={{ principalId: shipment.principalId, principalName: shipment.principalName, containers }}
+        cargo={{ principalId: shipment.principalId, principalName: shipment.principalName, containers: ownContainers }}
         searchCriteria={{ pol, pod, crd: (shipment.cargoReadyDate || shipment.etd || "") || null,
           // Deliberately no carrierCode here — this search is intentionally NOT carrier-filtered
           // (see the comment above the match useEffect), so showing one would misrepresent what
@@ -155,8 +168,8 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
         currentSelection={shipment.contractType === "Central" && shipment.contractId
           ? { contractId: shipment.contractId, routingId: shipment.contractRoutingId || "", allocationId: shipment.allocationId || "" }
           : null}
-        onSelectContract={pickContract} onSelectAllocation={pickAllocation} onClose={onClose}
-        whereToBook={whereToBook}
+        onSelectContract={pickContract} onSelectAllocation={pickAllocation} onBookSteered={bookSteered} onClose={onClose}
+        whereToBook={whereToBook} shipmentLabel={shipment.id}
         onBack={() => setStep("type")} />
     );
   }

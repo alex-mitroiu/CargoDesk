@@ -12,8 +12,10 @@ const PICKER_LIMIT = 20;
 // ─── Port Picker Modal ────────────────────────────────────────────────────────
 // Full paginated port browser: search by name or LOCODE, filter by country code.
 
-export const PortPickerModal = ({ onSelect, onClose }) => {
-  const [search,  setSearch]  = useState("");
+// initialSearch (optional): the lookup opens already searching for it — the space configuration's routing fields pass what
+// was typed (2026-12-16).
+export const PortPickerModal = ({ onSelect, onClose, initialSearch = "" }) => {
+  const [search,  setSearch]  = useState(initialSearch);
   const [country, setCountry] = useState("");
   const [rows,    setRows]    = useState([]);
   const [total,   setTotal]   = useState(0);
@@ -33,7 +35,7 @@ export const PortPickerModal = ({ onSelect, onClose }) => {
     setLoading(false);
   }, []);
 
-  useEffect(() => { doLoad("", "", 0); searchRef.current?.focus(); }, []);
+  useEffect(() => { doLoad(initialSearch, "", 0); searchRef.current?.focus(); }, []);
 
   const hasFilters = search.trim() || country.trim();
   const handleSearch = () => { setOffset(0); doLoad(search, country, 0); };

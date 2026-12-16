@@ -193,3 +193,8 @@ uploads/documents/
 
 # Claude Code local agent state (worktrees, local settings) — never project source
 .claude/
+
+# UI mockups (the user's rule, 2026-12-16: kept in the project folder, named by the feature they target). They are
+# drawn from rows of the user's own database, which never go into this public repo; each one's live copy is a Claude
+# artifact (mockups/README.md lists them).
+mockups/

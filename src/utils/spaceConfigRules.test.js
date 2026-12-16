@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { contractLines, loopsOf, lineOnLoop, commodityCodesOf, findClashes, periodProblems, periodDays, nextFreePeriod, overlappingConfigs } from "./spaceConfigRules";
+import { contractLines, loopsOf, lineOnLoop, commodityCodesOf, findClashes, periodProblems, periodDays, nextFreePeriod, overlappingConfigs,
+  fixedPorts, accountOf, notNamedAccount, scopeKeys, clashLabel, defaultsFor, routingProblems } from "./spaceConfigRules";
 
 const leg = (routingId, legOrder, pol, pod, vesselService = "") => ({ routingId, legOrder, pol, pod, vesselService, polLocType: "Terminal", podLocType: "Terminal" });
 // Your VNVUT example: one reference, two lines, loops TPX (both) and PN3 (Long Beach only).
@@ -47,6 +48,60 @@ describe("findClashes — duplicates are per routing line", () => {
   });
   it("lists the configurations overlapping a period", () => {
     expect(overlappingConfigs(configs, { contractId: "CNTR-EX", from: "2026-10-15", to: "2026-11-15", excludeId: "ALC-3" }).map(c => c.id)).toEqual(["ALC-1", "ALC-2"]);
+  });
+});
+
+describe("contract first (TKT-PH7H6Y): services, added routings, open contracts", () => {
+  const base = { contractId: "CNTR-EX", customerId: "", commodityCode: "9999", from: "2026-10-01", to: "2026-10-31" };
+  it("All ('') overlaps every service; two different services don't", () => {
+    const configs = [cfg("ALC-ALL", { loopCode: "" })];
+    expect(findClashes(configs, { ...base, routingIds: ["R-LGB"], loopCode: "PN3" }).map(c => c.config.id)).toEqual(["ALC-ALL"]);
+    expect(findClashes([cfg("ALC-PN3", { loopCode: "PN3" })], { ...base, routingIds: ["R-LGB"], loopCode: "" }).map(c => c.config.id)).toEqual(["ALC-PN3"]);
+    expect(findClashes([cfg("ALC-PN3", { loopCode: "PN3" })], { ...base, routingIds: ["R-LGB"], loopCode: "TPX" })).toEqual([]);
+  });
+  it("an added routing clashes by its pair; an open contract by its POL/POD", () => {
+    const added = [cfg("ALC-OWN", { routingIds: [], ownRoutings: [{ id: "ARTG-1", pol: "DEHAM", pod: "USNYC" }] })];
+    const hit = findClashes(added, { ...base, loopCode: "TPX", ownRoutings: [{ pol: "deham", pod: "usnyc" }] });
+    expect(hit.map(c => [c.config.id, c.key])).toEqual([["ALC-OWN", "pair:DEHAM>USNYC"]]);
+    expect(clashLabel(hit[0].key)).toBe("DEHAM → USNYC");
+    const open = [cfg("ALC-OPEN", { routingIds: [], pol: "NLRTM", pod: "USNYC" })];
+    expect(findClashes(open, { ...base, loopCode: "TPX", pol: "NLRTM", pod: "USNYC" }).length).toBe(1);
+    expect(findClashes(open, { ...base, loopCode: "TPX", pol: "DEHAM", pod: "USNYC" })).toEqual([]);
+    expect(scopeKeys({ routingIds: [], ownRoutings: [], pol: "", pod: "" })).toEqual([]);
+  });
+  it("the ticked lines fix POL and POD when they all have them", () => {
+    const lines = contractLines(contract);
+    expect(fixedPorts(lines, ["R-LGB"])).toEqual({ pol: ["VNVUT"], pod: ["USLGB"] });
+    expect(fixedPorts(lines, ["R-LGB", "R-SAV"])).toEqual({ pol: ["VNVUT"], pod: ["USLGB", "USSAV"] });
+    expect(fixedPorts(lines, [])).toEqual({ pol: null, pod: null });
+  });
+  it("the named account: by ID, by name only, none; another customer is noted", () => {
+    expect(accountOf({ namedAccount: "Orient", namedAccountId: "CUS-1" })).toEqual({ kind: "id", id: "CUS-1", name: "Orient" });
+    expect(accountOf({ namedAccount: "Orient" }).kind).toBe("noid");
+    expect(accountOf({}).kind).toBe("none");
+    expect(notNamedAccount({ id: "CUS-2", name: "Gulf" }, { namedAccount: "Orient", namedAccountId: "CUS-1" })).toBe(true);
+    expect(notNamedAccount({ id: "CUS-1", name: "Orient" }, { namedAccount: "Orient", namedAccountId: "CUS-1" })).toBe(false);
+    expect(notNamedAccount({ id: "CUS-9", name: "orient " }, { namedAccount: "Orient" })).toBe(false);
+    expect(notNamedAccount(null, { namedAccount: "Orient" })).toBe(false);
+    expect(notNamedAccount({ id: "CUS-2", name: "Gulf" }, {})).toBe(false);
+  });
+  it("a picked contract starts after its last configuration, to the month's end, with that configuration's TEU", () => {
+    const c = { validFrom: "2026-01-01", validTo: "2026-12-15" };
+    expect(defaultsFor(c, [{ endDate: "2026-11-30", allocatedTEU: 140 }, { endDate: "2026-09-30", allocatedTEU: 80 }], "2026-10-10"))
+      .toEqual({ from: "2026-12-01", to: "2026-12-15", teu: "140" });
+    expect(defaultsFor(c, [], "2026-10-10")).toEqual({ from: "2026-10-10", to: "2026-10-31", teu: "" });
+    expect(defaultsFor({ validFrom: "2027-02-01", validTo: "2027-12-31" }, [], "2026-10-10")).toEqual({ from: "2027-02-01", to: "2027-02-28", teu: "" });
+  });
+  it("Add a routing: checked as typed", () => {
+    const lines = contractLines(contract);
+    const opts = { lines, own: [{ pol: "DEHAM", pod: "USNYC" }], knownPort: c => c !== "QQ999", linked: c => (c === "USSAV" ? ["USCHS"] : c === "USCHS" ? ["USSAV"] : []) };
+    expect(routingProblems({ pol: "XX", pod: "" }, opts).pol).toMatch(/five letters or digits/);
+    expect(routingProblems({ pol: "NLRTM", pod: "QQ999" }, opts).pod).toMatch(/Port Locations/);
+    expect(routingProblems({ pol: "VNVUT", pod: "VNVUT" }, opts).pair).toMatch(/same port/);
+    expect(routingProblems({ pol: "vnvut", pod: "ussav" }, opts).pair).toMatch(/already a routing line/);
+    expect(routingProblems({ pol: "DEHAM", pod: "USNYC" }, opts).pair).toMatch(/already added/);
+    expect(routingProblems({ pol: "DEHAM", pod: "USNYC" }, { ...opts, editing: 0 }).pair).toBe("");
+    expect(routingProblems({ pol: "VNVUT", pod: "USCHS" }, opts).warning).toMatch(/through linked ports/);
   });
 });
 

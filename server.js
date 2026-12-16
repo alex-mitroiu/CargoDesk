@@ -22,6 +22,7 @@ const { registerCarrierAdapter, getCarrierAdapter, listRegisteredAdapterKeys } =
 const { configOf } = require("./lib/carrier-integrations/auth");
 const { mainLegIndex } = require("./lib/mainLeg");
 const isoWeek = require("./lib/iso-week");
+const spacePlan = require("./lib/space-plan");
 const spaceHoldRules = require("./lib/space-holds");
 // The generic DCSA adapter: Booking 2.0, Track & Trace 3.0 and Commercial Schedules (dcsa-bkg-v2), with
 // Shipping Instructions and the transport document 3.0 (dcsa-ebl-v3), VGM 1.0 (dcsa-vgm-v1) and Operational
@@ -325,12 +326,21 @@ process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 // route gives local tooling a real way to stop the process cleanly either way. Inert outside
 // development (checked first, before the loopback check, so it fails the same way regardless of
 // which guard would have caught it) and only ever answers on the loopback interface.
+// ?stack=1 stops the whole `npm run dev` stack first (the services and Vite, lib/dev-stack.js, 2026-12-16): without it, the
+// monolith alone, as CI and the test runners need for a restart.
+const devStack = require("./lib/dev-stack");
+async function stopDevStackThenShutdown(why) {
+  try { await devStack.stopStack(devStack.stackTargets()); } catch (e) { console.error("Stopping the dev stack:", e.message); }
+  gracefulShutdown(why);
+}
 if (process.env.NODE_ENV !== "production") {
   app.post("/internal/dev/shutdown", (req, res) => {
     const ip = req.socket.remoteAddress || "";
     if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip)) return res.status(403).end();
-    res.json({ ok: true });
-    gracefulShutdown("HTTP /internal/dev/shutdown");
+    const stack = req.query.stack === "1";
+    res.json({ ok: true, stack });
+    if (stack) stopDevStackThenShutdown("HTTP /internal/dev/shutdown?stack=1");
+    else gracefulShutdown("HTTP /internal/dev/shutdown");
   });
 }
 
@@ -1484,11 +1494,25 @@ async function getFxRates() {
   } catch (e) { console.warn("FX fetch failed:", e.message); }
   return fxCache.rates;
 }
+// Currencies pegged to the dollar that the ECB-based feed doesn't carry (2026-12-13, phase 2 S10: a contract's "AED 180" was
+// read as $180 because the feed has no AED rate and the amount went through unconverted). Units of the currency per USD.
+const PEGGED_PER_USD = { AED: 3.6725, SAR: 3.75, QAR: 3.64, OMR: 0.3845, BHD: 0.376, JOD: 0.709 };
+const fxRateOf = (rates, currency) => (rates && rates[currency]) || PEGGED_PER_USD[currency] || null;
 async function toUsd(amount, currency) {
   if (!currency || currency === "USD") return roundCents(amount);
   const rates = await getFxRates();
-  const rate = rates[currency];
+  const rate = fxRateOf(rates, currency);
   return rate ? roundCents(amount / rate) : roundCents(amount);
+}
+// A synchronous converter for many amounts at once (the contract price, lib/contract-price.js): USD, or null when no rate is
+// known for the currency (shown as "not converted" there, never counted 1:1).
+async function usdConverter() {
+  const rates = await getFxRates();
+  return (amount, currency) => {
+    if (!currency || currency === "USD") return Number(amount) || 0;
+    const rate = fxRateOf(rates, currency);
+    return rate ? (Number(amount) || 0) / rate : null;
+  };
 }
 
 // A SELL line's VAT factor: 1 + its rate for a standard-rated line, 1 for zero-rated / reverse
@@ -3776,10 +3800,19 @@ const recomputeSpaceBadge = async shipmentId => {
         const other_teu = others
           .filter(o => week === null || isoWeek.mondayOf(isoWeek.spaceDateOf(o.etd, o.cargo_ready_date)) === week)
           .reduce((sum, o) => sum + Number(o.teu), 0);
-        const remaining = Math.max(0, alloc.allocated_teu - Number(other_teu));
+        // The space: the Confirmed TEU, or by ISO week the planner's TEU for this shipment's week (TKT-PH7H6Y; a week outside
+        // the plan has none). Same reading as lib/space-plan.js spaceOf, from the stored weeks.
+        const space = week === null ? Number(alloc.allocated_teu) || 0
+          : Number((await query("SELECT teu FROM allocation_weeks WHERE allocation_id=$1 AND week=$2", [alloc.id, week]))[0]?.teu) || 0;
+        // Phase 2 (§8.72): past the space but inside the configuration's overbooking room (Period; by ISO week it is planned into
+        // the weeks) is 'overbooking'; past that too, 'exceeded'. The old 'warning' (an overage reason on file) went with the
+        // overage reasons: a booking past the space is only warned now, never asked why.
+        // Unclamped: when the others already use more than the space, the overbooking room left shrinks by that much too.
+        const room = week === null ? spacePlan.overbookRoomOf({ spaceBasis: "period", allocatedTEU: alloc.allocated_teu, overbookMode: alloc.overbook_mode, overbookValue: alloc.overbook_value }) : 0;
+        const left = space - Number(other_teu);
         if (ownReleased) badge = '';
-        else if (Number(shipment_teu) > remaining)  badge = 'exceeded';
-        else if (shipment.space_overage_reason) badge = 'warning';
+        else if (Number(shipment_teu) > left + room) badge = 'exceeded';
+        else if (Number(shipment_teu) > Math.max(0, left)) badge = 'overbooking';
       }
     }
     if (badge !== (shipment.space_badge || '')) {
@@ -4364,7 +4397,7 @@ const ctx = {
   schemaReady: schemaReadyPromise,
   referenceData,
   query, transaction, uid, ok, err, isUniqueViolation, isForeignKeyViolation, validCoord,
-  gracefulShutdown,
+  gracefulShutdown, stopDevStackThenShutdown,
   auth, requireRole, effectiveRolesFor,
   // This server's own address, for calls it makes to its own API (the AI Assistant's lookups). Fixed to
   // the loopback interface and PORT, never built from a request's Host header.
@@ -4374,7 +4407,7 @@ const ctx = {
   officeSideOf, chargeCodeSide, blockIfWrongSide, PARTY_ROLE_SIDE,
   resolveOfficeSideAccess, sideFromAccess,
   LOCKED_SHIPMENT_STATUSES, lockedShipmentMessage, lockedShipmentError, shipmentNotFound,
-  fxCache, getFxRates, toUsd, roundCents, costLineEffectiveUsd, COST_LINE_EFFECTIVE_USD_SQL,
+  fxCache, getFxRates, toUsd, usdConverter, roundCents, costLineEffectiveUsd, COST_LINE_EFFECTIVE_USD_SQL,
   sanctionsMap, loadSanctionsIndex, syncOfacSdn, scheduleNextOfacSync,
   syncConsolidatedScreeningList, scheduleNextCslSync,
   normSanctionName, EMBARGOED_COUNTRIES,
@@ -4455,6 +4488,8 @@ ctx.spotOffers = require('./lib/spot-offers')(ctx);
 // Where to book (Epic TKT-KFGL81): the steered option with space for a shipment, shared by contract
 // assignment, the escalation alternatives and the out-of-order check.
 ctx.whereToBook = require('./lib/where-to-book')(ctx);
+// A booking through Where to book or the contract search (phase 2, §8.72): its checks before the shipment's save.
+ctx.steeringBooking = require('./lib/steering-booking')(ctx);
 // House B/L as a DCSA transport document (Epic TKT-C7EBU3, ARCHITECTURE.md §8.40): the record, readiness,
 // the release checks and the DCSA document, shared by the document routes and the House B/L routes.
 ctx.houseBl = require('./lib/house-bl')(ctx);
@@ -4572,6 +4607,16 @@ ctx.chargeCodes = require('./lib/charge-codes')(ctx);
 schemaReadyPromise = schemaReadyPromise.then(() => ctx.chargeCodes.seed()).then(() => ctx.chargeCodes.reload())
   .catch(e => console.error("Charge Codes list:", e.message));
 require('./routes/charge-code-list')(app, ctx);
+// Whether a contract rate's service code is ocean freight (the contract price, lib/contract-price.js): OF / OCF, or any code the
+// Charge Codes list names "Ocean Freight" (its aliases included, through SERVICE_CODE_MAP).
+ctx.isOceanFreight = code => {
+  const c = String(code || "").trim();
+  return ["OF", "OCF"].includes(c.toUpperCase()) || c.toLowerCase() === "ocean freight" || (ctx.SERVICE_CODE_MAP?.[c] || ctx.SERVICE_CODE_MAP?.[c.toUpperCase()]) === "Ocean Freight";
+};
+// Reason codes (TKT-JD3KC8, §8.72): seeded once on an empty table.
+ctx.reasonCodes = require('./lib/reason-codes')(ctx);
+schemaReadyPromise = schemaReadyPromise.then(() => ctx.reasonCodes.seed()).catch(e => console.error("Reason codes:", e.message));
+require('./routes/reason-codes')(app, ctx);
 require('./routes/pack-types')(app, ctx);
 require('./routes/document-templates')(app, ctx);
 require('./routes/loop-codes')(app, ctx);

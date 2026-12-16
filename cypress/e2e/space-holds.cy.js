@@ -88,23 +88,24 @@ describe("Space holds", () => {
     cy.dismissStartupGates();
   };
 
+  // The contract-first form (TKT-PH7H6Y): the holds sit in the folded "Alerts, minimum and holds" (the user's "fold the holds",
+  // 2026-12-12), its summary saying CargoDesk's days while folded.
   it("the form says the fixed 5 and 7 days, and its own rule opens with a switch", () => {
     goto("space-configs");
     cy.contains("button", "＋ Add Configuration", { timeout: 15000 }).should("not.be.disabled").click();
-    // The Holds block shows once a contract reference is picked: this run's contract has one, picked for you.
-    cy.get('[data-testid="space-config-form"]').within(() => {
-      cy.get('input[placeholder="Search carrier code or name…"]').type("HLCU");
-      cy.contains("button", "HLCU").trigger("mousedown", { button: 0 });
-      cy.get('select[aria-label="Contract number"]').select(`SH-UI-${stamp}`);
-    });
-    cy.get('[data-testid="scf-holds"]').scrollIntoView().within(() => {
+    cy.get('[data-testid="scf-contract"]').type(`SH-UI-${stamp}`);
+    cy.get(`[data-testid="scf-contract-option-${contract.id}"]`, { timeout: 15000 }).trigger("mousedown", { button: 0 });
+    cy.get('[data-testid="scf-holds"]').scrollIntoView().should("have.attr", "data-open", "false");
+    cy.get('[data-testid="scf-holds-facts"]').should("contain", "CargoDesk's: 5 days, 7 before ETD");
+    cy.get('[data-testid="scf-holds-fold"]').click();
+    cy.get('[data-testid="scf-holds"]').within(() => {
       cy.contains("5 days").should("be.visible");
       cy.contains("7 days before its departure").should("be.visible");
       cy.get('[data-testid="scf-hold-days"]').should("not.exist");
-      cy.get('[data-testid="scf-hold-own"]').should("have.attr", "aria-checked", "false").click().should("have.attr", "aria-checked", "true");
+      cy.get('[data-testid="scf-hold-own"]').should("have.attr", "aria-pressed", "false").click().should("have.attr", "aria-pressed", "true");
       cy.get('[data-testid="scf-hold-days"]').should("have.value", "5").clear().type("2");
       cy.get('[data-testid="scf-hold-cutoff"]').should("have.value", "7");
-      cy.get('[data-testid="scf-hold-action-flag"]').click().should("have.attr", "aria-checked", "true");
+      cy.get('[data-testid="scf-hold-action-flag"]').click().should("have.attr", "aria-pressed", "true");
     });
     cy.screenshot("space-holds-1-form", { capture: "viewport" });
     cy.get('[data-testid="space-config-form"]').contains("button", "Cancel").click();

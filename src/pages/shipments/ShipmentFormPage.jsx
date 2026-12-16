@@ -29,7 +29,9 @@ import useContractLineHubs from "../../hooks/useContractLineHubs";
 import { countryCodeOf } from "../../utils/countryTag";
 import useResolvedPortName from "../../hooks/useResolvedPortName";
 import ConsumptionBar from "../../components/shared/ConsumptionBar";
-import WhereToBookPanel, { spaceOf, allocFromOption, steeringCheck, SteeringWarningDialog } from "../../components/shared/WhereToBook";
+import WhereToBookDialog, { OverageWarning } from "../../components/shared/WhereToBookDialog";
+import useReasonCodes, { reasonReady, reasonText } from "../../hooks/useReasonCodes";
+import { containersText, containersParam, fmtUsd } from "../../utils/steeringBooking";
 import { suggestAlternatives, isFull, availableTEU } from "../../utils/spaceSuggestions";
 import { applySailingToLegs as applySailingToLegsShared } from "../../utils/applySailingToLegs";
 import { mainLegIndex } from "../../utils/mainLeg";
@@ -134,19 +136,16 @@ const DraftContainerManagerModal = ({ containers, onSave, onClose }) => {
 };
 
 // ─── Contract Picker Modal ────────────────────────────────────────────────────
-
-const SKIP_REASONS = [
-  { value: "exhausted",             label: "Allocation exhausted" },
-  { value: "carrier_direct",        label: "Carrier-direct booking" },
-  { value: "customer_request",      label: "Customer request" },
-  { value: "operational_exception", label: "Operational exception" },
-];
-const OVERAGE_REASONS = [
-  { value: "carrier_verbal", label: "Carrier verbal approval" },
-  { value: "priority_cargo", label: "Priority cargo" },
-  { value: "emergency",      label: "Emergency booking" },
-  { value: "agreed_uplift",  label: "Agreed uplift" },
-];
+// The contract search (Central): the space configurations and contracts that fit the route, the date and the cargo, each
+// contract priced for the shipment's own containers (S10: GET /api/contracts/match with the shipment or its typed containers
+// gives `price`, lib/contract-price.js; phase 2 of TKT-DSWSBQ, §8.72). A contract that can't price a container type can't be
+// taken from here (S10c). Where a Lane Steering line covers the lane it opens as Where to book (WhereToBookDialog); "Don't use
+// the steering: search contracts…" comes back here with its reason, unsteered: no space configuration is offered or counted (D1).
+// A space configuration past its space and overbooking only warns ("<carrier> may reject this booking", S4/S7); no overage
+// reason is asked any more. Everything booked here carries bookedFrom "search" (lib/steering-booking.js checks it again).
+// onSelectContract(c, booking) / onSelectAllocation(alloc, booking) / onBookSteered(choice): booking = the save's fields
+// { bookedFrom, spaceSkipReason, spaceSkipNote, spaceSelection, steeringReasonCode, steeringReasonNote, steeringReason,
+// overageAcknowledged }; choice = WhereToBookDialog's.
 
 // One labeled pill per search criterion actually sent to GET /api/contracts/match — see
 // ContractPickerModal's own "Search Terms" section below for why this exists.
@@ -159,71 +158,42 @@ const SearchTermChip = ({ label, value }) => !value ? null : (
   </div>
 );
 
-// whereToBook: the steering answer (GET /api/where-to-book) — shown above the cards, its pick
-// pre-selected when preselect is on (decided 2026-10-21); undefined = not asked for here.
-export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0, cargo = {}, searchCriteria = null, currentSelection = null, onSelectContract, onSelectAllocation, onClose, onBack,
-  whereToBook, preselect = true }) => {
+// A configuration's figures for the overage warning and the "into the overbooking" note (the server's rule: free = space −
+// confirmed − pending; room = free + the overbooking).
+const allocFacts = (a, teu) => {
+  const space = Number(a.spaceTEU ?? a.allocatedTEU) || 0, overbook = Number(a.overbookTEU) || 0;
+  const confirmed = Number(a.confirmedTEU) || 0, pending = Number(a.pendingTEU) || 0;
+  const free = space - confirmed - pending, room = free + overbook;
+  return { space, overbook, confirmed, pending, others: confirmed + pending, free, room,
+    into: overbook > 0 && teu > Math.max(0, free) ? Math.min(teu, room) - Math.max(0, free) : 0, over: Math.max(0, teu - Math.max(0, room)) };
+};
+
+// whereToBook: the steering answer (GET /api/where-to-book); undefined while it is being asked, null when there is none.
+export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0, cargo = {}, searchCriteria = null, currentSelection = null, onSelectContract, onSelectAllocation, onBookSteered, onClose, onBack,
+  whereToBook, shipmentLabel = "" }) => {
   const [expandedGroups, setExpandedGroups] = useState(new Set());
   const [skipMode,       setSkipMode]       = useState(false);
-  const [skipReason,     setSkipReason]     = useState("");
-  const [overbook,       setOverbook]       = useState(null); // { alloc, reason } while the overbooking confirmation is open
+  const [skip,           setSkip]           = useState({ code: "", note: "" });   // the space_skip reason code (+ its note)
+  const [skipDone,       setSkipDone]       = useState(false);
+  const [warn,           setWarn]           = useState(null); // { alloc, facts } while the overage warning is open
   // Clicking a card no longer commits immediately — it stages a pick, shown highlighted with a
   // Confirm Selection / Cancel bar, so a single click can't fire the real onSelectContract/
   // onSelectAllocation side effects (which, from the Schedules page, chain straight into a
   // sailing search) by accident.
-  const [stagedPick, setStagedPick] = useState(null); // { type: "contract", c } | { type: "alloc", alloc, reason }
+  const [stagedPick, setStagedPick] = useState(null); // { type: "contract", c } | { type: "alloc", alloc, selection, overageAcknowledged }
+  const [unsteered,  setUnsteered]  = useState(null); // { code, note, text } after "Don't use the steering"
+  const [lastReason, setLastReason] = useState(null); // the reason given last, kept when it is changed
+  const [whyAgain,   setWhyAgain]   = useState(false);
+  const [openLines,  setOpenLines]  = useState(() => new Set());
+  const skipCodes = useReasonCodes("space_skip").rows;
 
-  const isLoading      = matches === null || allocs === null;
-  const hasAllocs      = allocs && allocs.length > 0;
-  const contractsLocked = hasAllocs && !skipReason;
-
-  // Where to book (Epic TKT-KFGL81): booking an option stages its space configuration — through the
-  // overbooking confirmation when the shipment is bigger than what's left — or, for an option with no
-  // space configured (order only), its contract. steerRank remembers which option it was.
-  const pickFor = o => {
-    const s = spaceOf(o);
-    if (!s) {
-      const c = (matches || []).find(m => m.id === o.contractId)
-        || { id: o.contractId, contractNumber: o.contractNumber, contractRef: o.contractRef, carrierCode: o.carrierCode, routingId: "" };
-      return { type: "contract", c, steerRank: o.rank };
-    }
-    const alloc = (allocs || []).find(a => a.id === s.id) || allocFromOption(o, s, { pol, pod });
-    return { type: "alloc", alloc, reason: "", selection: "direct", steerRank: o.rank, overbooks: shipmentTEU > Math.max(0, s.freeTEU) };
-  };
-  const bookOption = o => {
-    const p = pickFor(o);
-    if (p.overbooks) setOverbook({ alloc: p.alloc, reason: "", steerRank: o.rank });
-    else setStagedPick(p);
-  };
-  // Confirming a choice that skips a higher steered option with space asks why first (Story 3; a
-  // reason is required, decided 2026-10-21) — "Book on #1 instead" books that option. The reason
-  // travels with the pick; the server judges and saves the verdict when the contract is saved.
-  const [steerWarn, setSteerWarn] = useState(null);   // { check, pick } while the warning is open
-  const commit = (p, steeringReason = "") => p.type === "contract"
-    ? onSelectContract(p.c, skipReason, steeringReason)
-    : onSelectAllocation(p.alloc, p.reason, p.selection || "direct", steeringReason);
-  const confirmPick = () => {
-    const check = steeringCheck(whereToBook, stagedPick.type === "contract" ? stagedPick.c.id : stagedPick.alloc.contractId);
-    if (check) setSteerWarn({ check, pick: stagedPick });
-    else commit(stagedPick);
-  };
-  const bookInstead = () => {
-    const o = steerWarn.check.higher;
-    setSteerWarn(null);
-    const p = pickFor(o);
-    if (p.overbooks) setOverbook({ alloc: p.alloc, reason: "", steerRank: o.rank });
-    else commit(p);
-  };
-  // The pick comes pre-selected, still needing Confirm Selection — not when the shipment already
-  // has a contract, nor when it would overbook (that asks for a reason first).
-  const preselected = useRef(false);
-  useEffect(() => {
-    if (!preselect || preselected.current || isLoading || !whereToBook?.pick || whereToBook.pick.overbooking) return;
-    if (currentSelection?.contractId || currentSelection?.allocationId) return;
-    preselected.current = true;
-    const o = whereToBook.options.find(x => x.rank === whereToBook.pick.rank);
-    if (o) bookOption(o);
-  }, [whereToBook, isLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const steered        = !!whereToBook?.line;
+  const isLoading      = matches === null || allocs === null || whereToBook === undefined;
+  const hasAllocs      = !unsteered && allocs && allocs.length > 0;
+  const contractsLocked = hasAllocs && !skipDone;
+  const containers     = cargo.containers || [];
+  const ctrLabel       = containersText(containers);
+  const teu            = shipmentTEU || whereToBook?.teu || 0;
 
   // currentSelection identifies what's already assigned to the shipment (contractId+routingId,
   // or allocationId when linked to a space config) so the matching card can be shown as already
@@ -244,18 +214,72 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
     if (num) setExpandedGroups(prev => prev.has(num) ? prev : new Set(prev).add(num));
   }, [matches, currentSelection?.contractId]);
 
+  // Where a steering line covers the lane: Where to book first; the list below only after "Don't use the steering".
+  if (steered && !unsteered && !isLoading) {
+    return (
+      <WhereToBookDialog answer={whereToBook} shipmentLabel={shipmentLabel} containersLabel={ctrLabel} teu={teu}
+        currentContractId={currentSelection?.contractId || ""} currentAllocationId={currentSelection?.allocationId || ""}
+        startMode={whyAgain ? "why" : "steer"} reason={lastReason}
+        onBook={choice => onBookSteered?.(choice)}
+        onSearch={r => { setUnsteered(r); setLastReason(r); setWhyAgain(false); setStagedPick(null); }} onBack={onBack || null} onClose={onClose} />
+    );
+  }
+
   const kindBadge = kind => kind === "exact"
     ? { label: "Exact match",     bg: T.success + "22", color: T.success }
     : { label: "Via linked port", bg: T.info    + "22", color: T.info    };
 
-  const totalUsd = rates => rates && rates.length ? rates.reduce((s, r) => s + r.amountUsd, 0) : null;
-  const fmtUsd   = v => `$${Math.round(v).toLocaleString("en-US")}`;
+  // The server's price for the shipment's containers (S10); complete only when every type is priced and converted.
+  const priceOf   = c => c?.price || null;
+  const totalOf   = c => (priceOf(c)?.complete ? priceOf(c).totalUsd : null);
+  const unpriced  = c => !!priceOf(c)?.missing?.length;
+  // A space configuration is priced as its contract (on its matched routing line when the search found it).
+  const allocPrice = a => priceOf((matches || []).find(m => m.id === a.contractId && (m.routingId || "") === (a.matchedRoutingId || ""))
+    || (matches || []).find(m => m.id === a.contractId));
+  const toggleLines = key => setOpenLines(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
+
+  const skipReady = reasonReady(skipCodes, skip.code, skip.note);
+  const bookingFor = p => ({
+    bookedFrom: "search",
+    spaceSkipReason: p.type === "contract" && hasAllocs && skipDone ? skip.code : "",
+    spaceSkipNote: p.type === "contract" && hasAllocs && skipDone ? skip.note.trim() : "",
+    spaceSelection: p.type === "alloc" ? p.selection || "direct" : "",
+    spaceOverageReason: "",
+    steeringReasonCode: unsteered?.code || "", steeringReasonNote: unsteered?.note || "", steeringReason: unsteered?.text || "",
+    overageAcknowledged: !!p.overageAcknowledged,
+  });
+  const commit = p => p.type === "contract" ? onSelectContract(p.c, bookingFor(p)) : onSelectAllocation(p.alloc, bookingFor(p));
 
   const allocLabel = a => a.contract?.contractRef || `${a.pol} → ${a.pod}`;
   const accountLabel = a => !a.contract ? "" : a.contract.namedAccountId ? (a.contract.namedAccount || "named account") : "all accounts";
   const chip = (ok, label, key) => (
     <span key={key} style={{ fontFamily: T.body, fontSize: 11, fontWeight: 600, borderRadius: 999, padding: "2px 9px",
       color: ok ? T.success : T.danger, border: `1px solid ${ok ? T.success : T.danger}66` }}>{ok ? "✓" : "✗"} {label}</span>
+  );
+  const priceTag = (p, size = 20) => !p
+    ? <span style={{ fontFamily: T.mono, fontSize: 13, color: T.textMuted }}>—</span>
+    : p.complete ? null
+    : <span style={{ fontFamily: T.mono, fontSize: size - 6, fontWeight: 700, color: T.danger }}>Incomplete</span>;
+  const linesPanel = (p, key) => openLines.has(key) && p && (
+    <div data-testid={`shipment-form-contract-picker-lines-${key}`} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", gap: "3px 12px",
+      padding: "8px 12px", borderRadius: 8, background: T.surface, border: `1px solid ${T.border}`, fontFamily: T.body, fontSize: 12, color: T.text }}>
+      {p.lines.map((l, i) => (
+        <span key={i} style={{ display: "contents" }}>
+          <span>{l.label}</span><span style={{ fontFamily: T.mono, color: T.textMuted }}>{l.detail}</span>
+          <b style={{ fontFamily: T.mono, textAlign: "right", color: l.usd == null ? T.danger : T.text }}>{l.usd == null ? l.note : fmtUsd(l.usd)}</b>
+        </span>
+      ))}
+      {p.missing.map(t => (
+        <span key={`m-${t}`} style={{ display: "contents" }}><span style={{ color: T.danger }}>No {t} rate</span><span /><b style={{ fontFamily: T.mono, textAlign: "right", color: T.danger }}>—</b></span>
+      ))}
+      <span style={{ fontWeight: 700 }}>Buy{ctrLabel ? ` for ${ctrLabel}` : ""}</span><span />
+      <b style={{ fontFamily: T.mono, textAlign: "right" }}>{p.complete ? fmtUsd(p.totalUsd) : "incomplete"}</b>
+    </div>
+  );
+  const linesBtn = (p, key) => p && (
+    <button type="button" aria-expanded={openLines.has(key)} onClick={() => toggleLines(key)} data-testid={`shipment-form-contract-picker-lines-btn-${key}`}
+      style={{ alignSelf: "flex-start", background: "none", border: `1px solid ${T.border}`, borderRadius: 999, cursor: "pointer", color: T.text,
+        fontFamily: T.body, fontSize: 11, padding: "2px 10px" }}>{openLines.has(key) ? "Hide lines" : "Lines"}</button>
   );
 
   // Another reference under the same contract number that could take this shipment instead.
@@ -272,13 +296,13 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
           <span style={{ background: (s.fits ? T.success : T.textMuted) + "22", color: s.fits ? T.success : T.textMuted,
             padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>{s.fits ? "Suggested" : "Not suitable"}</span>
           <span style={{ flex: 1 }} />
-          {s.fits && (
-            <Btn size="sm" onClick={() => setStagedPick({ type: "alloc", alloc: a, reason: "", selection: "suggested" })}
+          {s.fits && !unpriced({ price: allocPrice(a) }) && (
+            <Btn size="sm" onClick={() => setStagedPick({ type: "alloc", alloc: a, selection: "suggested" })}
               data-testid={`shipment-form-contract-picker-suggestion-${a.id}-use-btn`}>Use {allocLabel(a)}</Btn>
           )}
         </div>
         <div style={{ fontFamily: T.body, fontSize: 11.5, color: T.textMuted }}>
-          {a.pol} → {a.pod} · Valid {a.effectiveDate} → {a.endDate} · {a.spaceBasis === "week" ? `Week ${a.weekNumber}: ${a.allocatedTEU} TEU/wk` : `${a.allocatedTEU} TEU`} · {a.confirmedTEU} confirmed{a.pendingTEU ? ` · ${a.pendingTEU} pending` : ""}
+          {a.pol} → {a.pod} · Valid {a.effectiveDate} → {a.endDate} · {a.spaceBasis === "week" ? `Week ${a.weekNumber}: ${a.spaceTEU ?? a.allocatedTEU} TEU` : `${a.allocatedTEU} TEU`} · {a.confirmedTEU} confirmed{a.pendingTEU ? ` · ${a.pendingTEU} pending` : ""}
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {(s.fits ? s.checks : s.checks.filter(c => !c.ok)).map((c, i) => chip(c.ok, c.label, i))}
@@ -295,12 +319,16 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
   };
 
   const renderAllocCard = alloc => {
-    const overage = isFull(alloc, shipmentTEU);
+    const f = allocFacts(alloc, teu);
+    const short = isFull(alloc, teu);
+    const past = teu > 0 && f.over > 0;
     const isCurrent = isCurrentAlloc(alloc);
     const isStaged = stagedPick?.type === "alloc" && stagedPick.alloc.id === alloc.id;
     const k       = kindBadge(alloc.matchKind);
-    const alts    = overage && !isCurrent ? suggestAlternatives(allocs, alloc, { ...cargo, shipmentTEU }) : [];
+    const alts    = short && !isCurrent ? suggestAlternatives(allocs, alloc, { ...cargo, shipmentTEU: teu }) : [];
     const fitting = alts.filter(s => s.fits);
+    const p = allocPrice(alloc);
+    const blocked = unpriced({ price: p });
     return (
       <div key={alloc.id} data-testid={`shipment-form-contract-picker-alloc-${alloc.id}`}
         style={{ background: T.bg, border: `1px solid ${isCurrent || isStaged ? T.accent : T.border}`, borderRadius: 8, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -316,6 +344,9 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
             <span style={{ background: T.success + "22", color: T.success, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
               display: "inline-flex", alignItems: "center", gap: 3 }}><IconCheck size={10} />Selected — confirm below</span>
           )}
+          <span style={{ flex: 1 }} />
+          {p?.complete && <span data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-buy`} style={{ fontFamily: T.mono, fontSize: 16, fontWeight: 700, color: T.text }}>{fmtUsd(p.totalUsd)}</span>}
+          {p && !p.complete && priceTag(p, 20)}
         </div>
         <div style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>
           {alloc.contractNumber ? <>Contract <span style={{ fontFamily: T.mono, color: T.text }}>{alloc.contractNumber}</span>{" · "}</> : null}
@@ -326,36 +357,49 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
         <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
           <div style={{ display: "flex", gap: 14, fontFamily: T.mono, fontSize: 11, flexWrap: "wrap" }}>
             {alloc.spaceBasis === "week" && <span data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-week`} style={{ color: T.accent, fontWeight: 700 }}>Week {alloc.weekNumber}</span>}
-            <span style={{ color: T.text, fontWeight: 600 }}>{alloc.allocatedTEU} TEU{alloc.spaceBasis === "week" ? " a week" : ""} allocated</span>
+            <span style={{ color: T.text, fontWeight: 600 }}>{alloc.spaceTEU ?? alloc.allocatedTEU} TEU{alloc.spaceBasis === "week" ? " that week" : ""} allocated</span>
             <span style={{ color: T.textMuted }}>{alloc.confirmedTEU} confirmed</span>
             {alloc.pendingTEU > 0 && <span style={{ color: T.warning }}>{alloc.pendingTEU} pending</span>}
             {alloc.rejectedTEU > 0 && <span style={{ color: T.danger }}>{alloc.rejectedTEU} rejected</span>}
             <span style={{ color: availableTEU(alloc) > 0 ? T.success : T.danger, fontWeight: 700 }}
               title="Allocated − confirmed − pending">{availableTEU(alloc)} available</span>
+            {f.overbook > 0 && <span data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-overbook`} style={{ color: T.warning }}>+{f.overbook} overbooking</span>}
           </div>
-          <ConsumptionBar allocated={alloc.allocatedTEU} confirmed={alloc.confirmedTEU}
+          <ConsumptionBar allocated={alloc.spaceTEU ?? alloc.allocatedTEU} confirmed={alloc.confirmedTEU}
             pending={alloc.pendingTEU} rejected={alloc.rejectedTEU} height={6} width="100%" />
         </div>
-        {overage && !isCurrent && (
+        {blocked && (
+          <div data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-unpriced`} style={{ fontFamily: T.body, fontSize: 12, color: T.danger }}>
+            {`The contract does not support the following container types: ${p.missing.join(", ")}.`}
+          </div>
+        )}
+        {linesBtn(p, alloc.id)}{linesPanel(p, alloc.id)}
+        {short && !isCurrent && !past && f.into > 0 && (
+          <div data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-into-overbooking`}
+            style={{ background: T.warning + "12", border: `1px solid ${T.warning}44`, borderRadius: 6, padding: "8px 12px", fontFamily: T.body, fontSize: 12, color: T.text }}>
+            {f.into} of the {teu} TEU go into this configuration's overbooking (+{f.overbook}). Allowed: it is booked with no warning, and History says so.
+          </div>
+        )}
+        {past && !isCurrent && (
           <>
             <div data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-full-banner`}
               style={{ background: T.warning + "15", border: `1px solid ${T.warning}55`, borderRadius: 6, padding: "10px 12px",
                 fontFamily: T.body, fontSize: 12, color: T.text, display: "flex", alignItems: "center", gap: 6 }}>
               <IconWarning size={12} style={{ color: T.warning }} />
               <span>
-                {availableTEU(alloc) > 0 ? `Only ${availableTEU(alloc)} TEU available` : "No space available"}{alloc.pendingTEU > 0 ? ` (${alloc.pendingTEU} pending counted)` : ""} — this shipment is {shipmentTEU} TEU.
+                {availableTEU(alloc) > 0 ? `Only ${availableTEU(alloc)} TEU available` : "No space available"}{alloc.pendingTEU > 0 ? ` (${alloc.pendingTEU} pending counted)` : ""}{f.overbook ? `, ${Math.max(0, Math.min(f.overbook, f.room))} left in the overbooking` : ""} — this shipment is {teu} TEU.
                 {fitting.length > 0 && <> <strong>{fitting.length} other reference{fitting.length !== 1 ? "s" : ""}</strong> under the same contract number fit{fitting.length === 1 ? "s" : ""} this shipment.</>}
               </span>
             </div>
             {alts.map(renderSuggestion)}
           </>
         )}
-        {overage && !isCurrent ? (
-          <Btn variant="secondary" onClick={() => setOverbook({ alloc, reason: "" })}
+        {past && !isCurrent ? (
+          <Btn variant="secondary" disabled={blocked} onClick={() => !blocked && setWarn({ alloc, facts: f })}
             data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-overbook-btn`}
             style={{ alignSelf: "flex-start" }}>Book here anyway</Btn>
         ) : (
-          <Btn disabled={isCurrent} onClick={() => !isCurrent && setStagedPick({ type: "alloc", alloc, reason: "", selection: "direct" })}
+          <Btn disabled={isCurrent || blocked} onClick={() => !isCurrent && !blocked && setStagedPick({ type: "alloc", alloc, selection: "direct" })}
             data-testid={`shipment-form-contract-picker-alloc-${alloc.id}-select-btn`}
             style={{ alignSelf: "flex-start" }}>
             {isCurrent ? "Currently selected" : isStaged ? "Selected — confirm below" : "Select this configuration"}
@@ -365,65 +409,9 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
     );
   };
 
-  // Booking onto a full configuration is allowed, but only through this confirmation, with a reason
-  // — the reason is saved on the shipment as its space overage reason (SPACE_OVERAGE event + message).
-  const renderOverbookDialog = () => {
-    const a = overbook.alloc;
-    const over = shipmentTEU - availableTEU(a);
-    const fact = (label, value, color) => (
-      <>
-        <span style={{ color: T.textMuted }}>{label}</span>
-        <span style={{ fontFamily: T.mono, textAlign: "right", color: color || T.text, fontWeight: 600 }}>{value}</span>
-      </>
-    );
-    const betterOption = suggestAlternatives(allocs, a, { ...cargo, shipmentTEU }).find(s => s.fits);
-    return (
-      <Modal title={`Overbook ${allocLabel(a)}?`} onClose={() => setOverbook(null)} width={480}>
-        <div data-testid="shipment-form-contract-picker-overbook-dialog" style={{ display: "flex", flexDirection: "column", gap: 12, fontFamily: T.body, fontSize: 13, color: T.text, lineHeight: 1.55 }}>
-          <div>
-            {allocLabel(a)} has <strong>{availableTEU(a)} TEU available</strong>, counting bookings still pending confirmation. Booking this shipment here puts it <strong style={{ color: T.warning }}>{over} TEU over</strong> its
-            allocation, and the carrier may roll or reject the booking.
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "auto auto", gap: "4px 16px", fontSize: 12.5, background: T.bg, border: `1px solid ${T.border}`, borderRadius: 8, padding: "10px 12px" }}>
-            {fact(a.spaceBasis === "week" ? `Allocated, week ${a.weekNumber}` : "Allocated", `${a.allocatedTEU} TEU`)}
-            {fact("Confirmed", `${a.confirmedTEU} TEU`)}
-            {fact("Pending confirmation", `${a.pendingTEU} TEU`)}
-            {fact("This shipment", `${shipmentTEU} TEU`)}
-            {fact("Over allocation after this booking", `+${over} TEU`, T.warning)}
-          </div>
-          {betterOption && (
-            <div style={{ fontSize: 12, color: T.textMuted }}>
-              {allocLabel(betterOption.alloc)} under the same contract still has {availableTEU(betterOption.alloc)} TEU available.
-            </div>
-          )}
-          <Field label="Reason (required)">
-            <select value={overbook.reason} onChange={e => setOverbook(o => ({ ...o, reason: e.target.value }))}
-              data-testid="shipment-form-contract-picker-overbook-reason"
-              style={{ ...inputBase, fontFamily: T.body, fontSize: 13 }}>
-              <option value="">Select a reason…</option>
-              {OVERAGE_REASONS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select>
-          </Field>
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <Btn variant="secondary" onClick={() => setOverbook(null)}>Cancel</Btn>
-            <Btn variant="danger" disabled={!overbook.reason}
-              onClick={() => { setStagedPick({ type: "alloc", alloc: a, reason: overbook.reason, selection: "overbooked", steerRank: overbook.steerRank ?? null }); setOverbook(null); }}
-              data-testid="shipment-form-contract-picker-overbook-confirm">Overbook by {over} TEU</Btn>
-          </div>
-        </div>
-      </Modal>
-    );
-  };
-
-  const sorted = matches ? [...matches].sort((a, b) => {
-    const ta = totalUsd(a.rates) ?? Infinity;
-    const tb = totalUsd(b.rates) ?? Infinity;
-    return ta - tb;
-  }) : null;
-
-  const lowestTotal = sorted && sorted.length > 0
-    ? Math.min(...sorted.map(c => totalUsd(c.rates) ?? Infinity).filter(v => v < Infinity))
-    : null;
+  const sorted = matches ? [...matches].sort((a, b) => (totalOf(a) ?? Infinity) - (totalOf(b) ?? Infinity)) : null;
+  const pricedTotals = sorted ? sorted.map(totalOf).filter(v => v != null) : [];
+  const lowestTotal = pricedTotals.length ? Math.min(...pricedTotals) : null;
 
   const groups = sorted ? (() => {
     const map = new Map();
@@ -439,74 +427,91 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
 
   const renderCard = (c, { indented = false } = {}) => {
     const k     = kindBadge(c.matchKind);
-    const rates = c.rates || [];
-    const total = totalUsd(rates);
-    const isBest = !contractsLocked && lowestTotal !== null && total === lowestTotal && sorted.length > 1;
+    const p     = priceOf(c);
+    const total = totalOf(c);
+    const blocked = unpriced(c);
+    const isBest = !contractsLocked && lowestTotal !== null && total === lowestTotal && pricedTotals.length > 1;
     const isCurrent = isCurrentContract(c);
     const isStaged = stagedPick?.type === "contract" && stagedPick.c.id === c.id && (stagedPick.c.routingId || "") === (c.routingId || "");
-    const disabled = contractsLocked || isCurrent;
+    const disabled = contractsLocked || isCurrent || blocked;
     const borderColor = isStaged ? T.success : isCurrent ? T.accent : (isBest ? T.success + "88" : T.border);
+    const key = `${c.id}-${c.routingId || ""}`;
     return (
-      <button key={c.id} type="button" data-testid={`shipment-form-contract-picker-contract-${c.id}`}
-        onClick={() => !disabled && setStagedPick({ type: "contract", c })}
-        disabled={disabled}
-        style={{
-          display: "flex", alignItems: "center", gap: 14, width: "100%",
-          padding: "12px 14px", background: T.bg, textAlign: "left",
-          border: `1px solid ${borderColor}`,
-          borderRadius: 8, cursor: disabled ? "not-allowed" : "pointer",
-          opacity: contractsLocked ? 0.45 : 1,
-          ...(indented && { marginLeft: 16, width: "calc(100% - 16px)", borderLeft: `3px solid ${T.accent}22` }),
-        }}
-        onMouseEnter={e => { if (!disabled) e.currentTarget.style.borderColor = T.accent; }}
-        onMouseLeave={e => { e.currentTarget.style.borderColor = borderColor; }}>
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            {!indented && <span style={{ fontFamily: T.mono, fontSize: 14, color: T.accent, fontWeight: 700 }}>{c.contractNumber}</span>}
-            {c.contractRef
-              ? <span style={{ fontFamily: T.mono, fontSize: indented ? 13 : 12, fontWeight: indented ? 700 : 400, color: indented ? T.accent : T.text }}>{c.contractRef}</span>
-              : indented && !c.routing && <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted, fontStyle: "italic" }}>No reference</span>}
-            {/* A named routing (e.g. "Via Rotterdam" vs "Via Hamburg") is what actually
-                distinguishes two priced options on the SAME contract — surfaced prominently
-                since contractRef alone would show identically for both. */}
-            {c.routing?.name && (
-              <span style={{ fontFamily: T.body, fontSize: 13, fontWeight: 600, color: T.accent }}>
-                {c.routing.name}
+      <div key={key} style={{ display: "flex", flexDirection: "column", gap: 6, ...(indented && { marginLeft: 16, width: "calc(100% - 16px)" }) }}>
+        <button type="button" data-testid={`shipment-form-contract-picker-contract-${c.id}`} data-unpriced={blocked || undefined}
+          onClick={() => !disabled && setStagedPick({ type: "contract", c })}
+          disabled={disabled} title={blocked ? `The contract does not support the following container types: ${p.missing.join(", ")}.` : undefined}
+          style={{
+            display: "flex", alignItems: "center", gap: 14, width: "100%",
+            padding: "12px 14px", background: T.bg, textAlign: "left",
+            border: `1px solid ${borderColor}`,
+            borderRadius: 8, cursor: disabled ? "not-allowed" : "pointer",
+            opacity: contractsLocked ? 0.45 : 1,
+            ...(indented && { borderLeft: `3px solid ${T.accent}22` }),
+          }}
+          onMouseEnter={e => { if (!disabled) e.currentTarget.style.borderColor = T.accent; }}
+          onMouseLeave={e => { e.currentTarget.style.borderColor = borderColor; }}>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {!indented && <span style={{ fontFamily: T.mono, fontSize: 14, color: T.accent, fontWeight: 700 }}>{c.contractNumber}</span>}
+              {c.contractRef
+                ? <span style={{ fontFamily: T.mono, fontSize: indented ? 13 : 12, fontWeight: indented ? 700 : 400, color: indented ? T.accent : T.text }}>{c.contractRef}</span>
+                : indented && !c.routing && <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted, fontStyle: "italic" }}>No reference</span>}
+              {/* A named routing (e.g. "Via Rotterdam" vs "Via Hamburg") is what actually
+                  distinguishes two priced options on the SAME contract — surfaced prominently
+                  since contractRef alone would show identically for both. */}
+              {c.routing?.name && (
+                <span style={{ fontFamily: T.body, fontSize: 13, fontWeight: 600, color: T.accent }}>
+                  {c.routing.name}
+                </span>
+              )}
+              {c.namedAccount && <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>{c.namedAccount}</span>}
+              <span style={{ background: k.bg, color: k.color, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>{k.label}</span>
+              {unsteered && whereToBook?.options?.some(o => o.contractId === c.id) && (
+                <span style={{ background: T.textMuted + "22", color: T.textMuted, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                  #{whereToBook.options.find(o => o.contractId === c.id).rank} on the steering</span>
+              )}
+              {isCurrent && (
+                <span style={{ background: T.accent + "22", color: T.accent, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
+                  display: "inline-flex", alignItems: "center", gap: 3 }}><IconCheck size={10} />Currently selected</span>
+              )}
+              {isStaged && (
+                <span style={{ background: T.success + "22", color: T.success, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
+                  display: "inline-flex", alignItems: "center", gap: 3 }}><IconCheck size={10} />Selected — confirm below</span>
+              )}
+              {isBest && <span style={{ background: T.success + "22", color: T.success, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>Best rate</span>}
+            </div>
+            <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>Valid {c.validFrom} → {c.validTo}</span>
+              {c.routing?.transitDays > 0 && (
+                <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>{c.routing.transitDays}d transit</span>
+              )}
+            </div>
+            {blocked && (
+              <span data-testid={`shipment-form-contract-picker-contract-${c.id}-unpriced`} style={{ fontFamily: T.body, fontSize: 12, color: T.danger }}>
+                {`The contract does not support the following container types: ${p.missing.join(", ")}.`}
               </span>
             )}
-            {c.namedAccount && <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>{c.namedAccount}</span>}
-            <span style={{ background: k.bg, color: k.color, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>{k.label}</span>
-            {isCurrent && (
-              <span style={{ background: T.accent + "22", color: T.accent, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
-                display: "inline-flex", alignItems: "center", gap: 3 }}><IconCheck size={10} />Currently selected</span>
-            )}
-            {isStaged && (
-              <span style={{ background: T.success + "22", color: T.success, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700,
-                display: "inline-flex", alignItems: "center", gap: 3 }}><IconCheck size={10} />Selected — confirm below</span>
-            )}
-            {isBest && <span style={{ background: T.success + "22", color: T.success, padding: "2px 8px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>Best rate</span>}
           </div>
-          <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>Valid {c.validFrom} → {c.validTo}</span>
-            {c.routing?.transitDays > 0 && (
-              <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>{c.routing.transitDays}d transit</span>
-            )}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4, flexShrink: 0, minWidth: 80 }}>
+            {total !== null
+              ? <span data-testid={`shipment-form-contract-picker-contract-${c.id}-buy`} style={{ fontFamily: T.mono, fontSize: 20, fontWeight: 700, color: isBest ? T.success : T.text }}>{fmtUsd(total)}</span>
+              : priceTag(p, 20)}
+            <span style={{ fontFamily: T.mono, fontSize: 11, color: T.textMuted }}>{p ? `${c.carrierCode} · buy ${ctrLabel}` : c.carrierCode}</span>
           </div>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4, flexShrink: 0, minWidth: 80 }}>
-          {total !== null
-            ? <span style={{ fontFamily: T.mono, fontSize: 20, fontWeight: 700, color: isBest ? T.success : T.text }}>{fmtUsd(total)}</span>
-            : <span style={{ fontFamily: T.mono, fontSize: 13, color: T.textMuted }}>—</span>}
-          <span style={{ fontFamily: T.mono, fontSize: 11, color: T.textMuted }}>{c.carrierCode}</span>
-        </div>
-      </button>
+        </button>
+        {linesBtn(p, key)}{linesPanel(p, key)}
+      </div>
     );
   };
 
+  const reasonLabel = skipCodes.find(r => r.code === skip.code)?.label || skip.code;
+  const changeReason = () => { setWhyAgain(true); setUnsteered(null); setStagedPick(null); };
+
   return (
-    <Modal title={`Select Contract — ${pol} → ${pod}`} onClose={onClose} width={680} data-testid="shipment-form-contract-picker-modal">
+    <Modal title={`${unsteered ? "Search contracts" : "Select Contract"} — ${pol} → ${pod}`} onClose={onClose} width={680} data-testid="shipment-form-contract-picker-modal">
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {onBack && (
+        {onBack && !unsteered && (
           <button type="button" onClick={onBack} data-testid="shipment-form-contract-picker-back-btn"
             style={{ alignSelf: "flex-start", background: T.bg, border: `1px solid ${T.border}`,
               borderRadius: 7, cursor: "pointer", color: T.text, fontFamily: T.body, fontSize: 12,
@@ -515,6 +520,18 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
             onMouseLeave={e => { e.currentTarget.style.borderColor = T.border; e.currentTarget.style.color = T.text; }}>
             ← Change contract type (SPOT / Pending / Customer Own)
           </button>
+        )}
+        {/* Without the steering (S8, D1): the reason given, and how to change it or go back to Where to book. */}
+        {unsteered && (
+          <div data-testid="shipment-form-contract-picker-unsteered" style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 14px", borderRadius: 8,
+            background: T.warning + "14", border: `1px solid ${T.warning}55`, fontFamily: T.body, fontSize: 12.5, color: T.text, lineHeight: 1.5 }}>
+            <span>Without the steering · reason: <strong data-testid="shipment-form-contract-picker-unsteered-reason">{unsteered.text}</strong>. A contract taken from here is booked
+              unsteered: no space configuration counts it, even on a contract the steering uses, and History logs "Booked without steering".</span>
+            <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Btn size="sm" variant="secondary" onClick={changeReason} data-testid="shipment-form-contract-picker-unsteered-change">Change the reason</Btn>
+              <Btn size="sm" variant="secondary" onClick={() => { setUnsteered(null); setStagedPick(null); }} data-testid="shipment-form-contract-picker-unsteered-back">Back to the steering</Btn>
+            </span>
+          </div>
         )}
         {/* Search Terms — direct request: show exactly what GET /api/contracts/match was called
             with, both so the operator can see why a given contract is (or isn't) showing up, and
@@ -530,15 +547,18 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
               <SearchTermChip label="POD" value={searchCriteria.pod} />
               <SearchTermChip label="Cargo Ready" value={searchCriteria.crd} />
               <SearchTermChip label="Carrier" value={searchCriteria.carrierCode} />
+              <SearchTermChip label="Containers" value={ctrLabel} />
               <SearchTermChip label="POL Haulage" value={searchCriteria.needsPolHaulage ? haulageChip(searchCriteria.pkuLocation, searchCriteria.pkuLocType, searchCriteria.pkuMode) : null} />
               <SearchTermChip label="POD Haulage" value={searchCriteria.needsPodHaulage ? haulageChip(searchCriteria.delLocation, searchCriteria.delLocType, searchCriteria.delMode) : null} />
             </div>
+            {!containers.length && (
+              <span data-testid="shipment-form-contract-picker-no-containers" style={{ fontFamily: T.body, fontSize: 11.5, color: T.textMuted }}>
+                Add the containers to see each contract's buy price for them.
+              </span>
+            )}
           </div>
         )}
         {isLoading && <div style={{ padding: 40, display: "flex", justifyContent: "center" }}><Spinner /></div>}
-        {!isLoading && whereToBook && (
-          <WhereToBookPanel answer={whereToBook} onBook={bookOption} stagedRank={stagedPick?.steerRank ?? null} />
-        )}
         {!isLoading && (
           <>
             {hasAllocs && (
@@ -551,6 +571,8 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
                   <span style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted }}>or</span>
                   <div style={{ flex: 1, height: 1, background: T.border }} />
                 </div>
+                {/* Skipping the space configurations needs a reason code for space_skip (Master Data → Reason codes; D3: only
+                    where no steering covers the lane). */}
                 {!skipMode ? (
                   <button type="button" onClick={() => setSkipMode(true)} data-testid="shipment-form-contract-picker-skip-start-btn"
                     style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
@@ -561,16 +583,29 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
                     <span style={{ fontSize: 14 }}>↷</span>
                     <span>Skip space configurations — choose a contract directly</span>
                   </button>
-                ) : !skipReason ? (
+                ) : !skipDone ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "12px 14px", background: T.surface, border: `1px solid ${T.border}`, borderRadius: 8 }}>
                     <div style={{ fontFamily: T.body, fontSize: 12, fontWeight: 600, color: T.text }}>Reason for skipping</div>
-                    <select value={skipReason} onChange={e => setSkipReason(e.target.value)}
+                    <select value={skip.code} onChange={e => {
+                        const code = e.target.value, r = skipCodes.find(x => x.code === code);
+                        setSkip({ code, note: "" });
+                        if (r && !r.needsNote) setSkipDone(true);
+                      }}
                       data-testid="shipment-form-contract-picker-skip-reason-select"
                       style={{ ...inputBase, fontFamily: T.body, fontSize: 13 }}>
                       <option value="">Select reason…</option>
-                      {SKIP_REASONS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                      {skipCodes.map(r => <option key={r.code} value={r.code}>{r.label}</option>)}
                     </select>
-                    <button type="button" onClick={() => setSkipMode(false)} data-testid="shipment-form-contract-picker-skip-cancel-btn"
+                    {skipCodes.find(r => r.code === skip.code)?.needsNote && (
+                      <>
+                        <input value={skip.note} onChange={e => setSkip(s => ({ ...s, note: e.target.value }))} maxLength={400} autoComplete="off"
+                          placeholder="What happened? (needed with this reason)" aria-label="What happened?"
+                          data-testid="shipment-form-contract-picker-skip-reason-note" style={{ ...inputBase, fontFamily: T.body, fontSize: 13 }} />
+                        <Btn size="sm" disabled={!skipReady} onClick={() => skipReady && setSkipDone(true)} style={{ alignSelf: "flex-start" }}
+                          data-testid="shipment-form-contract-picker-skip-reason-use">Use this reason</Btn>
+                      </>
+                    )}
+                    <button type="button" onClick={() => { setSkipMode(false); setSkip({ code: "", note: "" }); }} data-testid="shipment-form-contract-picker-skip-cancel-btn"
                       style={{ background: "none", border: "none", cursor: "pointer", color: T.textMuted, fontFamily: T.body, fontSize: 11, alignSelf: "flex-start", padding: 0, textDecoration: "underline" }}>
                       Cancel
                     </button>
@@ -579,9 +614,9 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
                   <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", background: T.success + "18", border: `1px solid ${T.success}44`, borderRadius: 8 }}>
                     <IconCheck size={13} color={T.success} />
                     <span style={{ fontFamily: T.body, fontSize: 13, color: T.text, flex: 1 }}>
-                      Skipping: <strong>{SKIP_REASONS.find(r => r.value === skipReason)?.label}</strong>
+                      Skipping: <strong>{reasonText(skipCodes, skip.code, skip.note) || reasonLabel}</strong>
                     </span>
-                    <button type="button" onClick={() => setSkipReason("")}
+                    <button type="button" onClick={() => { setSkipDone(false); setSkip({ code: "", note: "" }); }}
                       style={{ background: "none", border: "none", cursor: "pointer", color: T.textMuted, fontFamily: T.body, fontSize: 11, padding: 0, textDecoration: "underline" }}>
                       Change
                     </button>
@@ -634,7 +669,7 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
                           group open (arrow showing ▾) while contractsLocked was true, rendering
                           NO cards at all underneath — including the shipment's own already-
                           assigned contract, if that assignment had gone through the "skip space
-                          configurations" path (skipReason is fresh per-mount state, so contracts
+                          configurations" path (the skip reason is fresh per-mount state, so contracts
                           are locked again by default on every reopen regardless of what was
                           picked last time). */}
                       {isOpen && (
@@ -663,17 +698,18 @@ export const ContractPickerModal = ({ pol, pod, matches, allocs, shipmentTEU = 0
                   ? `${stagedPick.c.contractNumber}${stagedPick.c.contractRef ? ` (${stagedPick.c.contractRef})` : ""} — ${stagedPick.c.carrierCode}`
                   : `${stagedPick.alloc.carrierCode} ${stagedPick.alloc.pol} → ${stagedPick.alloc.pod} space configuration`}
               </strong>
+              {stagedPick.overageAcknowledged && <span style={{ color: T.danger }}> · over its space, after the warning</span>}
+              {unsteered && <span style={{ color: T.warning }}> · unsteered</span>}
             </div>
             <Btn variant="secondary" onClick={() => setStagedPick(null)} data-testid="shipment-form-contract-picker-cancel-btn">Cancel</Btn>
-            <Btn onClick={confirmPick} data-testid="shipment-form-contract-picker-confirm-btn">Confirm Selection</Btn>
+            <Btn onClick={() => commit(stagedPick)} data-testid="shipment-form-contract-picker-confirm-btn">Confirm Selection</Btn>
           </div>
         )}
-        {overbook && renderOverbookDialog()}
-        {steerWarn && (
-          <SteeringWarningDialog check={steerWarn.check}
-            choiceLabel={steerWarn.pick.type === "contract" ? `${steerWarn.pick.c.carrierCode} ${steerWarn.pick.c.contractNumber}` : `${steerWarn.pick.alloc.carrierCode} ${steerWarn.pick.alloc.contractNumber}`}
-            onCancel={() => setSteerWarn(null)} onInstead={bookInstead}
-            onAnyway={reason => { const p = steerWarn.pick; setSteerWarn(null); commit(p, reason); }} />
+        {warn && (
+          <OverageWarning carrierCode={warn.alloc.carrierCode} allocationId={warn.alloc.id} facts={warn.facts} teu={teu}
+            weekNumber={warn.alloc.spaceBasis === "week" ? warn.alloc.weekNumber : null} bookLabel="Book anyway"
+            onBack={() => setWarn(null)}
+            onBook={() => { setStagedPick({ type: "alloc", alloc: warn.alloc, selection: "overbooked", overageAcknowledged: true }); setWarn(null); }} />
         )}
       </div>
     </Modal>
@@ -724,17 +760,23 @@ export const haulageMatchParams = h => ({
 // "CNTAG · Door · Truck" for the Search Terms chips; "Required" when the location isn't filled in yet.
 export const haulageChip = (location, type, mode = "") => [location || "Required", type, mode].filter(Boolean).join(" · ");
 
-export const ContractField = ({ value, onChange, pol, pod, etd, crd, haulage = {}, contractType, carrierCode, shipmentTEU = 0, cargo = {} }) => {
+// shipmentId (a saved shipment, e.g. the contract-mismatch pop-up): Where to book and the prices read the saved shipment (its
+// legs, week, TEU and containers) instead of the typed values. onChange also gets `booking`: the fields a booking through Where
+// to book or the contract search carries to the save (bookedFrom, the reason codes, overageAcknowledged; §8.72).
+export const ContractField = ({ value, onChange, pol, pod, etd, crd, haulage = {}, contractType, carrierCode, shipmentTEU = 0, cargo = {}, shipmentId = "" }) => {
   const isCentral = contractType === "Central";
   const [matches,    setMatches]    = useState(null);
   const [allocs,     setAllocs]     = useState(null);
-  const [whereToBook, setWhereToBook] = useState(null);
+  // undefined while asked (the picker waits for it), null when there is none.
+  const [whereToBook, setWhereToBook] = useState(undefined);
   const [matching,   setMatching]   = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const matchTimer   = useRef(null);
   const autoSelected = useRef(false);
 
   const dateRef = crd || etd;
+  // The shipment's containers, for each contract's price (S10) and Where to book's.
+  const ctrParam = containersParam(cargo.containers || []);
 
   useEffect(() => {
     clearTimeout(matchTimer.current);
@@ -747,12 +789,16 @@ export const ContractField = ({ value, onChange, pol, pod, etd, crd, haulage = {
         // routingTerm string to re-parse — a contract and its own space-config allocations are judged
         // by the identical rule.
         const haulageParams = haulageMatchParams(haulage);
-        const matchParams = { pol, pod, ...(dateRef && { crd: dateRef }), ...haulageParams };
-        // Where to book: the Lane Steering answer for these values (Epic TKT-KFGL81).
-        api.whereToBook({ pol, pod, ...(etd || crd ? { etd: etd || crd } : {}), ...haulageParams, teu: String(shipmentTEU || 0),
-          ...(cargo.principalId && { customerId: cargo.principalId }),
-          ...(cargo.commodityCode && { commodityCode: cargo.commodityCode }),
-          ...(cargo.loopCode && { loopCode: cargo.loopCode }) }).then(setWhereToBook).catch(() => setWhereToBook(null));
+        const matchParams = { pol, pod, ...(dateRef && { crd: dateRef }), ...(etd && { etd }), ...haulageParams,
+          ...(shipmentId ? { shipmentId } : ctrParam ? { containers: ctrParam } : {}) };
+        // Where to book: the Lane Steering answer for these values (Epic TKT-KFGL81), or for the saved shipment.
+        setWhereToBook(undefined);
+        (shipmentId ? api.whereToBook({ shipmentId })
+          : api.whereToBook({ pol, pod, ...(etd || crd ? { etd: etd || crd } : {}), ...haulageParams, teu: String(shipmentTEU || 0),
+            ...(cargo.principalId && { customerId: cargo.principalId }),
+            ...(cargo.commodityCode && { commodityCode: cargo.commodityCode }),
+            ...(cargo.loopCode && { loopCode: cargo.loopCode }),
+            ...(ctrParam && { containers: ctrParam }) })).then(setWhereToBook).catch(() => setWhereToBook(null));
         const [contractRes, allocRes] = await Promise.all([
           api.contracts.match(matchParams),
           // Principal, commodity and (once the shipment has a sailing) loop narrow the space
@@ -775,16 +821,20 @@ export const ContractField = ({ value, onChange, pol, pod, etd, crd, haulage = {
         setMatches([]); setAllocs([]);
       } finally { setMatching(false); }
     }, 400);
-  }, [isCentral, pol, pod, dateRef, haulage.needsPolHaulage, haulage.needsPodHaulage, haulage.pkuLocation, haulage.delLocation, haulage.pkuLocType, haulage.delLocType, haulage.pkuMode, haulage.delMode, carrierCode, cargo.principalId, cargo.commodityCode, cargo.loopCode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isCentral, pol, pod, dateRef, haulage.needsPolHaulage, haulage.needsPodHaulage, haulage.pkuLocation, haulage.delLocation, haulage.pkuLocType, haulage.delLocType, haulage.pkuMode, haulage.delMode, carrierCode, cargo.principalId, cargo.commodityCode, cargo.loopCode, ctrParam, shipmentId, shipmentTEU]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const clearContract = () => { onChange({ id: "", ref: "", carrierCode: null, routingId: "", allocationId: "", spaceSkipReason: "", spaceOverageReason: "", spaceSelection: "" }); autoSelected.current = false; };
+  const clearContract = () => { onChange({ id: "", ref: "", carrierCode: null, routingId: "", allocationId: "", spaceSkipReason: "", spaceOverageReason: "", spaceSelection: "", booking: {} }); autoSelected.current = false; };
   // c.routingId is '' for a contract with no named routings, or the specific routing (e.g.
   // "Via Rotterdam") the operator picked among — GET /api/contracts/match returns one match
   // entry per (contract, routing) pair, so the card c is already that specific choice.
-  const pickContract  = (c, skipReason = "", steeringReason = "") => { onChange({ id: c.id, ref: c.contractNumber, carrierCode: c.carrierCode, routingId: c.routingId || "", allocationId: "", spaceSkipReason: skipReason, spaceOverageReason: "", spaceSelection: "", steeringReason }); setPickerOpen(false); };
+  const pickContract  = (c, booking = {}) => { onChange({ id: c.id, ref: c.contractNumber, carrierCode: c.carrierCode, routingId: c.routingId || "", allocationId: "", spaceSkipReason: booking.spaceSkipReason || "", spaceOverageReason: "", spaceSelection: "", steeringReason: booking.steeringReason || "", booking }); setPickerOpen(false); };
   // A space configuration's match names the ticked routing line that covered this shipment
   // (matchedRoutingId) — record it, like pickContract records the card's routing.
-  const pickAllocation = (alloc, overageReason = "", selection = "direct", steeringReason = "") => { onChange({ id: alloc.contractId, ref: alloc.contractNumber, carrierCode: alloc.carrierCode, routingId: alloc.matchedRoutingId || "", allocationId: alloc.id, spaceSkipReason: "", spaceOverageReason: overageReason, spaceSelection: selection, steeringReason }); setPickerOpen(false); };
+  const pickAllocation = (alloc, booking = {}) => { onChange({ id: alloc.contractId, ref: alloc.contractNumber, carrierCode: alloc.carrierCode, routingId: alloc.matchedRoutingId || "", allocationId: alloc.id, spaceSkipReason: "", spaceOverageReason: "", spaceSelection: booking.spaceSelection || "direct", steeringReason: booking.steeringReason || "", booking }); setPickerOpen(false); };
+  // Booked from Where to book (WhereToBookDialog): the option's contract, its routing line and space configuration.
+  const bookSteered = ch => { onChange({ id: ch.contractId, ref: ch.contractNumber, carrierCode: ch.carrierCode, routingId: ch.routingId || "", allocationId: ch.allocationId || "",
+    spaceSkipReason: "", spaceOverageReason: "", spaceSelection: ch.allocationId ? (ch.overageAcknowledged ? "overbooked" : "direct") : "", steeringReason: ch.steeringReason || "",
+    booking: { bookedFrom: "where-to-book", steeringReasonCode: ch.steeringReasonCode || "", steeringReasonNote: ch.steeringReasonNote || "", overageAcknowledged: !!ch.overageAcknowledged } }); setPickerOpen(false); };
 
   if (!isCentral) return null;
 
@@ -829,8 +879,9 @@ export const ContractField = ({ value, onChange, pol, pod, etd, crd, haulage = {
       {pickerOpen && (
         <ContractPickerModal pol={pol} pod={pod} matches={matches} allocs={allocs} shipmentTEU={shipmentTEU} cargo={cargo}
           searchCriteria={{ pol, pod, crd: dateRef || null, carrierCode: carrierCode || null, ...haulage }}
-          onSelectContract={pickContract} onSelectAllocation={pickAllocation}
-          whereToBook={whereToBook} preselect={!value.id}
+          onSelectContract={pickContract} onSelectAllocation={pickAllocation} onBookSteered={bookSteered}
+          currentSelection={value.id ? { contractId: value.id, routingId: value.routingId || "", allocationId: value.allocationId || "" } : null}
+          whereToBook={whereToBook} shipmentLabel={shipmentId}
           onClose={() => setPickerOpen(false)} />
       )}
     </Field>
@@ -1770,6 +1821,12 @@ const errRing = show => show
 
 // ─── ShipmentForm ─────────────────────────────────────────────────────────────
 
+// The fields a booking through Where to book or the contract search carries to the save (ContractField's `booking`, §8.72).
+export const bookingFields = (b = {}) => ({
+  bookedFrom: b?.bookedFrom || "", steeringReasonCode: b?.steeringReasonCode || "", steeringReasonNote: b?.steeringReasonNote || "",
+  overageAcknowledged: !!b?.overageAcknowledged, spaceSkipNote: b?.spaceSkipNote || "",
+});
+
 const ShipmentForm = ({ init = {}, onSave, onBack, draftLegs, onDraftLegsChange, ctrManagerTrigger = 0, containers = [], containerTypeDefs = [] }) => {
   const { canEdit, activeOffice, userOffices, allOffices } = useAuth();
   const [legs,    setLegs]   = useState([]);
@@ -2100,6 +2157,10 @@ const ShipmentForm = ({ init = {}, onSave, onBack, draftLegs, onDraftLegsChange,
         eta: derivedEta,
         carrierCode: effectiveCarrierCode,
         declaredValue: (f.declaredValue !== "" && Number(f.declaredValue) >= 0) ? Number(f.declaredValue) : null,
+        // A new shipment booked through Where to book or the contract search: its containers go along so the server can check
+        // the price and the space before creating it (they are saved after it, as always; lib/steering-booking.js).
+        ...(f.bookedFrom && !init.id ? { containers: (containersToSave || []).map(c => ({ size: c.size, type: c.type, isDg: !!c.isDg,
+          isNonOperatingReefer: !!c.isNonOperatingReefer, grossWeightKg: c.grossWeightKg ?? null, volumeCbm: c.volumeCbm ?? null })) } : {}),
       }, draftLegs || [], containersToSave, selectedSailing, { leaving }));
       return { ok: true };
     } catch {
@@ -2722,8 +2783,8 @@ const ShipmentForm = ({ init = {}, onSave, onBack, draftLegs, onDraftLegsChange,
         <ContractField
           shipmentTEU={formShipmentTEU}
           cargo={{ principalId: f.principalId, principalName: f.principalName, commodityCode: f.commodityCode, containers: formCargoContainers }}
-          value={{ id: f.contractId, ref: f.contractRef, allocationId: f.allocationId }}
-          onChange={({ id, ref, carrierCode, routingId, allocationId, spaceSkipReason, spaceOverageReason, spaceSelection, steeringReason }) => {
+          value={{ id: f.contractId, ref: f.contractRef, allocationId: f.allocationId, routingId: f.contractRoutingId }}
+          onChange={({ id, ref, carrierCode, routingId, allocationId, spaceSkipReason, spaceOverageReason, spaceSelection, steeringReason, booking }) => {
             setF(p => {
               const next = {
                 ...p,
@@ -2736,6 +2797,9 @@ const ShipmentForm = ({ init = {}, onSave, onBack, draftLegs, onDraftLegsChange,
                 spaceSelection:     spaceSelection     !== undefined ? spaceSelection     : p.spaceSelection,
                 // Why it was booked against the steering (Story 3); sent with the save only once set.
                 steeringReason:     steeringReason     !== undefined ? steeringReason     : p.steeringReason,
+                // How it was booked (§8.72): Where to book or the contract search, with the reason codes and the overage
+                // warning seen; the server checks them again on create (lib/steering-booking.js). Any other pick clears them.
+                ...bookingFields(booking),
               };
               if (carrierCode && carrierCode !== p.carrierCode) { setCarrierUpdated(carrierCode); next.carrierCode = carrierCode; }
               else if (!id) { setCarrierUpdated(""); }

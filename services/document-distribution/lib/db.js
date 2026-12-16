@@ -23,6 +23,7 @@ function createBackend() {
     const { Pool } = require("pg");
     const pool = new Pool({ connectionString });
     return {
+      close: () => pool.end(),
       query: (sql, params) => pool.query(sql, params),
       connect: () => pool.connect(),
     };
@@ -34,6 +35,7 @@ function createBackend() {
   // transaction just serializes on the same instance. Still correct, just not concurrent; that's
   // a property of this dev/test stand-in, not of the real pg-backed production path above.
   return {
+    close: () => pglite.close(),
     query: (sql, params) => pglite.query(sql, params),
     connect: async () => ({
       query: (sql, params) => pglite.query(sql, params),
@@ -70,4 +72,12 @@ async function transaction(fn) {
   }
 }
 
-module.exports = { query, transaction };
+// Closes the database on a clean stop (2026-12-16, server.js stopService): pglite's data directory released, a pg pool
+// ended. A query after it opens a new one.
+async function close() {
+  const b = backend;
+  backend = null;
+  if (b && b.close) await b.close();
+}
+
+module.exports = { query, transaction, close };

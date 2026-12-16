@@ -41,7 +41,9 @@ vi.mock("../api", () => ({
       search: vi.fn(() => Promise.resolve([])),
     },
     carriers: { list: vi.fn(() => Promise.resolve([])) },
-    allocations: { conflicts: vi.fn(() => Promise.resolve({ exact: [], linked: [] })), list: vi.fn(() => Promise.resolve([])) },
+    allocations: { conflicts: vi.fn(() => Promise.resolve({ exact: [], linked: [] })), list: vi.fn(() => Promise.resolve([])),
+      contracts: vi.fn(() => Promise.resolve({ results: [{ ...CONTRACT, fits: ["R-OK"], configs: [] }], total: 1, accounts: [], carriers: ["HLCU"] })), customerGroup: vi.fn(() => Promise.resolve({ ids: [] })) },
+    customers: { list: vi.fn(() => Promise.resolve({ results: [], total: 0 })) },
   },
 }));
 
@@ -179,10 +181,14 @@ describe("Space Configurations — row actions", () => {
     }
   });
 
-  it("opens the Add Configuration form from the header button", async () => {
+  // A page since the contract-first form (TKT-PH7H6Y): the list gives way to it, Back returns.
+  it("opens the new space configuration page from the header button, and Back returns to the list", async () => {
     renderPage();
     (await screen.findByText(/Add Configuration/)).click();
-    await waitFor(() => expect(screen.getByText("Add Space Configuration")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("New space configuration")).toBeInTheDocument());
+    expect(screen.queryByTestId(/^space-configs-row-/)).toBeNull();
+    fireEvent.click(screen.getByText("Back to the list"));
+    expect(await screen.findByText(/Add Configuration/)).toBeInTheDocument();
   });
 });
 
@@ -376,6 +382,8 @@ describe("Space Configurations — follows the App's allocations", () => {
   });
 });
 
+// The contract-first form (TKT-PH7H6Y, mockup 5HKaMydV): a page in place of the list. Its rules have their own unit tests
+// (spaceConfigRules.test.js, spacePlan.parity.test.js); these check the page puts them together.
 describe("Space Configurations — the form", () => {
   const openEdit = async id => {
     const row = await screen.findByTestId(`space-configs-row-${id}`);
@@ -384,60 +392,106 @@ describe("Space Configurations — the form", () => {
     await screen.findByTestId("space-config-form");
   };
 
-  it("opens on the configuration's own contract reference and ticked routing line", async () => {
+  it("opens on the configuration's own contract, its reference, its ticked line and the ports it fixes", async () => {
     renderPage();
     await openEdit("ALC-OK");
     const line = await screen.findByTestId("scf-line-R-OK");
     expect(within(line).getByRole("checkbox")).toBeChecked();
-    expect(screen.getByRole("radio", { name: /TEST1/ })).toBeChecked();
-    expect(screen.getByText(/Only routing on this reference/)).toBeInTheDocument();
+    expect(screen.getByTestId("scf-contract")).toHaveValue("HLCU-EUN_USWC_0001");
+    expect(screen.getByTestId("scf-reference")).toHaveValue("TEST1");
+    expect(screen.getByTestId("scf-pol")).toHaveValue("NLRTM");
+    expect(screen.getByTestId("scf-pod")).toHaveValue("USLAX");
+    expect(screen.getByText(/The only line, ticked for you/)).toBeInTheDocument();
+    expect(api.allocations.contracts).toHaveBeenCalledWith(expect.objectContaining({ include: "CNTR-OK" }));
   });
 
-  it("says Origin Trade and Destination Trade, each with its lane, its name and the port it came from", async () => {
-    renderPage();
-    await openEdit("ALC-OK");
-    const origin = await screen.findByTestId("trade-origin");
-    await waitFor(() => expect(origin).toHaveTextContent("Europe North"));
-    expect(origin).toHaveTextContent("Origin Trade");
-    expect(origin).toHaveTextContent("EU-N");
-    expect(origin).toHaveTextContent("from POL · NLRTM");
-    const dest = screen.getByTestId("trade-destination");
-    expect(dest).toHaveTextContent("Destination Trade");
-    expect(dest).toHaveTextContent("NAM");
-    expect(dest).toHaveTextContent("from POD · USLAX");
-  });
-
-  it("Override turns the two cards into Origin Trade / Destination Trade selectors", async () => {
-    renderPage();
-    await openEdit("ALC-OK");
-    await screen.findByTestId("trade-origin");
-    fireEvent.click(screen.getByText("Override"));
-    expect(screen.getByLabelText("Origin Trade")).toBeInTheDocument();
-    expect(screen.getByLabelText("Destination Trade")).toBeInTheDocument();
-    expect(screen.queryByTestId("trade-origin")).toBeNull();
-  });
-
-  it("keeps a lane that was deliberately set to something other than the port's own primary lane", async () => {
-    // NLRTM's primary lane is EU-N, but this configuration was saved with FE (an override). Opening it to edit
-    // something else must not silently swap that back.
-    renderPage({ allocations: [{ ...ALLOCATIONS[0], id: "ALC-FE", originLane: "FE" }] });
+  it("keeps a lane that was deliberately set while the ports stay the same", async () => {
+    // NLRTM's primary lane is EU-N, but this configuration was saved with FE. Saving it again must not swap that back.
+    const onEditAlloc = vi.fn(() => Promise.resolve());
+    renderPage({ allocations: [{ ...ALLOCATIONS[0], id: "ALC-FE", originLane: "FE" }], onEditAlloc });
     await openEdit("ALC-FE");
-    const origin = await screen.findByTestId("trade-origin");
-    await waitFor(() => expect(api.portLanes).toHaveBeenCalledWith("NLRTM"));
-    await new Promise(r => setTimeout(r, 50));
-    expect(within(origin).getByTestId("lane-pill")).toHaveTextContent("FE");
+    await screen.findByTestId("scf-line-R-OK");
+    fireEvent.click(screen.getByTestId("scf-save"));
+    await waitFor(() => expect(onEditAlloc).toHaveBeenCalledWith("ALC-FE", expect.objectContaining({ originLane: "FE", destLane: "NAM" })));
   });
 
-  it("holds the space per week when asked, and saves that choice (Epic TKT-KFGL81)", async () => {
+  it("allocated by ISO week, spreads the Confirmed TEU over the weeks and saves the planned weeks", async () => {
     const onEditAlloc = vi.fn(() => Promise.resolve());
     renderPage({ onEditAlloc });
     await openEdit("ALC-OK");
-    expect(screen.getByRole("radio", { name: "Per period" })).toHaveAttribute("aria-checked", "true");
+    await screen.findByTestId("scf-line-R-OK");
     fireEvent.click(screen.getByTestId("scf-basis-week"));
-    expect(screen.getByRole("radio", { name: "Per week" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByText(/Allocated space \(TEU per week\)/)).toBeInTheDocument();
-    expect(screen.getByText(/nothing carried over/)).toBeInTheDocument();
+    expect(await screen.findByTestId("scf-weeks")).toBeInTheDocument();
+    expect(screen.getByTestId("scf-reading-period")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("scf-weeks-total")).toHaveTextContent(/Planned 50 of 50 TEU/);
     fireEvent.click(screen.getByTestId("scf-save"));
-    await waitFor(() => expect(onEditAlloc).toHaveBeenCalledWith("ALC-OK", expect.objectContaining({ spaceBasis: "week", allocatedTEU: 50 })));
+    await waitFor(() => expect(onEditAlloc).toHaveBeenCalled());
+    const sent = onEditAlloc.mock.calls[0][1];
+    expect(sent).toMatchObject({ spaceBasis: "week", weekReading: "period", allocatedTEU: 50 });
+    expect(Object.values(sent.plannedWeeks).reduce((n, v) => n + v, 0)).toBe(50);
   });
+
+  it("refuses to save weeks planned past the confirmed TEU plus the overbooking", async () => {
+    renderPage();
+    await openEdit("ALC-OK");
+    await screen.findByTestId("scf-line-R-OK");
+    fireEvent.click(screen.getByTestId("scf-basis-week"));
+    const first = (await screen.findAllByLabelText(/^TEU in week/))[0];
+    fireEvent.change(first, { target: { value: "500" } });
+    expect(screen.getByTestId("scf-why")).toHaveTextContent(/TEU too many/);
+    expect(screen.getByTestId("scf-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("scf-respread"));
+    expect(screen.queryByTestId("scf-why")).toBeNull();
+  });
+
+  it("overbooking on: a percentage of the Confirmed TEU, the note says how many TEU, and it is saved", async () => {
+    const onEditAlloc = vi.fn(() => Promise.resolve());
+    renderPage({ onEditAlloc });
+    await openEdit("ALC-OK");
+    await screen.findByTestId("scf-line-R-OK");
+    fireEvent.click(screen.getByTestId("scf-ob-on"));
+    expect(screen.getByTestId("scf-ob-note")).toHaveTextContent("Up to 5 TEU more: 50 + 5 = 55 TEU may be booked");
+    fireEvent.click(screen.getByTestId("scf-ob-teu"));
+    expect(screen.getByTestId("scf-ob-note")).toHaveTextContent("Up to 6 TEU more");
+    fireEvent.click(screen.getByTestId("scf-save"));
+    await waitFor(() => expect(onEditAlloc).toHaveBeenCalledWith("ALC-OK", expect.objectContaining({ overbookMode: "teu", overbookValue: 6 })));
+  });
+
+  it("adds a routing for this configuration only, checked against the reference's own line", async () => {
+    const onEditAlloc = vi.fn(() => Promise.resolve());
+    renderPage({ onEditAlloc });
+    await openEdit("ALC-OK");
+    await screen.findByTestId("scf-line-R-OK");
+    fireEvent.click(screen.getByTestId("scf-add-routing-open"));
+    fireEvent.change(await screen.findByTestId("scf-routing-pol"), { target: { value: "nlrtm" } });
+    fireEvent.change(screen.getByTestId("scf-routing-pod"), { target: { value: "uslax" } });
+    expect(await screen.findByTestId("scf-routing-problem")).toHaveTextContent(/already a routing line/);
+    fireEvent.change(screen.getByTestId("scf-routing-pod"), { target: { value: "usnyc" } });
+    await waitFor(() => expect(screen.getByTestId("scf-routing-save")).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId("scf-routing-save"));
+    expect(await screen.findByTestId("scf-own-0")).toHaveTextContent("NLRTM → USNYC");
+    expect(screen.getByTestId("scf-own-0")).toHaveTextContent(/this configuration only/i);
+    fireEvent.click(screen.getByTestId("scf-save"));
+    await waitFor(() => expect(onEditAlloc).toHaveBeenCalledWith("ALC-OK", expect.objectContaining({ routingIds: ["R-OK"], ownRoutings: [{ pol: "NLRTM", pod: "USNYC" }] })));
+  });
+  it("folds the alert, minimum, holds and notes, says them while folded, and saves them (the user's \"fold the holds\")", async () => {
+    const onEditAlloc = vi.fn(() => Promise.resolve());
+    renderPage({ onEditAlloc });
+    await openEdit("ALC-OK");
+    await screen.findByTestId("scf-line-R-OK");
+    expect(screen.getByTestId("scf-holds")).toHaveAttribute("data-open", "false");
+    expect(screen.getByTestId("scf-holds-facts")).toHaveTextContent(/Alert at 80 %.*Minimum 40 TEU.*Holds CargoDesk's: 5 days, 7 before ETD.*Notes none/);
+    fireEvent.click(screen.getByTestId("scf-holds-fold"));
+    fireEvent.click(screen.getByTestId("scf-hold-own"));
+    fireEvent.change(screen.getByTestId("scf-hold-days"), { target: { value: "2" } });
+    fireEvent.click(screen.getByTestId("scf-hold-action-flag"));
+    fireEvent.change(screen.getByTestId("scf-minimum"), { target: { value: "60" } });
+    expect(screen.getByTestId("scf-why")).toHaveTextContent(/minimum commitment \(60 TEU\) is above the 50 confirmed TEU/);
+    fireEvent.change(screen.getByTestId("scf-minimum"), { target: { value: "45" } });
+    fireEvent.change(screen.getByTestId("scf-notes"), { target: { value: "Rollover to Q1 at the same TEU" } });
+    fireEvent.click(screen.getByTestId("scf-save"));
+    await waitFor(() => expect(onEditAlloc).toHaveBeenCalledWith("ALC-OK", expect.objectContaining({ minimumTEU: 45, alertThreshold: 80,
+      notes: "Rollover to Q1 at the same TEU", holdOwnRule: true, holdDays: 2, holdCutoffDays: 7, holdAction: "flag" })));
+  });
+
 });

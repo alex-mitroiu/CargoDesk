@@ -1090,8 +1090,8 @@ function DangerZonePanel() {
             ⏻ Shutdown Dev Server
           </div>
           <p style={{ fontFamily: T.body, fontSize: 12.5, color: T.text, lineHeight: 1.6, margin: "0 0 14px" }}>
-            Stops the API server cleanly — closes its database connection first, avoiding the
-            corruption risk of a forced kill (Task Manager, <code style={{ fontFamily: T.mono, fontSize: 11.5, color: T.textCode }}>taskkill /F</code>,
+            Stops everything <code style={{ fontFamily: T.mono, fontSize: 11.5, color: T.textCode }}>npm run dev</code> started, cleanly: each service and Vite first, then the API server,
+            every one closing its database before it exits — avoiding the corruption risk of a forced kill (Task Manager, <code style={{ fontFamily: T.mono, fontSize: 11.5, color: T.textCode }}>taskkill /F</code>,
             closing a detached terminal). Restart it with <code style={{ fontFamily: T.mono, fontSize: 11.5, color: T.textCode }}>npm run dev</code> when
             you're ready to come back — every open tab loses its connection until then.
           </p>
@@ -1107,7 +1107,7 @@ function DangerZonePanel() {
 
       {shutdownConfirm && (
         <ConfirmModal
-          message="Stop the API server now? Every open tab (yours and anyone else's) loses its connection until it's restarted."
+          message="Stop everything npm run dev started (the API server, its services and Vite) now? Every open tab (yours and anyone else's) loses its connection until it's restarted."
           confirmLabel="Shutdown Server"
           onConfirm={() => { setShutdownConfirm(false); doShutdown(); }}
           onCancel={() => setShutdownConfirm(false)}

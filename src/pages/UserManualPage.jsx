@@ -487,16 +487,31 @@ const UserManualPage = () => {
             If the carrier already has the booking on that contract (sent or confirmed), the contract stays
             and the route can't be saved until you ask the carrier to amend the booking (Booking &amp; Review).</P>
           <P>On a Central shipment, <Tag>Change Contract</Tag> picks the contract and its space. When
-            the trade lane is steered (Master Data → Lane Steering), a <strong>Where to book</strong>{" "}
-            panel comes first: each carrier option in order, marked <Tag>THE PICK</Tag>,{" "}
-            <Tag>AVAILABLE</Tag>, <Tag>FULL</Tag> or <Tag>SKIPPED</Tag> (with the reason), and the space
-            still free in the ETD's week. The pick — the first option with space — is already selected;
-            click <Tag>Confirm Selection</Tag> to take it.</P>
-          <P>Choosing a lower option while a higher one has space, a contract that isn't on the
-            steering, or SPOT asks you why first. You can still book it: the reason is saved on the
-            shipment, its History says <em>Booked out of order</em>, and the Contract area shows the
-            verdict (for example <Tag>#2 of 3 · out of order</Tag>). <Tag>Book on #1 instead</Tag>{" "}
-            books the better option.</P>
+            the trade lane is steered (Master Data → Lane Steering), <strong>Where to book</strong> opens
+            instead (with no contract yet, the Lane steering block has its own <Tag>Where to book</Tag> button; the
+            New Shipment form's contract step opens the same pop-up). It lists each carrier option in order, with
+            its space configuration (a bar: confirmed, pending, the overbooking zone) and the <strong>buy price
+            for this shipment's own containers</strong> (<Tag>Lines</Tag> shows how it adds up; the lowest is
+            marked best rate). An option is the <Tag>steering pick</Tag>, in its <Tag>overbooking</Tag>,{" "}
+            <Tag>full</Tag>, <Tag>can't be booked</Tag> (its contract has no price for one of your container
+            types, for example no 20DC rate) or skipped with the reason. The pick, the first option with room
+            for the whole shipment, is already chosen; <Tag>Book on …</Tag> books it.</P>
+          <P>Choosing a lower option while a higher one has space asks for a reason (a list from Master
+            Data → Reason Codes; <em>Other</em> needs a few words). You can still book it: the reason is
+            saved on the shipment, its History says <em>Booked out of order</em>, and the Contract area
+            shows the verdict (for example <Tag>#2 of 3 · out of order</Tag>). Booking the first option
+            while it is full isn't against the steering.</P>
+          <P><strong>The overbooking.</strong> Booking into a space configuration's overbooking needs nothing
+            more: History notes it. Past the overbooking, or past the space when overbooking is off, a pop-up
+            says the carrier may reject the booking, with the figures; <Tag>Book anyway</Tag> books it (History:{" "}
+            <em>Space overage</em>) and <Tag>Send Booking Request</Tag> shows the same warning again while the
+            shipment is still over. Nothing is ever blocked.</P>
+          <P><strong>Without the steering.</strong> <Tag>Don't use the steering: search contracts…</Tag> asks
+            why, then opens the contract search: every contract that fits the route, the date and the cargo,
+            the steered ones too, each priced for your containers. A contract taken from there is booked{" "}
+            <em>unsteered</em>: it counts against no space configuration, History says <em>Booked without
+            steering</em> and the Lane steering block shows <Tag>booked unsteered · not counted</Tag>.{" "}
+            <Tag>Book on #1 instead</Tag> on the verdict line goes back to Where to book.</P>
           <P>The Contract card names the contract, its validity and terms; the charges are on Cost
             Entry, not here. When the shipment's lane has a <strong>Lane steering</strong> line, the card
             lists its options in order, each with its space this week (or for the period): the{" "}
@@ -1045,12 +1060,29 @@ const UserManualPage = () => {
           — TEU booked in the range. <strong>Remaining</strong> — how much space is still available.</P>
         <H3>Space Configurations</H3>
         <P>Under the Dashboard, <Tag>Space Configurations</Tag> holds the TEU a carrier has committed on
-          one contract reference, for the routing lines you tick, optionally for one loop, customer or
-          commodity. Choose <strong>Per period</strong> (the TEU for the whole period) or{" "}
-          <strong>Per week</strong> (that TEU every Monday-to-Sunday week of the period, nothing carried
-          over). A shipment counts in the week of its ETD, or of its cargo-ready date until it has one;
-          a weekly row shows <Tag>TEU/wk</Tag> and the week, and its Linked Shipments shows every week.
-          The minimum commitment is always for the whole period.</P>
+          one contract reference, for the routing lines you tick, optionally for one service, customer or
+          commodity. <Tag>＋ Add Configuration</Tag> opens the form as a page, <strong>contract first</strong>:
+          type the contract number or reference into <Tag>Contract</Tag> and pick it from the list (a click, or Enter
+          on the highlighted one), or open the magnifier in the field to find it by port of loading or discharge,
+          customer, carrier or date (a linked port finds it too). The carrier, reference, routing lines, service and
+          customer fill in from the contract.</P>
+        <P><strong>Service code</strong> — when the contract's lines have several services, <Tag>All</Tag> means booking
+          looks at every service the contract supports; picking one service ticks only the lines that sail on it.
+          <strong> POL and POD</strong> are filled in and marked <Tag>fixed</Tag> when the ticked lines fix them; on a contract
+          with no routing lines you type them (<Tag>enter it</Tag>). <Tag>＋ Add a routing</Tag> adds a POL and POD to this
+          configuration only; the contract stays as it is. Type a UN/LOCODE or a place name there: the matching ports are listed
+          under the field, an exact code is taken as typed, and a name that only one port matches is taken when you press Enter
+          or Tab or leave the field (with several, pick one). The magnifier in the field looks a port up by name, code and
+          country. <strong>Customer</strong> defaults to the contract's named account;
+          another customer is allowed and marked <Tag>not the named account</Tag>, on the form and on the list.</P>
+        <P><strong>Confirmed TEU</strong> is what the carrier confirmed to you. <strong>Allocation by</strong>{" "}
+          <Tag>Period</Tag> holds it for the whole period; <Tag>ISO week</Tag> spreads it evenly over the period's
+          Monday-to-Sunday weeks (or, with <Tag>For each week</Tag>, the same figure every week), and you can then change any
+          week as long as the weeks add up to no more than the confirmed TEU plus the overbooking; <Tag>Spread evenly
+          again</Tag> undoes your changes. <strong>Overbooking</strong>, when on, is a percentage of the Confirmed TEU or a
+          number of TEU on top. A shipment counts in the week of its ETD, or of its cargo-ready date until it has one; a weekly
+          row shows the week and its planned TEU, and its Linked Shipments shows every week. The minimum commitment is always
+          for the whole period.</P>
         <P><strong>Space holds</strong> — a shipment booked on a space configuration only holds its space until its booking
           request reaches the carrier: at most 5 days from taking it, and never later than 7 days before its ETD (it always keeps
           it until the day after). Then the space goes back to the pool, or, if the configuration has a rule of its own (the Holds
@@ -1462,6 +1494,13 @@ const UserManualPage = () => {
           Pick-up moves the leg to the top of the line and Delivery to the bottom; a line has at most one of each, and a
           second one is refused with what's wrong and the order a line follows. Shipments are then offered only the lines
           whose Pick-up and Delivery legs serve their own carrier's haulage.</P>
+        <P>Each <strong>rate</strong> row has a container type (or All) and, under <Tag>Applies to</Tag>, which
+          containers it prices: <em>Every container</em>, <em>Reefers only</em> (a reefer surcharge) or <em>DG
+          only</em> (a dangerous goods surcharge). A shipment's buy price adds up the rows for its own containers: each
+          type's rate times how many it has, the all-type charges, once per B/L for per-B/L rows, all in USD. A reefer
+          with no rate of its own takes its dry type's (40RF → 40HC) plus the reefer rows; a non-operating reefer is
+          priced as dry. A container type with no rate at all makes the price incomplete, and that contract can't be
+          booked from Where to book or the contract search for the shipment.</P>
         <H3>Lane Steering</H3>
         <P>The order in which carriers should be tried on a trade lane (for everyone, or for one
           customer), each on one of its contracts, with a note on the line and an optional switch
@@ -1470,6 +1509,16 @@ const UserManualPage = () => {
           first. Each option lists the space configurations on its contract; one with none is{" "}
           <em>order only</em> (no cap). <Tag>Check</Tag> shows what the booking desk would be told
           for a shipment you type in. Only admins and Trade Managers can change it.</P>
+        <H3>Reason Codes</H3>
+        <P>The reasons a booking desk picks when a booking doesn't follow the plan, under Lane Steering. Each
+          code says where it can be picked: <strong>Against the steering</strong> (a lower option while a higher
+          one has space), <strong>Without the steering</strong> (the contract search instead of Where to book) or{" "}
+          <strong>Skipping a space configuration</strong> (a lane no steering covers). <Tag>Needs a note</Tag>{" "}
+          asks the person to say what happened, like <em>Other</em>. The list starts with the usual reasons
+          (the customer asked for another carrier, transit time, price, the steered carriers rejected it, no
+          equipment, allocation exhausted, carrier-direct booking, customer request, operational exception,
+          other). A code a shipment carries can't be removed, only retired. Admins and Trade Managers edit it.
+          Credit-note reasons are a separate list (Finance → Invoice Reason Codes).</P>
         <H3>Margin Rules</H3>
         <P>The margin a quote adds on top of what was bought: a fixed amount per container on the
           ocean freight, or a percentage of the buy, for a customer, a trade lane and a container type

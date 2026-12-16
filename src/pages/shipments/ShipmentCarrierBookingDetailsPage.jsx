@@ -16,6 +16,8 @@ import { TransportDocumentCard } from "../../components/shared/TransportDocument
 import { CarrierExtensionFold } from "../../components/shared/CarrierExtensionFold";
 import { BookingNoticesFold } from "../../components/shared/BookingNoticesFold";
 import BeforeYouSend from "../../components/shared/BeforeYouSend";
+import { OverageWarning } from "../../components/shared/WhereToBookDialog";
+import { factsFromSpaceCheck } from "../../utils/steeringBooking";
 import ConnectionLine, { fmtClock } from "../../components/shared/ConnectionLine";
 import { Modal } from "../../components/primitives/Modal";
 import { FoldSection, FactsPills, useFolds } from "../../components/shared/FoldSection";
@@ -134,6 +136,9 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
   const [sending,    setSending]    = useState(false);
   const [savingFreightTerms, setSavingFreightTerms] = useState(false);
   const [creditHoldModal, setCreditHoldModal] = useState(null); // { holds } — Credit Control Depth / TKT-Q00WHF
+  // S7 (phase 2, §8.72): the shipment is past its space configuration's space and overbooking: the same warning as when it was
+  // booked, with Send anyway (never blocked). GET /api/shipments/:id/space-check's answer while it is open.
+  const [spaceWarn, setSpaceWarn] = useState(null);
   // How CargoDesk reaches this carrier for bookings — its DCSA integration, the built-in DCSA simulator,
   // or not at all (DCSA only since 2026-10-11; eAdapter and the manual booking path are retired).
   const [connection, setConnection] = useState(null);
@@ -292,7 +297,7 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
   const canSend = canEdit && bookable && (sendFailed || waitOver || (status !== "Pending" && status !== "Confirmed"));
   const outboundMessages = messages.filter(m => m.direction === "out");
 
-  const handleSend = async ({ resendAfterTimeout = false } = {}) => {
+  const handleSend = async ({ resendAfterTimeout = false, spaceSeen = false } = {}) => {
     if (!canSend || sending) return;
     if (sendUnknown && !resendAfterTimeout) { setResendOpen(true); return; }
     // Earlier credit-check trigger point (TKT-Q00WHF, Credit Control Depth) — a real,
@@ -303,6 +308,11 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
     // at booking-send time — the over-limit block stays scoped to actual invoice generation.
     const gate = await resolveCreditGate(shipment);
     if (gate.blocked) { setCreditHoldModal({ holds: gate.holds }); return; }
+    // Still over its space and overbooking? Warn again before the carrier gets it (S7); the check failing never stops a send.
+    if (!spaceSeen && shipment.allocationId) {
+      const sc = await api.shipments.spaceCheck(shipment.id).catch(() => null);
+      if (sc?.over) { setSpaceWarn(sc); return; }
+    }
     setSending(true);
     try {
       const result = await api.ediMessages.sendBookingRequest(shipment.id, resendAfterTimeout ? { resendAfterTimeout: true } : {});
@@ -637,6 +647,11 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
             </div>
           </div>
         </Modal>
+      )}
+      {spaceWarn && (
+        <OverageWarning carrierCode={spaceWarn.carrierCode || shipment.carrierCode} allocationId={spaceWarn.allocationId} facts={factsFromSpaceCheck(spaceWarn)}
+          teu={spaceWarn.shipmentTEU} weekNumber={spaceWarn.weekNumber || null} bookLabel="Send anyway"
+          onBack={() => setSpaceWarn(null)} onBook={() => { setSpaceWarn(null); handleSend({ resendAfterTimeout: false, spaceSeen: true }); }} />
       )}
       {creditHoldModal && (
         <CreditHoldModal holds={creditHoldModal.holds} action="sending a carrier booking request"

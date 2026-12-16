@@ -79,7 +79,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
       cleanup.allocations.push(r.body.id);
       return r.body;
     };
-    const maeuWeekly = await space(maeu, { allocatedTEU: 4, spaceBasis: "week" });
+    const maeuWeekly = await space(maeu, { allocatedTEU: 4, spaceBasis: "week", weekReading: "week" });
     const hlcuAl1 = await space(hlcu, { allocatedTEU: 10, loopCode: "AL1" });
 
     const ask = async (params, who = token) => {
@@ -113,7 +113,9 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     assert("the pick is #2 MAEU on its weekly space, no overbooking", a.pick?.rank === 2 && a.pick.allocationId === maeuWeekly.id && a.pick.overbooking === false && a.pick.allFull === false,
       JSON.stringify(a.pick));
     a = await ask({ teu: "6" });
-    assert("6 TEU, more than the 4 left: still #2, as an overbooking", a.pick?.rank === 2 && a.pick.overbooking === true, JSON.stringify(a.pick));
+    // S6 (decided 2026-12-11): the pick goes down the order to the first option with real space for the whole shipment.
+    assert("6 TEU, more than the 4 left on #2: #2 is full, the pick moves to #3 HLCU, which has the space",
+      opt(a, 2)?.status === "full" && a.pick?.rank === 3 && a.pick.overbooking === false && a.pick.allFull === false, JSON.stringify({ two: opt(a, 2)?.status, pick: a.pick }));
     a = await ask({ loopCode: "AL5" });
     assert("a sailing on AL5: #3 HLCU is skipped, space for loop AL1 only", opt(a, 3)?.status === "skipped" && /loop AL1 only; this sailing is AL5/.test(opt(a, 3).reason),
       JSON.stringify(opt(a, 3)));
@@ -141,8 +143,11 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     assert("week 11 is a new week: #2 MAEU is the pick again", a.pick?.rank === 2 && opt(a, 2).freeTeu === 4 && opt(a, 2).space[0]?.weekNumber === 11, JSON.stringify(a.pick));
 
     const forS1 = await request("GET", `/api/where-to-book?shipmentId=${S1}`, null, token);
-    assert("?shipmentId= answers for a saved shipment: its own week, its own TEU", forS1.status === 200 && forS1.body.teu === 2 && opt(forS1.body, 2)?.status === "full"
-      && forS1.body.pick?.rank === 3, JSON.stringify({ teu: forS1.body?.teu, pick: forS1.body?.pick }));
+    // S1 is one of the two shipments filling #2's week: its own 2 TEU don't count against it (release audit A1, 2026-12-16; it
+    // used to read #2 as full for S1 itself and move the pick to #3), so #2 has room for it and stays the pick.
+    assert("?shipmentId= answers for a saved shipment: its own week, its own TEU, not counted against itself", forS1.status === 200 && forS1.body.teu === 2
+      && opt(forS1.body, 2)?.status === "available" && opt(forS1.body, 2)?.space?.[0]?.ownPendingTEU === 2 && forS1.body.pick?.rank === 2,
+      JSON.stringify({ teu: forS1.body?.teu, o2: opt(forS1.body, 2)?.status, own: opt(forS1.body, 2)?.space?.[0]?.ownPendingTEU, pick: forS1.body?.pick?.rank }));
     assert("an unknown shipment is 404", (await request("GET", "/api/where-to-book?shipmentId=SHP-NOPE00", null, token)).status === 404);
 
     console.log("\nA customer's own line");
@@ -153,7 +158,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     assert("the shipper's own line wins over the line for everyone", a?.line?.id === own.body?.id && a.options.length === 1, JSON.stringify(a?.line));
     assert("with no space of their own, MAEU's general space applies: full in week 10, so #1 as an overbooking",
       a.pick?.rank === 1 && a.pick.allocationId === maeuWeekly.id && a.pick.overbooking === true && a.pick.allFull === true, JSON.stringify(a.pick));
-    const ownSpace = await space(maeu, { allocatedTEU: 3, spaceBasis: "week", customerId: shipper.id, customerName: shipper.companyName });
+    const ownSpace = await space(maeu, { allocatedTEU: 3, spaceBasis: "week", weekReading: "week", customerId: shipper.id, customerName: shipper.companyName });
     a = await ask({ teu: "4" });
     assert("with space of their own, only theirs: 3 free, 4 TEU stays there as an overbooking, never spilling into the general space",
       opt(a, 1)?.space.length === 1 && opt(a, 1).space[0].id === ownSpace.id && a.pick?.allocationId === ownSpace.id && a.pick.overbooking === true, JSON.stringify(opt(a, 1)));

@@ -41,6 +41,32 @@ process.on("uncaughtException", (e) => console.error("⚠ Uncaught exception (pr
 
 app.use(express.json({ limit: "10mb" })); // the CSL bulk-import entries payload can run a few MB
 
+// A clean stop (2026-12-16; the user: "we are ending up with stale instances again"): Ctrl+C, SIGTERM, or the monolith's
+// Shutdown Dev Server (POST /internal/dev/shutdown here: loopback only, never in production; registered before the /internal
+// token check, the loopback check is its guard) closes the HTTP server and this service's database before the process exits,
+// so its pglite data is never left mid-write and `npm run dev` doesn't leave the service running.
+const devStop = { server: null, stopping: false };
+async function stopService(why) {
+  if (devStop.stopping) return;
+  devStop.stopping = true;
+  console.log(`⚓  ${why}: closing the database and stopping`);
+  await Promise.race([new Promise(r => (devStop.server ? devStop.server.close(r) : r())), new Promise(r => setTimeout(r, 3000))]);
+  try { await require("./lib/db").close(); } catch (e) { console.error("Closing the database:", e.message); }
+  process.exit(0);
+}
+if (require.main === module) {
+  process.on("SIGINT", () => stopService("SIGINT"));
+  process.on("SIGTERM", () => stopService("SIGTERM"));
+}
+if (process.env.NODE_ENV !== "production") {
+  app.post("/internal/dev/shutdown", (req, res) => {
+    const ip = req.socket.remoteAddress || "";
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip)) return res.status(403).end();
+    res.json({ ok: true });
+    stopService("HTTP /internal/dev/shutdown");
+  });
+}
+
 const uid = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 const ok = (res, data, status = 200) => res.status(status).json(data);
 const err = (res, msg, status = 400) => res.status(status).json({ error: msg });
@@ -412,7 +438,7 @@ if (require.main === module) {
     .then(() => {
       scheduleNextOfacSync();
       scheduleNextCslSync();
-      app.listen(PORT, () => console.log(`🛂  Screening Service running on http://localhost:${PORT}`));
+      devStop.server = app.listen(PORT, () => console.log(`🛂  Screening Service running on http://localhost:${PORT}`));
     })
     .catch(e => { console.error("Failed to initialize database schema:", e); process.exit(1); });
 }

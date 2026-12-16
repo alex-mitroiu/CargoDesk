@@ -59,7 +59,7 @@ describe("SpacePanel", () => {
 
   it("warns when every pending booking being confirmed would run over the space", () => {
     render(<SpacePanel space={{ ...SPACE, notBookedTEU: 12, pendingTEU: 16 }} shipmentTeu={4} bookingStatus={null} carrierCode="MAEU" />);
-    expect(screen.getByTestId("space-free-line")).toHaveTextContent("4 TEU over the space if every pending booking is confirmed.");
+    expect(screen.getByTestId("space-free-line")).toHaveTextContent("4 TEU over the space if every pending booking is confirmed: the carrier may reject a booking.");
   });
 
   it("reads an older response with only pendingTEU as not booked", () => {
@@ -122,6 +122,28 @@ describe("ContractCard — no charges; the space, or the steering with each opti
     expect(screen.getByTestId("shipment-schedules-steering-off")).toHaveTextContent("#1 MAEU MAEU-SC-2026-0418 had 5 TEU free. Reason: Customer asked for a faster transit");
     fireEvent.click(screen.getByTestId("shipment-schedules-steering-rebook"));
     expect(onChange).toHaveBeenCalled();
+  });
+
+  // Phase 2 (§8.72): booked from the contract search after "Don't use the steering" (D1, S8), and Where to book with no contract.
+  it("booked unsteered: the option says it isn't counted, with the reason, and offers the pick", () => {
+    const onChange = vi.fn();
+    render(<ContractCard shipment={{ ...SHIPMENT, allocationId: "", steeringMode: "unsteered", steeringVerdict: "unsteered", steeringRank: 1,
+      steeringReason: "Transit time", steeringPick: { rank: 1, carrierCode: "MAEU", contractNumber: "MAEU-SC-2026-0418", freeTeu: 5, options: 2 } }}
+      contractDetail={DETAIL} canEdit isDirty={false} onChange={onChange} steering={ANSWER} shipmentTeu={4} />);
+    expect(screen.getByTestId("shipment-schedules-steering-chip")).toHaveTextContent("#1 of 2 · unsteered");
+    expect(screen.getByTestId("shipment-schedules-steering-option-1-tag")).toHaveTextContent("booked unsteered · not counted");
+    expect(screen.getByTestId("shipment-schedules-steering-not-counted")).toHaveTextContent("booked unsteered: not counted against");
+    expect(screen.getByTestId("shipment-schedules-steering-off")).toHaveTextContent("Booked without the steering, from the contract search: Transit time");
+    expect(screen.getByTestId("shipment-schedules-steering-off")).toHaveTextContent("counted against no space configuration");
+  });
+
+  it("no contract yet on a steered lane: Where to book, with the pick", () => {
+    const onWhereToBook = vi.fn();
+    render(<ContractCard shipment={{ ...SHIPMENT, contractId: "", contractRef: "", allocationId: "", steeringVerdict: "" }}
+      contractDetail={null} canEdit isDirty={false} onChange={() => {}} onWhereToBook={onWhereToBook} steering={ANSWER} shipmentTeu={4} />);
+    expect(screen.getByTestId("shipment-schedules-steering-wtb")).toHaveTextContent("The steering's pick is #1, MAEU");
+    fireEvent.click(screen.getByTestId("shipment-schedules-where-to-book"));
+    expect(onWhereToBook).toHaveBeenCalled();
   });
 
   it("shows the linked contract's number when the shipment's own reference is blank", () => {

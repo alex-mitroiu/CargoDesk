@@ -684,13 +684,13 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
 
         {/* Space consumption badge (2026-09 Space Configuration spec, gap #1/#2 — this was fully
             computed and broadcast live over WebSocket already, just never rendered anywhere).
-            'exceeded' = this shipment's own TEU pushes its linked allocation over capacity;
-            'warning' = not over on its own, but an overage reason is already on file for it. */}
-        {(shipment.spaceBadge === "exceeded" || shipment.spaceBadge === "warning") && (
+            'exceeded' = this shipment's own TEU pushes its linked configuration past its space and any overbooking;
+            'overbooking' = past the space, inside the configuration's overbooking (phase 2, §8.72). */}
+        {(shipment.spaceBadge === "exceeded" || shipment.spaceBadge === "overbooking") && (
           <button id="shphdr-space-badge" data-testid="shipment-detail-header-space-badge" type="button" onClick={onNavigateToSchedules}
             title={shipment.spaceBadge === "exceeded"
               ? "This shipment's containers push its linked space configuration over its committed capacity — click to review"
-              : "This shipment was linked despite a space overage, with a reason already on file — click to review"}
+              : "This shipment is in its space configuration's overbooking: allowed, past the confirmed space — click to review"}
             style={{ fontFamily: HZ_MONO, fontSize: 10.8, fontWeight: 700, letterSpacing: "0.03em",
               padding: "3px 9px", borderRadius: 6,
               background: shipment.spaceBadge === "exceeded" ? HZ.critBg : HZ.warnBg,
@@ -698,7 +698,7 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
               border: `1px solid ${(shipment.spaceBadge === "exceeded" ? HZ.crit : HZ.warn)}44`,
               whiteSpace: "nowrap", cursor: onNavigateToSchedules ? "pointer" : "default",
               display: "inline-flex", alignItems: "center", gap: 4 }}>
-            <IconWarning size={11} />{shipment.spaceBadge === "exceeded" ? "Space Exceeded" : "Space Warning"}
+            <IconWarning size={11} />{shipment.spaceBadge === "exceeded" ? "Space Exceeded" : "In Overbooking"}
           </button>
         )}
 

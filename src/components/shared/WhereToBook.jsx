@@ -7,14 +7,16 @@ import { inputBase } from "../primitives/Form";
 // Where to book (Epic TKT-KFGL81, Story 2; approved mockup https://claude.ai/artifact/KTkERe9u1qHg1yaESQaCEm):
 // the Lane Steering line for the shipment and each option's status — the pick, available, full or
 // skipped with its reason — with the free space behind it, from GET /api/where-to-book
-// (lib/where-to-book.js works every figure out; this only shows it). onBook(option) books an
-// option; the contract picker stages it, still needing Confirm Selection.
+// (lib/where-to-book.js works every figure out; this only shows it). Since phase 2 (§8.72) booking goes through the pop-up
+// (WhereToBookDialog.jsx); this panel stays for Master Data → Lane Steering's Check. onBook(option) books an option.
 
 const STATUS = {
-  pick:      { label: "THE PICK",  color: () => T.accent },
-  available: { label: "AVAILABLE", color: () => T.success },
-  full:      { label: "FULL",      color: () => T.warning },
-  skipped:   { label: "SKIPPED",   color: () => T.textMuted },
+  pick:        { label: "THE PICK",        color: () => T.accent },
+  available:   { label: "AVAILABLE",       color: () => T.success },
+  overbooking: { label: "OVERBOOKING",     color: () => T.warning },
+  full:        { label: "FULL",            color: () => T.warning },
+  unpriced:    { label: "CAN'T BE BOOKED", color: () => T.danger },
+  skipped:     { label: "SKIPPED",         color: () => T.textMuted },
 };
 
 const fmt = d => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "";
@@ -27,8 +29,8 @@ export const spaceOf = o => (o?.space || []).find(s => s.freeTEU > 0) || o?.spac
 // list doesn't hold it (the shipment form narrows that list to the chosen carrier).
 export const allocFromOption = (o, s, { pol = "", pod = "" } = {}) => ({
   id: s.id, contractId: o.contractId, contractNumber: o.contractNumber, carrierCode: o.carrierCode, matchedRoutingId: s.matchedRoutingId || "",
-  pol, pod, allocatedTEU: s.allocatedTEU, confirmedTEU: s.confirmedTEU, pendingTEU: s.pendingTEU, rejectedTEU: 0,
-  remainingTEU: Math.max(0, s.allocatedTEU - s.confirmedTEU), spaceBasis: s.spaceBasis, week: s.week, weekNumber: s.weekNumber,
+  pol, pod, allocatedTEU: s.allocatedTEU, spaceTEU: s.spaceTEU ?? s.allocatedTEU, confirmedTEU: s.confirmedTEU, pendingTEU: s.pendingTEU, rejectedTEU: 0,
+  remainingTEU: Math.max(0, (s.spaceTEU ?? s.allocatedTEU) - s.confirmedTEU), spaceBasis: s.spaceBasis, week: s.week, weekNumber: s.weekNumber,
   effectiveDate: s.effectiveDate, endDate: s.endDate, customerId: s.customerId, customerName: s.customerName,
   contract: o.contractRef ? { contractRef: o.contractRef } : null,
 });
@@ -104,6 +106,8 @@ export function steeringChipOf(s) {
     case "other_contract": return { tone: "warn", label: "Off the steering · other contract", title: `${better}. ${why}` };
     case "other_carrier":  return { tone: "warn", label: "Off the steering · other carrier", title: `${better}. ${why}` };
     case "spot":           return { tone: "warn", label: "SPOT while steered space was free", title: `${better}. ${why}` };
+    // Booked from the contract search after "Don't use the steering" (S8, §8.72): counted against no space configuration.
+    case "unsteered":      return { tone: "warn", label: `${s.steeringRank ? `#${s.steeringRank}${of} · ` : ""}unsteered`, title: `Booked without the steering${p.rank ? `; the pick was #${p.rank} ${p.carrierCode} ${p.contractNumber}` : ""}. ${why}` };
     case "other_loop":     return { tone: "warn", label: "Off its space's loop", title: "The sailing moved to another loop, so its space configuration was dropped" };
     case "not_covered":    return { tone: "muted", label: "No steering with space", title: "No Lane Steering line for this lane and customer, or no option had space" };
     default:               return null;
@@ -112,17 +116,18 @@ export function steeringChipOf(s) {
 
 const detailOf = o => {
   if (o.status === "skipped") return `Skipped: ${o.reason}`;
+  if (o.status === "unpriced") return o.reason;
   if (o.orderOnly) return "No space configured — order only, no cap";
   const s = spaceOf(o);
   if (!s) return "";
-  return [`Space ${s.id}`, s.spaceBasis === "week" ? `week ${s.weekNumber}, ${s.allocatedTEU} TEU a week` : `${fmt(s.effectiveDate)} – ${fmt(s.endDate)}`,
+  return [`Space ${s.id}`, s.spaceBasis === "week" ? `week ${s.weekNumber}, ${s.spaceTEU ?? s.allocatedTEU} TEU ${s.weekReading === "period" ? "planned that week" : "a week"}` : `${fmt(s.effectiveDate)} – ${fmt(s.endDate)}`,
     s.loopCode ? `loop ${s.loopCode}` : "", s.customerName ? `${s.customerName} only` : ""].filter(Boolean).join(" · ");
 };
 const freeText = o => {
   if (o.status === "skipped") return "";
   if (o.orderOnly) return "no cap";
   const s = spaceOf(o);
-  return o.status === "full" ? `Full${s?.spaceBasis === "week" ? ` in week ${s.weekNumber}` : ""}` : s ? `${Math.max(0, s.freeTEU)} of ${s.allocatedTEU} TEU free` : "";
+  return o.status === "full" ? `Full${s?.spaceBasis === "week" ? ` in week ${s.weekNumber}` : ""}` : s ? `${Math.max(0, s.freeTEU)} of ${s.spaceTEU ?? s.allocatedTEU} TEU free` : "";
 };
 
 const Chip = ({ status }) => {

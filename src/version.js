@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.22";
-export const BUILD     = "2026-12-11";
-export const CODENAME  = "Tariff";
-export const BUILD_FINGERPRINT = "236984f9";
+export const VERSION   = "0.91.23";
+export const BUILD     = "2026-12-16";
+export const CODENAME  = "Allotment";
+export const BUILD_FINGERPRINT = "9b625c5e";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.23",
+    date:     "2026-12-16",
+    codename: "Allotment",
+    summary:  "Space configuration contract first, and steering on the shipment — a space configuration starts from the contract (type its number or reference, or find it by port, customer or carrier) and the carrier, reference, lines, service and customer fill in; space held per period or by ISO week with a planner, an overbooking (% or TEU), routings added to one configuration only (POL and POD looked up by code or place name, resolved as you leave the field) and open contracts; Where to book is a pop-up with each option's space and its buy price for the shipment's own containers, the steering's pick, a reason code from Master Data → Reason Codes when booking against or without the steering, and a warning, never a block, past the space and its overbooking, again at Send; Shutdown Dev Server stops the whole dev stack, each service closing its database; the pre-release audit TKT-OUGJ89 (five findings, all fixed).",
+  },
   {
     version:  "0.91.22",
     date:     "2026-12-11",

@@ -105,6 +105,7 @@ import MdmCommoditiesPage     from "./pages/mdm/MdmCommoditiesPage";
 import MdmHsCodesPage         from "./pages/mdm/MdmHsCodesPage";
 import MdmChargeCodesPage     from "./pages/mdm/MdmChargeCodesPage";
 import MdmChargeCodeListPage  from "./pages/mdm/MdmChargeCodeListPage";
+import MdmReasonCodesPage     from "./pages/mdm/MdmReasonCodesPage";
 import MdmChargeDefaultsPage  from "./pages/mdm/MdmChargeDefaultsPage";
 import MdmGlAccountMappingsPage from "./pages/mdm/MdmGlAccountMappingsPage";
 import MdmDutyRatesPage       from "./pages/mdm/MdmDutyRatesPage";
@@ -860,7 +861,7 @@ function App() {
   }, [authLoading, user, page, sessionUnreachable]);
 
   // kanban is top-level, not MDM
-  const MDM_PAGES = ["mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-code-list", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
+  const MDM_PAGES = ["mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-reason-codes", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-code-list", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
   const ORG_PAGES = ["org-country", "org-branch", "org-office", "org-bl-terms"];
   const ALL_PAGES = [...MDM_PAGES, ...ORG_PAGES, "manual"];
   const isMdmActive = MDM_PAGES.includes(page);
@@ -874,7 +875,7 @@ function App() {
     || Object.values(SHIPMENT_SUBPAGES).includes(page) || Object.values(ACCOUNTING_SUBPAGES).includes(page)
     || Object.values(CARRIER_BOOKING_SUBPAGES).includes(page) || Object.values(CUSTOMS_FILING_SUBPAGES).includes(page)
     || SERVICE_PAGE_KEYS.includes(page) || page === "mdm-facilities" || page === "mdm-carrier-integrations" || page === "test-tools"
-    || page === "mdm-charge-code-list");
+    || page === "mdm-charge-code-list" || page === "mdm-reason-codes");
   if (T.hz !== horizonPage) applyTheme(isDark, horizonPage);
   if (horizonPage) loadHorizonFonts();
 
@@ -960,6 +961,7 @@ function App() {
     "mdm-sanctioned-customers":  "Master Data — Sanctioned Customers",
     "mdm-contracts":    "Master Data — Contracts",
     "mdm-lane-steering": "Master Data — Lane Steering",
+    "mdm-reason-codes": "Master Data — Reason Codes",
     "mdm-margin-rules": "Master Data — Margin Rules",
     "rate-benchmark":   "Rate Benchmarking",
     "mdm-finance": "Master Data — Finance",
@@ -1189,11 +1191,12 @@ function App() {
     const bellItems = (() => {
       if (!ready) return [];
       return allocations
-        .filter(a => a.endDate >= todayStr && a.allocatedTEU > 0)
-        .filter(a => ((a.confirmedTEU || 0) / a.allocatedTEU) * 100 >= a.alertThreshold)
+        // Against the space shown (this week's planned TEU by ISO week, TKT-PH7H6Y), not the period's Confirmed TEU.
+        .filter(a => a.endDate >= todayStr && (a.spaceTEU ?? a.allocatedTEU) > 0)
+        .filter(a => ((a.confirmedTEU || 0) / (a.spaceTEU ?? a.allocatedTEU)) * 100 >= a.alertThreshold)
         .map(a => ({
           ...a,
-          pct: Math.round(((a.confirmedTEU || 0) / a.allocatedTEU) * 100),
+          pct: Math.round(((a.confirmedTEU || 0) / (a.spaceTEU ?? a.allocatedTEU)) * 100),
         }))
         .sort((a, b) => b.pct - a.pct)
         .slice(0, 5);
@@ -1887,7 +1890,7 @@ function App() {
 
           {shutdownConfirm && (
             <ConfirmModal
-              message="Stop the API server now? Every open tab (yours and anyone else's) loses its connection until it's restarted."
+              message="Stop everything npm run dev started (the API server, its services and Vite) now? Every open tab (yours and anyone else's) loses its connection until it's restarted."
               confirmLabel="Shutdown Server"
               onConfirm={() => { setShutdownConfirm(false); doShutdown(); }}
               onCancel={() => setShutdownConfirm(false)}
@@ -2233,6 +2236,7 @@ function App() {
                     <NavBtn pageKey="rate-benchmark"  icon={IconSearch}    label="Rate Benchmarking" subIndent />
                   )}
                   <NavBtn pageKey="mdm-lane-steering" icon={IconRoute} label="Lane Steering" indent />
+                  <NavBtn pageKey="mdm-reason-codes" icon={IconTag} label="Reason Codes" subIndent />
                   <NavBtn pageKey="mdm-margin-rules" icon={IconTag} label="Margin Rules" indent />
                   <NavBtn pageKey="mdm-carriers" icon={IconBuilding} label="Carriers"       indent
                     foldable open={carriersNavOpen} onToggleFold={() => setCarriersNavOpen(o => !o)} />
@@ -2525,6 +2529,7 @@ function App() {
           <ShipmentSchedulesPage
             shipment={selectedShipment} check={shipmentCheck}
             onGoToBooking={() => navigate("shipment-carrier-booking-details", selectedShipment.id)}
+            onOpenHistory={() => navigate("shipment-history", selectedShipment.id)}
             shipmentTEU={containers.filter(c => c.shipmentId === selectedShipment.id)
               .reduce((sum, c) => sum + teuOf(c.size, c.type, teuDefsMap), 0)}
             containers={containers.filter(c => c.shipmentId === selectedShipment.id)}
@@ -2742,6 +2747,7 @@ function App() {
         {page === "mdm-loop-codes"&&                                  <MdmLoopCodesPage />}
         {page === "mdm-lane-steering" &&                              <MdmLaneSteeringPage />}
         {page === "mdm-margin-rules" &&                               <MdmMarginRulesPage />}
+        {page === "mdm-reason-codes" &&                               <MdmReasonCodesPage />}
         {page === "mdm-loop-map-explorer" &&                          <LoopMapExplorerPage />}
         {page === "mdm-tradelanes" &&                                 <MdmTradeLanesPage />}
         {page === "mdm-countries"  &&                                 <MdmCountriesPage />}

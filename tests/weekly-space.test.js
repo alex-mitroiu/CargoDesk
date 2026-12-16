@@ -55,7 +55,7 @@ function assert(label, condition, detail = "") {
     assert("contract created", contract.status === 201, JSON.stringify(contract.body));
     const routingId = contract.body.routings?.[0]?.id;
     // 2 Nov 2026 is the Monday of ISO week 45; 29 Nov the Sunday of week 48: four whole weeks.
-    const config = (over = {}) => ({ contractId, routingIds: [routingId], allocatedTEU: 4, spaceBasis: "week",
+    const config = (over = {}) => ({ contractId, routingIds: [routingId], allocatedTEU: 4, spaceBasis: "week", weekReading: "week",
       effectiveDate: "2026-11-02", endDate: "2026-11-29", ...over });
 
     console.log("\nThe basis and the minimum are checked");

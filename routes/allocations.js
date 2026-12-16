@@ -2,6 +2,7 @@
 
 const { mondayOf, isoWeekNumber, mondaysBetween, spaceDateOf } = require("../lib/iso-week");
 const { countsSql, holdStatusSql, validateRule } = require("../lib/space-holds");
+const spacePlan = require("../lib/space-plan");
 
 module.exports = function allocationsRoutes(app, ctx) {
   const { query, transaction, ok, err, uid, requireRole, mapAllocation, logEntityEvent, linkedPortCodes, findMatchingContractLegs,
@@ -57,8 +58,10 @@ module.exports = function allocationsRoutes(app, ctx) {
             namedAccountId: row.named_account_id, namedAccount: row.named_account, commodityTypes: row.commodity_types,
             dgAllowed: row.dg_allowed, validFrom: row.valid_from, validTo: row.valid_to, status: row.status };
       types = (await query("SELECT container_type FROM contract_container_types WHERE contract_id=$1", [contractId])).map(r => r.container_type);
-      rates = (await query("SELECT service_code, amount, currency, container_type FROM contract_rates WHERE contract_id=$1", [contractId]))
-        .map(r => ({ serviceCode: r.service_code, amount: r.amount, currency: r.currency, containerType: r.container_type }));
+      rates = (await query(`SELECT service_code, description, amount, currency, unit, container_type, valid_from, valid_to, routing_id, applies_to
+        FROM contract_rates WHERE contract_id=$1 ORDER BY sort_order`, [contractId]))
+        .map(r => ({ serviceCode: r.service_code, description: r.description || "", amount: r.amount, currency: r.currency, unit: r.unit || "per_container",
+          containerType: r.container_type || "", validFrom: r.valid_from || "", validTo: r.valid_to || "", routingId: r.routing_id || "", appliesTo: r.applies_to || "" }));
       legs = await query("SELECT * FROM contract_legs WHERE contract_id=$1 ORDER BY leg_order", [contractId]);
       routings = (await query("SELECT id, name FROM contract_routings WHERE contract_id=$1 ORDER BY sort_order", [contractId]));
     }
@@ -81,6 +84,10 @@ module.exports = function allocationsRoutes(app, ctx) {
       validFrom: c.validFrom || "", validTo: c.validTo || "", status: c.status || "",
       commodityCodes: codes.length ? codes : [FAK_COMMODITY],
       lines, legs,
+      // Every rate row (camelCase, appliesTo included): the price for a shipment's containers (lib/contract-price.js, §8.72).
+      rates: rates.map(r => ({ serviceCode: r.serviceCode || "", description: r.description || "", amount: r.amount, currency: r.currency || "USD",
+        unit: r.unit || "per_container", containerType: r.containerType || "", validFrom: r.validFrom || "", validTo: r.validTo || "",
+        routingId: r.routingId || "", appliesTo: r.appliesTo || "" })),
       info: contractInfo({ ...c, containerTypes: types }, rates),
     };
   }
@@ -94,6 +101,75 @@ module.exports = function allocationsRoutes(app, ctx) {
     for (const r of rows) { if (!map.has(r.allocation_id)) map.set(r.allocation_id, []); map.get(r.allocation_id).push(r.routing_id); }
     return map;
   }
+
+  // The planner's weeks and the routings added to each configuration (TKT-PH7H6Y), batched: { plannedWeeks: { monday: teu },
+  // ownRoutings: [{ id, pol, pod, label }] } per id.
+  async function plansByAllocation(ids) {
+    const map = new Map(ids.map(id => [id, { plannedWeeks: {}, ownRoutings: [] }]));
+    if (!ids.length) return map;
+    const ph = ids.map((_, i) => `$${i + 1}`).join(",");
+    for (const w of await query(`SELECT allocation_id, week, teu FROM allocation_weeks WHERE allocation_id IN (${ph}) ORDER BY week`, ids))
+      map.get(w.allocation_id).plannedWeeks[w.week] = Number(w.teu) || 0;
+    for (const r of await query(`SELECT id, allocation_id, pol, pod FROM allocation_own_routings WHERE allocation_id IN (${ph}) ORDER BY created_at, id`, ids))
+      map.get(r.allocation_id).ownRoutings.push({ id: r.id, pol: r.pol, pod: r.pod, label: `${r.pol} → ${r.pod}` });
+    return map;
+  }
+
+  // Each contract's named account ({ id, name }), for the "not the contract's named account" note (answer 4).
+  async function namedAccountsOf(contractIds) {
+    const ids = [...new Set(contractIds.filter(Boolean))], map = new Map();
+    if (!ids.length) return map;
+    if (await isRemoteContractSource()) {
+      for (const id of ids) { const c = await loadContract(id); if (c && !c.unreachable) map.set(id, { id: c.namedAccountId, name: c.namedAccount }); }
+    } else {
+      for (const r of await query(`SELECT id, named_account_id, named_account FROM contracts WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(",")})`, ids))
+        map.set(r.id, { id: r.named_account_id || "", name: r.named_account || "" });
+    }
+    return map;
+  }
+  // A customer other than the contract's named account is allowed, with a note (answer 4). A contract that keeps the name only
+  // is compared by name; no customer (any customer) is never "not the named account".
+  const notNamedAccount = (customerId, customerName, acc) => {
+    if (!acc || (!customerId && !customerName)) return false;
+    if (acc.id) return customerId !== acc.id;
+    return !!acc.name && String(customerName || "").trim().toLowerCase() !== acc.name.trim().toLowerCase();
+  };
+
+  // Configurations as the API shows them: the row, its planned weeks and own routings, its figures (for `onDate`'s week when
+  // allocated by ISO week), its weeks, its ticked lines and the named-account note.
+  async function rowsFor(rawRows, { onDate = "", buckets = null } = {}) {
+    const ids = rawRows.map(r => r.id);
+    const routingIds = await routingIdsByAllocation(ids);
+    const plans = await plansByAllocation(ids);
+    const accounts = await namedAccountsOf(rawRows.map(r => r.contract_id));
+    const b = buckets || await loadTeuBuckets();
+    return rawRows.map(r => {
+      const base = { ...mapAllocation(r), ...plans.get(r.id) }, entry = b.get(r.id);
+      return { ...withBuckets(base, entry, onDate), ...weeksOf(base, entry), routingIds: routingIds.get(r.id) || [],
+        notNamedAccount: notNamedAccount(base.customerId, base.customerName, accounts.get(base.contractId)) };
+    });
+  }
+
+  // A configuration's space for a date (a shipment's ETD, else its cargo-ready date): the planned TEU of that date's ISO week
+  // (kept inside the period) when allocated by ISO week, else the Confirmed TEU. Raw `allocations` row. The space badge
+  // (server.js) and the overage message (routes/shipments.js) read it.
+  async function spaceForDate(allocRow, date) {
+    if (!allocRow) return { week: "", space: 0 };
+    if ((allocRow.space_basis || "period") !== "week") return { week: "", space: Number(allocRow.allocated_teu) || 0 };
+    const week = weekFor({ effectiveDate: allocRow.effective_date, endDate: allocRow.end_date }, date);
+    const [w] = await query("SELECT teu FROM allocation_weeks WHERE allocation_id=$1 AND week=$2", [allocRow.id, week]);
+    return { week, space: Number(w?.teu) || 0 };
+  }
+  ctx.spaceForDate = spaceForDate;
+  // One configuration as the API shows it, for a date's week (spaceTEU, confirmedTEU, pendingTEU, overbookTEU…): the overbooking
+  // check of a booking from Where to book (lib/steering-booking.js) and the space check at Send. null = no such configuration.
+  // exceptShipmentId: everyone else's figures, the shipment left out (release audit A1, 2026-12-16). The checks used to take the
+  // shipment's whole TEU off the figures, which only hold it while its booking counts (not Rejected, not an ended hold, all of
+  // it unless the carrier confirmed part) and in its own week: a rejected booking sent again looked as if it had room.
+  ctx.allocationFigures = async (allocationId, date = "", { exceptShipmentId = "" } = {}) => {
+    const [row] = await query("SELECT * FROM allocations WHERE id=$1", [allocationId]);
+    return row ? (await rowsFor([row], { onDate: date, buckets: await loadTeuBuckets({ allocationId, exceptShipmentId }) }))[0] : null;
+  };
 
   // Space configurations are full-CRUD for trade_manager alongside admin/operator —
   // previously these write routes had no role gate at all.
@@ -110,7 +186,14 @@ module.exports = function allocationsRoutes(app, ctx) {
   // rather than one subquery per allocation.
   // Each configuration's buckets come as a whole-period total plus one set per ISO week (the
   // week of the shipment's ETD, else its cargo-ready date): weekly space reads its week's.
-  async function loadTeuBuckets() {
+  // Optional filters (release audit A1): one configuration (allocationId), everyone but one shipment (exceptShipmentId), or one
+  // shipment alone (onlyShipmentId: how much of it a configuration's figures hold).
+  async function loadTeuBuckets({ allocationId = "", exceptShipmentId = "", onlyShipmentId = "" } = {}) {
+    const params = [], filters = [];
+    const onlyWhere = (sql, v) => { params.push(v); filters.push(`AND ${sql.replace("?", `$${params.length}`)}`); };
+    if (allocationId) onlyWhere("s.allocation_id = ?", allocationId);
+    if (exceptShipmentId) onlyWhere("s.id <> ?", exceptShipmentId);
+    if (onlyShipmentId) onlyWhere("s.id = ?", onlyShipmentId);
     // Per shipment: a Confirmed booking the carrier confirmed only in part counts what it confirmed (carrier_bookings.confirmed_teu,
     // the gap review's L4, the user's option A, 2026-11-25); the containers it left out count nowhere until they're booked.
     const rows = await query(`
@@ -123,8 +206,9 @@ module.exports = function allocationsRoutes(app, ctx) {
       WHERE s.allocation_id IS NOT NULL AND s.allocation_id != ''
         AND COALESCE(s.status, '') <> 'Cancelled' -- no demand left, booked or not (a never-booked one used to stay "pending")
         AND ${countsSql("s", "cb")} -- a hold that ended unsent went back to the pool (lib/space-holds.js, TKT-K1RODK)
+        ${filters.join(" ")}
       GROUP BY s.id, s.allocation_id, cb.status, cb.last_response_status, cb.confirmed_teu, s.etd, s.cargo_ready_date
-    `);
+    `, params);
     const map = new Map();
     const add = (bucket, status, teu) => {
       if (status === "Confirmed") bucket.confirmedTEU += teu;
@@ -160,48 +244,57 @@ module.exports = function allocationsRoutes(app, ctx) {
   };
   // A configuration's figures. Space held per period: its whole pool. Weekly space: the week of
   // `onDate` (the shipment's ETD on /match, today on the list), with `week` and `weekNumber` saying
-  // which, and `allocatedTEU` staying the TEU per week.
+  // which. `allocatedTEU` stays the typed Confirmed TEU; `spaceTEU` is the space for the week shown
+  // (the planner's TEU, lib/space-plan.js) or for the period, and every reader of a configuration's
+  // space uses it (TKT-PH7H6Y). `overbookTEU` is the room an overbooking adds above it (Period only;
+  // by ISO week it is planned into the weeks).
   const withBuckets = (base, entry, onDate = "") => {
     const week = base.spaceBasis === "week" ? weekFor(base, onDate) : "";
     const b = (week ? entry?.weeks.get(week) : entry?.total) || emptyBuckets;
-    return { ...base, confirmedTEU: b.confirmedTEU, pendingTEU: b.pendingTEU, rejectedTEU: b.rejectedTEU,
+    const space = spacePlan.spaceOf(base, week);
+    return { ...base, spaceTEU: space, overbookTEU: spacePlan.overbookRoomOf(base), periodSpaceTEU: spacePlan.periodSpaceOf(base),
+      confirmedTEU: b.confirmedTEU, pendingTEU: b.pendingTEU, rejectedTEU: b.rejectedTEU,
       awaitingCarrierTEU: b.awaitingCarrierTEU, notBookedTEU: b.notBookedTEU,
-      remainingTEU: Math.max(0, base.allocatedTEU - b.confirmedTEU),
+      remainingTEU: Math.max(0, space - b.confirmedTEU),
       ...(week && { week, weekNumber: isoWeekNumber(week) }) };
   };
-  // Every week of a weekly configuration's period with its buckets, and the whole-period total —
+  // Every week of a weekly configuration's period with its planned TEU and buckets, and the whole-period total —
   // for the Space Configurations page's week breakdown.
   const weeksOf = (base, entry) => base.spaceBasis !== "week" ? {} : {
-    weeks: mondaysBetween(base.effectiveDate, base.endDate).map(w => ({ week: w, weekNumber: isoWeekNumber(w), ...(entry?.weeks.get(w) || emptyBuckets) })),
+    weeks: mondaysBetween(base.effectiveDate, base.endDate).map(w => ({ week: w, weekNumber: isoWeekNumber(w), plannedTEU: spacePlan.spaceOf(base, w),
+      ...(entry?.weeks.get(w) || emptyBuckets) })),
     periodTotals: { ...(entry?.total || emptyBuckets) },
   };
 
   app.get("/api/allocations", async (req, res) => {
     const rows = await query("SELECT * FROM allocations ORDER BY effective_date DESC");
-    const buckets = await loadTeuBuckets();
-    const routingIds = await routingIdsByAllocation(rows.map(r => r.id));
     // Space holds (TKT-K1RODK): per configuration, shipments holding space not sent yet and the next hold to end.
     const holds = ctx.spaceHolds ? await ctx.spaceHolds.summaryByAllocation() : new Map();
     const onDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? req.query.date : "";
-    ok(res, rows.map(r => {
-      const base = mapAllocation(r), entry = buckets.get(r.id);
-      return { ...withBuckets(base, entry, onDate), ...weeksOf(base, entry), routingIds: routingIds.get(r.id) || [],
-        holds: holds.get(r.id) || { held: 0, released: 0, flagged: 0, nextEnds: "" } };
-    }));
+    ok(res, (await rowsFor(rows, { onDate })).map(a => ({ ...a, holds: holds.get(a.id) || { held: 0, released: 0, flagged: 0, nextEnds: "" } })));
   });
 
-  // ─── The rules a space configuration must meet (2026-09-30, approved form mockup:
-  // https://claude.ai/artifact/MDkX8f7EEG3TNVquYeor3h) ─────────────────────────────────────────
-  // It belongs to one contract record (number + reference + account) and ticks one or more of
-  // that contract's routing lines, which share its TEU. Its period sits inside the contract's
-  // validity. When the ticked lines carry loop codes it names exactly one loop, and every ticked
-  // line with loops must sail on it (a line with no loop code goes with any loop). A reference
-  // reserved for a named account passes that account on as the customer; otherwise the customer
-  // is optional (empty = everyone). The commodity is one of the contract's commodity codes (FAK
-  // 9999 covers all). Two configurations clash only when they share a routing LINE with the same
-  // loop, customer and commodity in overlapping periods — the rule the user set on 2026-09-30.
-  // Older callers that send pol/pod instead of routingIds get the one line covering that lane.
-  // Returns { value } or { error, status }.
+  // ─── The rules a space configuration must meet (contract first, TKT-PH7H6Y, 2026-12-12; mockup
+  // https://claude.ai/artifact/5HKaMydVHNEYuwn7ULqEJK, answers 1–11) ───────────────────────────────
+  // It belongs to one contract record. Its scope is the contract's routing lines it ticks (they share
+  // its TEU) and/or routings added to this configuration only (a POL/POD pair, the contract untouched,
+  // answer 9); a contract with no routing lines and none added names its own POL and POD (answer 7).
+  // Its service is one of the contract's loop codes, or '' = All when the contract has several (any
+  // when it has none); one code on the contract fills it in. Its customer defaults to the contract's
+  // named account on the form but may be another one (answer 4: a note, no refusal). Its commodity is
+  // one of the contract's commodity codes (FAK 9999 covers all). Its period sits inside the contract's
+  // validity. Allocated by ISO week, the planner's weeks may add up to at most the confirmed TEU plus
+  // the overbooking (answer 11). Two configurations clash when they share scope (a ticked line, an
+  // added pair, or an open contract's POL/POD), their services overlap (All overlaps every code), and
+  // they have the same customer and commodity in overlapping periods. Older callers that send pol/pod
+  // instead of routingIds get the one line covering that lane. Returns { value } or { error, status }.
+  const UNLOCODE = /^[A-Z]{2}[A-Z0-9]{3}$/;
+  const up = s => String(s || "").trim().toUpperCase();
+  const portProblem = async (label, code) => {
+    if (!UNLOCODE.test(code)) return `${label} ${code || "(empty)"} isn't a UN/LOCODE (two letters and three letters or digits, e.g. NLRTM)`;
+    const [p] = await query("SELECT 1 FROM port_locations WHERE unlocode=$1", [code]);
+    return p ? "" : `${label} ${code} isn't in Master Data → Port Locations`;
+  };
   async function resolveConfig(body, excludeId = null) {
     const b = body || {};
     if (!b.contractId) return { error: "contractId required" };
@@ -209,49 +302,100 @@ module.exports = function allocationsRoutes(app, ctx) {
     const eff = b.effectiveDate, end = b.endDate;
     if (!eff || !end) return { error: "effectiveDate and endDate are required" };
     if (end < eff) return { error: "end date must be on or after effective date" };
-    // Per week or per period (Epic TKT-KFGL81); the minimum commitment is always for the whole
-    // period, so weekly space is measured against its TEU over every week of the period.
     const spaceBasis = b.spaceBasis == null || b.spaceBasis === "" ? "period" : String(b.spaceBasis);
     if (!["period", "week"].includes(spaceBasis)) return { error: "spaceBasis must be period or week" };
-    const periodTeu = spaceBasis === "week" ? Number(b.allocatedTEU) * mondaysBetween(eff, end).length : Number(b.allocatedTEU);
+    const weekReading = b.weekReading == null || b.weekReading === "" ? "period" : String(b.weekReading);
+    if (!spacePlan.WEEK_READINGS.includes(weekReading)) return { error: "weekReading must be period (the whole period, spread over its weeks) or week (every week)" };
+    const overbookMode = b.overbookMode == null ? "" : String(b.overbookMode);
+    if (!spacePlan.OVERBOOK_MODES.includes(overbookMode)) return { error: "overbookMode must be '' (off), pct or teu" };
+    const overbookValue = overbookMode ? Number(b.overbookValue) : 0;
+    if (overbookMode && !(Number.isInteger(overbookValue) && overbookValue > 0))
+      return { error: overbookMode === "pct" ? "The overbooking must be a whole percentage above 0" : "The overbooking must be a whole number of TEU above 0" };
+
+    // The ISO-week planner (answers 8 and 11): only the period's Mondays, whole TEU, at most confirmed + overbooking.
+    let plan = null;
+    if (spaceBasis === "week") {
+      const weeks = b.plannedWeeks && typeof b.plannedWeeks === "object" && !Array.isArray(b.plannedWeeks) ? b.plannedWeeks : {};
+      plan = spacePlan.weekPlan({ from: eff, to: end, teu: b.allocatedTEU, reading: weekReading, overbookMode, overbookValue, weeks });
+      const stray = Object.keys(weeks).find(k => !plan.mondays.includes(k));
+      if (stray) return { error: `${stray} isn't the Monday of an ISO week in the period` };
+      const bad = Object.entries(weeks).find(([, v]) => v != null && String(v).trim() !== "" && !(Number.isInteger(Number(v)) && Number(v) >= 0));
+      if (bad) return { error: `The week of ${bad[0]}: the TEU must be a whole number, 0 or more` };
+      if (plan.over) return { error: `The weeks add up to ${plan.total} TEU, ${plan.total - plan.cap} more than the ${plan.confirmed} confirmed${plan.overbook ? ` + ${plan.overbook} overbooking` : ""}: take them off a week` };
+    }
+    const periodTeu = plan ? plan.confirmed : Number(b.allocatedTEU);
     if (b.minimumTEU != null && String(b.minimumTEU).trim() !== "" && Number(b.minimumTEU) > periodTeu)
-      return { error: spaceBasis === "week"
-        ? `Minimum commitment can't exceed the period's ${periodTeu} TEU (${b.allocatedTEU} a week)`
-        : "Minimum commitment can't exceed the allocated TEU" };
+      return { error: `Minimum commitment can't exceed the ${periodTeu} TEU confirmed for the period` };
+
     const c = await loadContract(b.contractId);
     if (!c) return { error: "contractId does not match any existing contract" };
     if (c.unreachable) return { error: "The Contract Management Service can't be reached, so the contract can't be checked — try again", status: 502 };
     if ((c.validFrom && eff < c.validFrom) || (c.validTo && end > c.validTo))
       return { error: `The period must sit inside the contract's validity (${c.validFrom || "…"} – ${c.validTo || "…"})` };
 
+    // Routings added to this configuration only (answer 9): real UN/LOCODEs, POL ≠ POD, not already a line on the contract.
+    if (b.ownRoutings != null && !Array.isArray(b.ownRoutings)) return { error: "ownRoutings must be a list of { pol, pod }" };
+    const mine = excludeId ? new Set((await query("SELECT id FROM allocation_own_routings WHERE allocation_id=$1", [excludeId])).map(r => r.id)) : new Set();
+    const own = [];
+    for (const r of b.ownRoutings || []) {
+      const pol = up(r?.pol), pod = up(r?.pod);
+      const problem = (await portProblem("POL", pol)) || (await portProblem("POD", pod));
+      if (problem) return { error: problem };
+      if (pol === pod) return { error: `A routing needs two ports: POL and POD are both ${pol}` };
+      if (c.lines.some(l => l.pol === pol && l.pod === pod)) return { error: `${pol} → ${pod} is already a routing line on this contract: tick it instead` };
+      if (own.some(o => o.pol === pol && o.pod === pod)) return { error: `${pol} → ${pod} is added twice` };
+      own.push({ id: r?.id && mine.has(r.id) ? r.id : "", pol, pod });
+    }
+    // A linked-port twin of a contract line is a warning, not a refusal.
+    const warnings = [];
+    for (const o of own) {
+      const polL = [o.pol, ...(await linkedPortCodes(o.pol))], podL = [o.pod, ...(await linkedPortCodes(o.pod))];
+      const twin = c.lines.find(l => polL.includes(l.pol) && podL.includes(l.pod));
+      if (twin) warnings.push(`${o.pol} → ${o.pod} reaches the same ports as ${twin.label} on this contract through linked ports`);
+    }
+
     let routingIds = Array.isArray(b.routingIds) ? [...new Set(b.routingIds.filter(Boolean))] : [];
-    if (!routingIds.length && b.pol && b.pod) {
+    if (!routingIds.length && !own.length && b.pol && b.pod && c.lines.length) {
       const covering = [];
       for (const line of c.lines) {
         if ((await findMatchingContractLegs(line.legs, { pol: b.pol, pod: b.pod, needsPolHaulage: false, needsPodHaulage: false })).length) covering.push(line.id);
       }
-      if (covering.length > 1) return { error: `${String(b.pol).toUpperCase()} → ${String(b.pod).toUpperCase()} is on ${covering.length} routing lines of this contract — tick the lines (routingIds)` };
-      if (!covering.length) return { error: `${String(b.pol).toUpperCase()} → ${String(b.pod).toUpperCase()} isn't on this contract's routing lines` };
+      if (covering.length > 1) return { error: `${up(b.pol)} → ${up(b.pod)} is on ${covering.length} routing lines of this contract — tick the lines (routingIds)` };
+      if (!covering.length) return { error: `${up(b.pol)} → ${up(b.pod)} isn't on this contract's routing lines` };
       routingIds = covering;
     }
-    if (!routingIds.length) return { error: "Tick at least one routing line (routingIds)" };
     const lines = routingIds.map(id => c.lines.find(l => l.id === id));
     const unknown = routingIds.filter((id, i) => !lines[i]);
     if (unknown.length) return { error: `Routing ${unknown.join(", ")} isn't on this contract` };
+    let pol, pod;
+    if (lines.length) ({ pol, pod } = lines[0]);
+    else if (own.length) ({ pol, pod } = own[0]);
+    else if (c.lines.length) return { error: "Tick at least one routing line (routingIds), or add a routing" };
+    else {
+      // An open contract (no routing lines): the configuration names its own POL and POD (answer 7).
+      pol = up(b.pol); pod = up(b.pod);
+      if (!pol || !pod) return { error: "This contract has no routing lines: enter the POL and POD, or add a routing" };
+      const problem = (await portProblem("POL", pol)) || (await portProblem("POD", pod));
+      if (problem) return { error: problem };
+      if (pol === pod) return { error: `POL and POD are both ${pol}` };
+    }
 
-    const loops = [...new Set(lines.flatMap(l => [...l.loops]))];
-    let loopCode = String(b.loopCode || "").trim().toUpperCase();
-    if (loops.length === 1 && !loopCode) loopCode = loops[0];
-    if (loops.length) {
-      if (!loopCode) return { error: `Pick the loop (${loops.join(", ")})` };
-      if (!loops.includes(loopCode)) return { error: `Loop ${loopCode} isn't on the ticked routing lines (${loops.join(", ")})` };
+    // The service: '' = All when the contract has several codes (answer 7), any when it has none; one code fills itself in.
+    const contractLoops = [...new Set(c.lines.flatMap(l => [...l.loops]))];
+    let loopCode = up(b.loopCode);
+    if (contractLoops.length === 1 && !loopCode) loopCode = contractLoops[0];
+    if (contractLoops.length && loopCode) {
+      if (!contractLoops.includes(loopCode)) return { error: `Service ${loopCode} isn't on this contract (${contractLoops.join(", ")})` };
       const off = lines.filter(l => l.loops.size && !l.loops.has(loopCode));
-      if (off.length) return { error: `${off.map(l => l.label).join(", ")} doesn't sail on loop ${loopCode}` };
-    } else loopCode = "";
+      if (off.length) return { error: `${off.map(l => l.label).join(", ")} doesn't sail on service ${loopCode}` };
+    }
 
-    let customerId = String(b.customerId || "").trim(), customerName = String(b.customerName || "").trim();
-    if (c.namedAccountId) { customerId = c.namedAccountId; customerName = c.namedAccount; }
-    else if (!customerId) customerName = "";
+    // The customer: any customer (empty), the contract's named account, or another one, noted (answers 4 and 5). Left out of
+    // the request altogether, it defaults to the named account by its customer ID, as the form does (answer 5) and as the
+    // API did before; sent empty, it is any customer.
+    const omitted = b.customerId === undefined;
+    const customerId = omitted ? String(c.namedAccountId || "") : String(b.customerId || "").trim();
+    const customerName = !customerId ? "" : omitted ? String(c.namedAccount || "") : String(b.customerName || "").trim();
 
     let commodityCode = String(b.commodityCode || "").trim();
     if (!commodityCode && c.commodityCodes.length === 1) commodityCode = c.commodityCodes[0];
@@ -259,27 +403,57 @@ module.exports = function allocationsRoutes(app, ctx) {
     if (!c.commodityCodes.includes(commodityCode))
       return { error: `Commodity ${commodityCode} isn't one of this contract's commodity types (${c.commodityCodes.join(", ")})` };
 
-    const params = [c.id, loopCode, customerId, commodityCode, end, eff, ...routingIds, ...(excludeId ? [excludeId] : [])];
-    const [clash] = await query(`
-      SELECT a.id, a.effective_date, a.end_date, ar.routing_id FROM allocations a
-      JOIN allocation_routings ar ON ar.allocation_id = a.id
-      WHERE a.contract_id=$1 AND COALESCE(a.loop_code,'')=$2 AND COALESCE(a.customer_id,'')=$3 AND COALESCE(a.commodity_code,'')=$4
-        AND a.effective_date <= $5 AND a.end_date >= $6
-        AND ar.routing_id IN (${routingIds.map((_, i) => `$${i + 7}`).join(",")})
-        ${excludeId ? `AND a.id <> $${routingIds.length + 7}` : ""}
-      LIMIT 1`, params);
-    if (clash) {
-      const line = c.lines.find(l => l.id === clash.routing_id);
-      return { error: `${line?.label || "This routing line"} already has a space configuration (${clash.id}, ${clash.effective_date} – ${clash.end_date}) for the same loop, customer and commodity` };
+    // Duplicates: same scope, overlapping services, same customer and commodity, overlapping periods.
+    const scope = new Set([...routingIds.map(id => `line:${id}`), ...own.map(o => `pair:${o.pol}>${o.pod}`),
+      ...(!routingIds.length && !own.length ? [`pair:${pol}>${pod}`] : [])]);
+    const candidates = await query(`SELECT id, effective_date, end_date, loop_code, pol, pod FROM allocations
+      WHERE contract_id=$1 AND COALESCE(customer_id,'')=$2 AND COALESCE(commodity_code,'')=$3 AND effective_date <= $4 AND end_date >= $5
+      ${excludeId ? "AND id <> $6" : ""} ORDER BY effective_date`, [c.id, customerId, commodityCode, end, eff, ...(excludeId ? [excludeId] : [])]);
+    if (candidates.length) {
+      const ids = candidates.map(x => x.id), theirLines = await routingIdsByAllocation(ids), theirPlans = await plansByAllocation(ids);
+      for (const x of candidates) {
+        if (x.loop_code && loopCode && x.loop_code !== loopCode) continue;
+        const theirs = [...(theirLines.get(x.id) || []).map(id => `line:${id}`), ...theirPlans.get(x.id).ownRoutings.map(o => `pair:${o.pol}>${o.pod}`)];
+        if (!theirs.length) theirs.push(`pair:${x.pol}>${x.pod}`);
+        const shared = theirs.find(k => scope.has(k));
+        if (!shared) continue;
+        const what = shared.startsWith("line:") ? (c.lines.find(l => `line:${l.id}` === shared)?.label || "This routing line") : shared.slice(5).replace(">", " → ");
+        return { error: `${what} already has a space configuration (${x.id}, ${x.effective_date} – ${x.end_date}) for the same service, customer and commodity` };
+      }
     }
-    return { value: { contract: c, routingIds, loopCode, customerId, customerName, commodityCode, spaceBasis,
-      carrierCode: c.carrierCode, contractNumber: c.contractNumber, pol: lines[0].pol, pod: lines[0].pod } };
+    return { value: { contract: c, routingIds, ownRoutings: own, loopCode, customerId, customerName, commodityCode, spaceBasis, weekReading,
+      overbookMode, overbookValue, plan, warnings, carrierCode: c.carrierCode, contractNumber: c.contractNumber, pol, pod,
+      notNamedAccount: notNamedAccount(customerId, customerName, { id: c.namedAccountId, name: c.namedAccount }) } };
   }
 
   async function saveRoutingLinks(tx, allocationId, routingIds) {
     await tx.query("DELETE FROM allocation_routings WHERE allocation_id=$1", [allocationId]);
     for (const rid of routingIds) await tx.query("INSERT INTO allocation_routings (allocation_id, routing_id) VALUES ($1,$2)", [allocationId, rid]);
   }
+  // The routings added to this configuration: kept ones updated, new ones given an id, the rest removed.
+  async function saveOwnRoutings(tx, allocationId, own, user) {
+    const keep = own.filter(o => o.id).map(o => o.id);
+    await tx.query(`DELETE FROM allocation_own_routings WHERE allocation_id=$1 ${keep.length ? `AND id NOT IN (${keep.map((_, i) => `$${i + 2}`).join(",")})` : ""}`,
+      [allocationId, ...keep]);
+    for (const o of own) {
+      if (o.id) await tx.query("UPDATE allocation_own_routings SET pol=$1, pod=$2 WHERE id=$3 AND allocation_id=$4", [o.pol, o.pod, o.id, allocationId]);
+      else {
+        o.id = `ARTG-${uid()}`;
+        await tx.query("INSERT INTO allocation_own_routings (id, allocation_id, pol, pod, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
+          [o.id, allocationId, o.pol, o.pod, user, new Date().toISOString()]);
+      }
+    }
+  }
+  // The planner's weeks: every week of the period as planned (typed or its share); none for a configuration allocated by Period.
+  async function saveWeeks(tx, allocationId, plan) {
+    await tx.query("DELETE FROM allocation_weeks WHERE allocation_id=$1", [allocationId]);
+    if (plan) for (const m of plan.mondays) await tx.query("INSERT INTO allocation_weeks (allocation_id, week, teu) VALUES ($1,$2,$3)", [allocationId, m, plan.planned[m]]);
+  }
+  const userName = req => req.user?.name || req.user?.email || "";
+  const eventPayload = (v, extra) => JSON.stringify({ carrierCode: v.carrierCode, routingIds: v.routingIds, ownRoutings: v.ownRoutings.map(o => `${o.pol}-${o.pod}`),
+    pol: v.pol, pod: v.pod, spaceBasis: v.spaceBasis, weekReading: v.weekReading, plannedWeeks: v.plan ? v.plan.planned : undefined,
+    overbook: v.overbookMode ? `${v.overbookValue}${v.overbookMode === "pct" ? " %" : " TEU"}` : "", contractNumber: v.contractNumber,
+    loopCode: v.loopCode, customerId: v.customerId, notNamedAccount: v.notNamedAccount, commodityCode: v.commodityCode, ...extra });
 
   app.post("/api/allocations", write, async (req, res) => {
     const r = await resolveConfig(req.body);
@@ -294,32 +468,30 @@ module.exports = function allocationsRoutes(app, ctx) {
     const minTeuVal = minimumTEU != null && String(minimumTEU).trim() !== '' ? Number(minimumTEU) : null;
     await transaction(async tx => {
       await tx.query(`INSERT INTO allocations (id,carrier_code,allocated_teu,effective_date,end_date,trade_lane,notes,alert_threshold,pol,pod,origin_lane,dest_lane,contract_id,contract_number,minimum_teu,loop_code,customer_id,customer_name,commodity_code,space_basis,
-          hold_own_rule,hold_days,hold_cutoff_days,hold_action)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+          hold_own_rule,hold_days,hold_cutoff_days,hold_action,overbook_mode,overbook_value,week_reading)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
         [id, v.carrierCode, allocatedTEU, effectiveDate, endDate, tradeLane, notes, alertThreshold, v.pol, v.pod, originLane, destLane,
          v.contract.id, v.contractNumber, minTeuVal, v.loopCode, v.customerId, v.customerName, v.commodityCode, v.spaceBasis,
-         hold.value.own, hold.value.holdDays, hold.value.cutoffDays, hold.value.action]);
+         hold.value.own, hold.value.holdDays, hold.value.cutoffDays, hold.value.action, v.overbookMode, v.overbookValue, v.weekReading]);
       await saveRoutingLinks(tx, id, v.routingIds);
+      await saveOwnRoutings(tx, id, v.ownRoutings, userName(req));
+      await saveWeeks(tx, id, v.plan);
     });
     await logEntityEvent('allocation', id, 'CREATED', null, null, null,
-      JSON.stringify({ carrierCode: v.carrierCode, routingIds: v.routingIds, pol: v.pol, pod: v.pod, allocatedTEU, spaceBasis: v.spaceBasis, effectiveDate, endDate,
-        contractNumber: v.contractNumber, loopCode: v.loopCode, customerId: v.customerId, commodityCode: v.commodityCode, minimumTEU: minTeuVal,
-        holdRule: hold.value }));
+      eventPayload(v, { allocatedTEU, effectiveDate, endDate, minimumTEU: minTeuVal, holdRule: hold.value }));
     const [row] = await query("SELECT * FROM allocations WHERE id=$1", [id]);
-    // A brand-new allocation always starts at 0 in every bucket (no shipment could reference
-    // this id yet) — included explicitly so the response shape matches GET's, not left undefined.
-    const base = mapAllocation(row);
-    ok(res, { ...withBuckets(base), ...weeksOf(base), routingIds: v.routingIds }, 201);
+    const [out] = await rowsFor([row]);
+    ok(res, { ...out, warnings: v.warnings }, 201);
   });
 
   app.put("/api/allocations/:id", write, async (req, res) => {
     const [existing] = await query("SELECT * FROM allocations WHERE id=$1", [req.params.id]);
     if (!existing) return err(res, "Not found", 404);
-    // Unticking a routing line that a linked shipment travels on would leave that shipment on
-    // space that no longer covers its route — refuse, the same way a contract routing a shipment
-    // uses can't be removed. Checked before the other rules: it's the more basic problem, and a
-    // duplicate or validity message would only hide it.
+    // Unticking a routing line (or taking off an added routing) that a linked shipment travels on would leave that shipment
+    // on space that no longer covers its route — refuse, the same way a contract routing a shipment uses can't be removed.
+    // Checked before the other rules: it's the more basic problem, and a duplicate or validity message would only hide it.
     const before = (await routingIdsByAllocation([req.params.id])).get(req.params.id) || [];
+    const ownBefore = (await plansByAllocation([req.params.id])).get(req.params.id);
     const checkDropped = async (nextIds, contract) => {
       const dropped = before.filter(x => !nextIds.includes(x));
       if (!dropped.length) return null;
@@ -328,6 +500,16 @@ module.exports = function allocationsRoutes(app, ctx) {
       if (!users.length) return null;
       const labels = dropped.map(x => contract?.lines.find(l => l.id === x)?.label || x).join(", ");
       return `${labels} is used by shipment${users.length === 1 ? "" : "s"} ${users.map(u => u.id).join(", ")} on this space configuration — move ${users.length === 1 ? "it" : "them"} first`;
+    };
+    const checkDroppedOwn = async nextOwn => {
+      const gone = ownBefore.ownRoutings.filter(p => !nextOwn.some(o => o.id === p.id && o.pol === p.pol && o.pod === p.pod));
+      for (const g of gone) {
+        const users = await query(`SELECT s.id FROM shipments s WHERE s.allocation_id=$1 AND s.status <> 'Cancelled'
+          AND EXISTS (SELECT 1 FROM shipment_legs l WHERE l.shipment_id=s.id AND UPPER(l.pol)=$2)
+          AND EXISTS (SELECT 1 FROM shipment_legs l WHERE l.shipment_id=s.id AND UPPER(l.pod)=$3) LIMIT 5`, [req.params.id, g.pol, g.pod]);
+        if (users.length) return `${g.pol} → ${g.pod} is used by shipment${users.length === 1 ? "" : "s"} ${users.map(u => u.id).join(", ")} on this space configuration — move ${users.length === 1 ? "it" : "them"} first`;
+      }
+      return null;
     };
     if (Array.isArray(req.body?.routingIds) && req.body.routingIds.length) {
       const early = await checkDropped(req.body.routingIds, await loadContract(existing.contract_id));
@@ -341,7 +523,7 @@ module.exports = function allocationsRoutes(app, ctx) {
       ? { value: { own: !!existing.hold_own_rule, holdDays: existing.hold_days ?? null, cutoffDays: existing.hold_cutoff_days ?? null, action: existing.hold_action || "release" } }
       : validateRule(req.body);
     if (hold.error) return err(res, hold.error);
-    const late = await checkDropped(v.routingIds, v.contract);
+    const late = (await checkDropped(v.routingIds, v.contract)) || (await checkDroppedOwn(v.ownRoutings));
     if (late) return err(res, late, 409);
     const { allocatedTEU, effectiveDate, endDate, tradeLane = '', notes = '', alertThreshold = 80,
             originLane = '', destLane = '', minimumTEU = null } = req.body;
@@ -350,25 +532,25 @@ module.exports = function allocationsRoutes(app, ctx) {
       await tx.query(`UPDATE allocations SET carrier_code=$1, allocated_teu=$2, effective_date=$3, end_date=$4, trade_lane=$5, notes=$6, alert_threshold=$7,
         pol=$8, pod=$9, origin_lane=$10, dest_lane=$11, contract_id=$12, contract_number=$13, minimum_teu=$14,
         loop_code=$15, customer_id=$16, customer_name=$17, commodity_code=$18, space_basis=$19,
-        hold_own_rule=$21, hold_days=$22, hold_cutoff_days=$23, hold_action=$24 WHERE id=$20`,
+        hold_own_rule=$21, hold_days=$22, hold_cutoff_days=$23, hold_action=$24, overbook_mode=$25, overbook_value=$26, week_reading=$27 WHERE id=$20`,
         [v.carrierCode, allocatedTEU, effectiveDate, endDate, tradeLane, notes, alertThreshold, v.pol, v.pod, originLane, destLane,
          v.contract.id, v.contractNumber, minTeuVal, v.loopCode, v.customerId, v.customerName, v.commodityCode, v.spaceBasis, req.params.id,
-         hold.value.own, hold.value.holdDays, hold.value.cutoffDays, hold.value.action]);
+         hold.value.own, hold.value.holdDays, hold.value.cutoffDays, hold.value.action, v.overbookMode, v.overbookValue, v.weekReading]);
       await saveRoutingLinks(tx, req.params.id, v.routingIds);
+      await saveOwnRoutings(tx, req.params.id, v.ownRoutings, userName(req));
+      await saveWeeks(tx, req.params.id, v.plan);
     });
     await logEntityEvent('allocation', req.params.id, 'UPDATED', null, null, null,
-      JSON.stringify({ carrierCode: v.carrierCode, routingIds: v.routingIds, pol: v.pol, pod: v.pod, allocatedTEU, spaceBasis: v.spaceBasis, effectiveDate, endDate,
-        contractNumber: v.contractNumber, loopCode: v.loopCode, customerId: v.customerId, commodityCode: v.commodityCode, minimumTEU: minTeuVal,
-        holdRule: hold.value }));
-    // Switching between weekly and period space (or changing the TEU) moves every linked
-    // shipment's own over/under verdict.
-    if ((existing.space_basis || "period") !== v.spaceBasis || Number(existing.allocated_teu) !== Number(allocatedTEU))
+      eventPayload(v, { allocatedTEU, effectiveDate, endDate, minimumTEU: minTeuVal, holdRule: hold.value }));
+    // Switching between weekly and period space, changing the TEU, the planned weeks or the overbooking moves every linked
+    // shipment's own over/under verdict (the badge reads the overbooking room since phase 2: release audit A2, 2026-12-16).
+    const weeksBefore = JSON.stringify(ownBefore.plannedWeeks), weeksAfter = JSON.stringify(v.plan ? v.plan.planned : {});
+    const overbookChanged = (existing.overbook_mode || "") !== v.overbookMode || (Number(existing.overbook_value) || 0) !== v.overbookValue;
+    if ((existing.space_basis || "period") !== v.spaceBasis || Number(existing.allocated_teu) !== Number(allocatedTEU) || weeksBefore !== weeksAfter || overbookChanged)
       await ctx.recomputeSpaceBadgesForAllocation?.(req.params.id);
-    // Editing an allocation's own fields never changes which shipments reference it — carry the
-    // real current buckets through so the response shape matches GET's.
     const [row] = await query("SELECT * FROM allocations WHERE id=$1", [req.params.id]);
-    const base = mapAllocation(row), entry = (await loadTeuBuckets()).get(req.params.id);
-    ok(res, { ...withBuckets(base, entry), ...weeksOf(base, entry), routingIds: v.routingIds });
+    const [out] = await rowsFor([row]);
+    ok(res, { ...out, warnings: v.warnings });
   });
 
   app.delete("/api/allocations/:id", write, async (req, res) => {
@@ -414,7 +596,11 @@ module.exports = function allocationsRoutes(app, ctx) {
       ? await query("SELECT * FROM allocations WHERE effective_date <= $1 AND end_date >= $2 ORDER BY effective_date DESC", [etd, etd])
       : await query("SELECT * FROM allocations ORDER BY effective_date DESC");
     const routingMap = await routingIdsByAllocation(allocs.map(a => a.id));
+    const plans = await plansByAllocation(allocs.map(a => a.id));
     const buckets = await loadTeuBuckets();
+    // opts.shipmentId (Where to book for a saved shipment, release audit A1): how much of that shipment each configuration's
+    // figures hold (ownConfirmedTEU, ownPendingTEU), so its own TEU isn't counted against it.
+    const mine = opts.shipmentId ? await loadTeuBuckets({ onlyShipmentId: String(opts.shipmentId) }) : null;
     const cache = new Map();
     const contractFor = id => { if (!cache.has(id)) cache.set(id, loadContract(id)); return cache.get(id); };
     const polAll = [polU, ...(await linkedPortCodes(polU))], podAll = [podU, ...(await linkedPortCodes(podU))];
@@ -424,29 +610,37 @@ module.exports = function allocationsRoutes(app, ctx) {
       if (a.loop_code && loopU && a.loop_code !== loopU) continue;
       if (a.customer_id && a.customer_id !== principalId) continue;
       if (a.commodity_code && a.commodity_code !== FAK_COMMODITY && a.commodity_code !== commodityCode) continue;
-      const ids = routingMap.get(a.id) || [];
+      const ids = routingMap.get(a.id) || [], own = plans.get(a.id).ownRoutings;
       const c = a.contract_id ? await contractFor(a.contract_id) : null;
       let matched = null, routings = [];
+      const pairMatch = (p, d, ownId = "") => polAll.includes(p) && podAll.includes(d)
+        ? { routingId: "", ownRoutingId: ownId, kind: p === polU && d === podU ? "exact" : "linked", pol: p, pod: d } : null;
       if (c && !c.unreachable && ids.length) {
         const lines = ids.map(id => c.lines.find(l => l.id === id)).filter(Boolean);
         routings = lines.map(l => ({ id: l.id, label: l.label, pol: l.pol, pod: l.pod, loops: [...l.loops] }));
         for (const l of lines) {
           const m = await findMatchingContractLegs(l.legs, { pol: polU, pod: podU, needsPolHaulage: needsPol, needsPodHaulage: needsPod,
             pkuLocation, delLocation, pkuLocType, delLocType, pkuMode, delMode, allowLinked: !!opts.allowLinked });
-          if (m.length) { matched = { routingId: l.id, kind: m[0].matchKind, pol: m[0].firstLeg.pol, pod: m[0].lastLeg.pod }; break; }
+          if (m.length) { matched = { routingId: l.id, ownRoutingId: "", kind: m[0].matchKind, pol: m[0].firstLeg.pol, pod: m[0].lastLeg.pod }; break; }
         }
-        if (!matched) continue;
-      } else {
-        if (!polAll.includes(a.pol) || !podAll.includes(a.pod)) continue;
-        matched = { routingId: "", kind: (a.pol === polU && a.pod === podU) ? "exact" : "linked", pol: a.pol, pod: a.pod };
       }
-      const base = mapAllocation(a);
+      // A routing added to this configuration only (TKT-PH7H6Y, answer 9): its POL/POD pair, linked ports included. It is no
+      // contract routing, so matchedRoutingId stays empty and matchedOwnRoutingId names it.
+      for (const o of own) { if (matched) break; matched = pairMatch(o.pol, o.pod, o.id); }
+      routings = [...routings, ...own.map(o => ({ id: o.id, label: o.label, pol: o.pol, pod: o.pod, loops: [], own: true }))];
+      // An open contract (no lines, nothing added) by the POL/POD the configuration names; a contract that can't be checked by
+      // its stored lane, as before.
+      if (!matched && ((!ids.length && !own.length) || !c || c.unreachable)) matched = pairMatch(a.pol, a.pod);
+      if (!matched) continue;
+      const base = { ...mapAllocation(a), ...plans.get(a.id) };
       // The contract's own details, for the picker's "another reference under the same contract
       // number has space" suggestion. contractNumber is read live from the contract: the
       // allocation's stored copy isn't kept in sync when a contract is renumbered.
       const contract = c && !c.unreachable ? c.info : null;
+      const held = mine ? withBuckets(base, mine.get(a.id), etd) : null;
       results.push({ ...withBuckets(base, buckets.get(a.id), etd), contractNumber: contract?.contractNumber || base.contractNumber, contract,
-        routingIds: ids, routings, matchedRoutingId: matched.routingId,
+        ...(held && { ownConfirmedTEU: held.confirmedTEU, ownPendingTEU: held.pendingTEU }),
+        routingIds: ids, routings, matchedRoutingId: matched.routingId, matchedOwnRoutingId: matched.ownRoutingId || "",
         matchKind: matched.kind, linkedPolVia: matched.pol !== polU ? matched.pol : null, linkedPodVia: matched.pod !== podU ? matched.pod : null });
     }
     // Customer-specific space first; Array.prototype.sort is stable, so each group keeps the
@@ -492,16 +686,115 @@ module.exports = function allocationsRoutes(app, ctx) {
     ok(res, { exact, linked });
   });
 
+  // ─── The form's contract search and its finder (TKT-PH7H6Y, answers 1, 2 and 10) ─────────────────────────────────────────
+  // GET /api/allocations/contracts — one endpoint for both:
+  //   q        the type-ahead: every word in the contract number or reference (answer 1), nothing else
+  //   carriers comma-separated carrier codes (the carrier typed first narrows the search; the finder's carrier chips)
+  //   pol, pod the finder's ports: a line whose POL / pick-up place (POD / delivery place) is the port or a linked one
+  //            (Rotterdam finds Amsterdam); a contract with no routing lines fits any port
+  //   account  the finder's customer: contracts named for that account first, open contracts too (the mockup's rule)
+  //   validOn  valid on that date; drafts=1 includes Draft contracts (the type-ahead and the finder leave them out)
+  //   include  a contract id always listed (the configuration being edited)
+  // Each contract comes with its legs and routings (the browser builds its lines, spaceConfigRules.contractLines), the
+  // routing ids that fit the ports (`fits`), and the space configurations already on it (the form's timeline, the finder's
+  // "Space on it"). Local and contract_source=remote alike.
+  async function contractsFor({ statuses, carriers }) {
+    if (await isRemoteContractSource()) {
+      const out = [];
+      for (const status of statuses) {
+        for (let offset = 0; offset < 5000; offset += 200) {
+          const qs = new URLSearchParams({ status, limit: "200", offset: String(offset), ...(carriers.length === 1 ? { carrier: carriers[0] } : {}) });
+          const page = await callContractService("GET", `/internal/contracts?${qs}`);
+          out.push(...(page.results || []));
+          if (!page.results || page.results.length < 200) break;
+        }
+      }
+      return out;
+    }
+    const params = [...statuses], clauses = [`status IN (${statuses.map((_, i) => `$${i + 1}`).join(",")})`];
+    if (carriers.length) clauses.push(`carrier_code IN (${carriers.map((c, i) => { params.push(c); return `$${statuses.length + i + 1}`; }).join(",")})`);
+    const rows = await query(`SELECT * FROM contracts WHERE ${clauses.join(" AND ")} ORDER BY carrier_code, contract_number`, params);
+    return ctx.hydrateContractRows ? ctx.hydrateContractRows(rows) : rows;
+  }
+  // A contract's lines as the finder matches them: each routing's sea POL/POD and its pick-up / delivery places.
+  const finderLines = c => (c.routings || []).map(r => {
+    const own = (c.legs || []).filter(l => (l.routingId || "") === r.id).sort((x, y) => (x.legOrder ?? 0) - (y.legOrder ?? 0));
+    const sea = own.filter(l => l.legType !== "Pick-up" && l.legType !== "Delivery");
+    const places = (leg, side) => String(leg?.[`${side}HaulageLocations`] || "").split(/[\s,]+/).map(up).filter(Boolean);
+    return { id: r.id, pol: up(sea[0]?.pol), pod: up(sea[sea.length - 1]?.pod),
+      pku: places(own.find(l => l.legType === "Pick-up"), "pol"), del: places(own.find(l => l.legType === "Delivery"), "pod") };
+  });
+  app.get("/api/allocations/contracts", async (req, res) => {
+    const q = String(req.query.q || "").trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+    const carriers = String(req.query.carriers || "").split(",").map(up).filter(Boolean);
+    const pol = up(req.query.pol), pod = up(req.query.pod), account = String(req.query.account || "").trim();
+    const validOn = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.validOn || "")) ? req.query.validOn : "";
+    const include = String(req.query.include || "");
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 500);
+    const statuses = req.query.drafts === "1" ? ["Active", "Draft"] : ["Active"];
+    let all;
+    try { all = await contractsFor({ statuses, carriers }); }
+    catch (e) { return err(res, "The Contract Management Service can't be reached — try again", e.status || 502); }
+    if (include && !all.some(c => c.id === include)) {
+      const extra = await loadContract(include);
+      if (extra && !extra.unreachable) {
+        const [hydrated] = (await isRemoteContractSource()) ? [await callContractService("GET", `/internal/contracts/${include}`).catch(() => null)]
+          : (ctx.hydrateContractRows ? await ctx.hydrateContractRows(await query("SELECT * FROM contracts WHERE id=$1", [include])) : []);
+        if (hydrated) all.push(hydrated);
+      }
+    }
+    const polAll = pol ? [pol, ...(await linkedPortCodes(pol))] : [], podAll = pod ? [pod, ...(await linkedPortCodes(pod))] : [];
+    const hit = (want, main, extra) => !want.length || want.includes(main) || extra.some(p => want.includes(p));
+    const today = new Date().toISOString().slice(0, 10);
+    const validAt = (c, d) => !c.validFrom || !c.validTo || (c.validFrom <= d && c.validTo >= d);
+    const accounts = [...new Set(all.map(c => c.namedAccount).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const carrierCodes = [...new Set(all.map(c => c.carrierCode).filter(Boolean))].sort();
+    let found = all.filter(c => c.id === include || (
+      (!carriers.length || carriers.includes(up(c.carrierCode)))
+      && (!validOn || validAt(c, validOn))
+      && words.every(w => `${c.contractNumber || ""} ${c.contractRef || ""}`.toLowerCase().includes(w))
+      && (!account || !c.namedAccount || c.namedAccount === account)))
+      .map(c => {
+        const lines = finderLines(c);
+        const fits = lines.filter(l => hit(polAll, l.pol, l.pku) && hit(podAll, l.pod, l.del)).map(l => l.id);
+        return { c, lines, fits };
+      })
+      .filter(({ c, lines, fits }) => c.id === include || !lines.length || fits.length || (!pol && !pod));
+    found.sort((x, y) => ((account && y.c.namedAccount === account) - (account && x.c.namedAccount === account))
+      || (validAt(y.c, today) - validAt(x.c, today)) || String(x.c.carrierCode).localeCompare(String(y.c.carrierCode))
+      || String(x.c.contractNumber).localeCompare(String(y.c.contractNumber)));
+    const total = found.length;
+    found = found.slice(0, limit);
+    // The space configurations already on these contracts.
+    const ids = found.map(f => f.c.id);
+    const configs = ids.length ? await query(`SELECT * FROM allocations WHERE contract_id IN (${ids.map((_, i) => `$${i + 1}`).join(",")}) ORDER BY effective_date`, ids) : [];
+    const lineMap = await routingIdsByAllocation(configs.map(a => a.id)), plans = await plansByAllocation(configs.map(a => a.id));
+    const byContract = new Map();
+    for (const a of configs) {
+      const m = mapAllocation(a);
+      (byContract.get(a.contract_id) || byContract.set(a.contract_id, []).get(a.contract_id)).push({ id: m.id, effectiveDate: m.effectiveDate, endDate: m.endDate,
+        allocatedTEU: m.allocatedTEU, spaceBasis: m.spaceBasis, weekReading: m.weekReading, overbookMode: m.overbookMode, overbookValue: m.overbookValue,
+        loopCode: m.loopCode, customerId: m.customerId, customerName: m.customerName, commodityCode: m.commodityCode, pol: m.pol, pod: m.pod,
+        routingIds: lineMap.get(a.id) || [], ownRoutings: plans.get(a.id).ownRoutings });
+    }
+    ok(res, { results: found.map(({ c, fits }) => ({ ...c, fits, configs: byContract.get(c.id) || [] })), total, accounts, carriers: carrierCodes });
+  });
+
+  // The customer lookup's order (answer 6): the contract's named account and its group first. GET ?customerId= → { ids }.
+  app.get("/api/allocations/customer-group", async (req, res) => {
+    const id = String(req.query.customerId || "").trim();
+    if (!id) return ok(res, { ids: [] });
+    ok(res, { ids: ctx.resolveCustomerGroup ? await ctx.resolveCustomerGroup(id) : [id] });
+  });
+
   // One space configuration, with its consumption — the same row GET /api/allocations returns for it
   // (no per-user scope, as on that list). Registered after /match and /conflicts, so ":id" never
   // swallows those literal paths. The AI Assistant's get_allocation reads it (Epic TKT-IYOYA5).
   app.get("/api/allocations/:id", async (req, res) => {
     const [r] = await query("SELECT * FROM allocations WHERE id = $1", [req.params.id]);
     if (!r) return err(res, "Space configuration not found", 404);
-    const buckets = await loadTeuBuckets();
-    const routingIds = await routingIdsByAllocation([r.id]);
     const onDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? req.query.date : "";
-    const base = mapAllocation(r), entry = buckets.get(r.id);
-    ok(res, { ...withBuckets(base, entry, onDate), ...weeksOf(base, entry), routingIds: routingIds.get(r.id) || [] });
+    const [out] = await rowsFor([r], { onDate });
+    ok(res, out);
   });
 };

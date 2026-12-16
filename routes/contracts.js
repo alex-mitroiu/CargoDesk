@@ -160,6 +160,8 @@ module.exports = function contractsRoutes(app, ctx) {
     }
     return withContractArrays(rows.map(r => ({ ...mapContract(r), legs: legsMap[r.id] || [], rates: ratesMap[r.id] || [], routings: routingsMap[r.id] || [] })));
   }
+  // The space configuration form's contract search (routes/allocations.js, TKT-PH7H6Y) lists contracts in this same shape.
+  ctx.hydrateContractRows = hydrateContractRows;
 
   // contract_rates rows get a brand-new id on every save (saveRates always DELETEs and
   // re-INSERTs — see below), so there's no stable row identity to diff against across edits.
@@ -336,10 +338,11 @@ module.exports = function contractsRoutes(app, ctx) {
       await tx.query("DELETE FROM contract_rates WHERE contract_id=$1", [contractId]);
       for (let i = 0; i < resolved.length; i++) {
         const r = resolved[i];
-        await tx.query(`INSERT INTO contract_rates (id,contract_id,service_code,description,amount,currency,amount_usd,unit,container_type,sort_order,notes,valid_from,valid_to,routing_id)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        await tx.query(`INSERT INTO contract_rates (id,contract_id,service_code,description,amount,currency,amount_usd,unit,container_type,sort_order,notes,valid_from,valid_to,routing_id,applies_to)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
           [`RATE-${uid()}`, contractId, r.serviceCode||"", r.description||"", r.amount||0, r.currency||"USD", r.usd,
-           r.unit||"per_container", r.containerType||"", i, r.notes||"", r.validFrom||"", r.validTo||"", resolveRoutingId(r, routingIds, oldNameById, newIndexByName)]);
+           r.unit||"per_container", r.containerType||"", i, r.notes||"", r.validFrom||"", r.validTo||"", resolveRoutingId(r, routingIds, oldNameById, newIndexByName),
+           ["reefer", "dg"].includes(r.appliesTo) ? r.appliesTo : ""]);
       }
     });
   }
@@ -493,11 +496,28 @@ module.exports = function contractsRoutes(app, ctx) {
   // different transshipment hubs) surfaces each as its own comparable, independently-priced
   // candidate. A legacy contract with no named routings still produces at most one result,
   // identical to this endpoint's pre-routing behavior.
+  // The price for the shipment's own containers on each match (S10, lib/contract-price.js, §8.72): ?shipmentId= (its saved
+  // containers) or ?containers=40HC,40HC,20DC (the New Shipment form's). Without either, no price, as before.
+  const contractPrice = require("../lib/contract-price");
+  const withPrices = async (results, req) => {
+    const q = req.query;
+    let containers = [];
+    if (q.shipmentId) {
+      // Only a shipment the caller can see prices the matches.
+      const [row] = await query("SELECT * FROM shipments WHERE id=$1", [String(q.shipmentId)]);
+      const [seen] = row && ctx.applyShipmentAccessFilter ? await ctx.applyShipmentAccessFilter([ctx.mapShipment(row)], req.user, req) : [];
+      if (seen) containers = await query("SELECT size, type, is_dg, dg_class, dg_un_number, gross_weight_kg, volume_cbm, is_non_operating_reefer FROM containers WHERE shipment_id=$1", [row.id]);
+    } else if (q.containers) containers = contractPrice.containersFromParam(q.containers);
+    if (!containers.length || !Array.isArray(results)) return results;
+    const usd = ctx.usdConverter ? await ctx.usdConverter() : null;
+    const date = String(q.etd || q.crd || "").slice(0, 10);
+    return results.map(r => ({ ...r, price: contractPrice.priceFor({ rates: r.rates || [], containers, routingId: r.routingId || "", date, usd, isOceanFreight: ctx.isOceanFreight }) }));
+  };
   app.get("/api/contracts/match", async (req, res) => {
     if (await isRemote()) {
       const params = new URLSearchParams(req.query);
       params.set("linkedPorts", await linkedPortPairsJson());
-      try { return ok(res, await callContractService("GET", `/internal/contracts/match?${params.toString()}`)); }
+      try { return ok(res, await withPrices(await callContractService("GET", `/internal/contracts/match?${params.toString()}`), req)); }
       catch (e) { return err(res, e.message, e.status || 502); }
     }
     const { pol = "", pod = "", etd = "", crd = "", carrier = "",
@@ -578,7 +598,7 @@ module.exports = function contractsRoutes(app, ctx) {
       }
     }
 
-    ok(res, await withContractArrays(results));
+    ok(res, await withPrices(await withContractArrays(results), req));
   });
 
   app.get("/api/contracts", async (req, res) => {

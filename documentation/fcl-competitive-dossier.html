@@ -281,30 +281,31 @@
       <div><dt>Scope</dt><dd>Full Container Load, quote&rarr;invoice</dd></div>
       <div><dt>Benchmarked against</dt><dd>6 named platforms</dd></div>
       <div><dt>Method</dt><dd>Live codebase audit + vendor research</dd></div>
-      <div><dt>CargoDesk build</dt><dd>v0.91.10 + unreleased work on disk</dd></div>
-      <div><dt>Edition</dt><dd>21 Oct 2026 &middot; first 25 Sep 2026</dd></div>
+      <div><dt>CargoDesk build</dt><dd>v0.91.22 + unreleased work on disk</dd></div>
+      <div><dt>Edition</dt><dd>15 Dec 2026 &middot; before: 21 Oct, first 25 Sep 2026</dd></div>
     </dl>
   </header>
 
   <section class="block">
     <div class="head"><span class="tag">01</span><h2 class="h">Bottom line</h2></div>
     <p class="verdict-lede">
-      Four weeks on, the FCL workflow is no longer the story &mdash; the commercial layer is. CargoDesk now
-      buys space the way forwarders actually do: contract space steered in order, weekly allocations,
-      carrier spot offers and margin rules. It also runs a deeper finance stack and speaks DCSA on every
-      carrier message. The deciding gap has not moved: <strong>no carrier is on the other end of the wire</strong>.
+      Eight weeks on, CargoDesk speaks DCSA end to end: the booking, Shipping Instructions, VGM, the carrier's
+      B/L, container events, vessel times, arrival notices and port calls, each checked against the published specs
+      and played by a built-in carrier. The booking core was audited against other systems and against DCSA's own
+      state diagram, and its gaps were closed. The deciding gap has not moved: <strong>no carrier is on the other end of the wire</strong>.
     </p>
     <div class="findings">
       <div class="finding lead">
         <div class="fnum">1</div>
         <div class="fbody">
-          <h3>Still zero live carriers &mdash; and now it's the one thing missing</h3>
-          <p>The Booking, Track &amp; Trace and Schedules adapters were rebuilt against DCSA's published
-            specs, and every message is checked against them. A built-in DCSA carrier stands in for any
-            carrier without an integration. The database on disk holds zero carrier integrations, so
-            every booking and spot offer today comes from that demo carrier.</p>
-          <p class="why">One carrier sandbox (Hapag-Lloyd's is public self-service) would prove three
-            built capabilities at once: booking, events and schedules.</p>
+          <h3>Still zero live carriers &mdash; and now everything else waits on one</h3>
+          <p>Every DCSA API a forwarder uses is built and checked against DCSA's specs, and a connector hub translates the
+            booking into a carrier's own API where it has no DCSA one (CMA CGM is the first). Built-in carriers stand in: a
+            DCSA carrier and a demo CMA CGM. A copy of the database checked on 15 Dec holds zero carrier integrations, so
+            every booking still goes to a demo carrier.</p>
+          <p class="why">One carrier sandbox (Hapag-Lloyd's is public self-service) would now prove up to eight built
+            capabilities at once: booking, Shipping Instructions, VGM, the Master B/L, events, vessel times, arrival notices
+            and port calls, as far as the carrier offers them.</p>
         </div>
       </div>
       <div class="finding">
@@ -314,24 +315,68 @@
           <p>Allocation steering covers what Descartes markets as Allocation Management and CargoWise as
             Ocean Carrier Contracts and Allocations: weekly space, Where to book, out-of-order reasons and
             a steering rate. Spot offers with margin rules cover what their rate-management modules do,
-            except the live carrier spot feed.</p>
+            except the live carrier spot feed. Space holds now expire when a booking request doesn't go out in time.
+            On disk, not yet released: a contract-first space configuration with an ISO-week planner and overbooking,
+            and Where to book priced for the shipment's own containers.</p>
         </div>
       </div>
       <div class="finding">
         <div class="fnum">3</div>
         <div class="fbody">
           <h3>Visibility is still vessel-level in practice</h3>
-          <p>The pipe for container events now exists: DCSA Track &amp; Trace ingestion feeds container events
-            and milestones. But nothing flows through it, because no live carrier is connected and the demo
-            carrier doesn't send events. Gate in/out and discharge are still typed by hand, which is still
-            the gap project44 and FourKites charge a premium to close.</p>
+          <p>The pipe for container events is complete: DCSA Track &amp; Trace 3.0 is pulled and pushed onto container
+            events, leg times and milestones, and Port Call and Arrival Notice move the ETA. The demo carrier now sends
+            events through it. No live carrier does, so gate in/out and discharge are still typed by hand on real
+            shipments, which is still the gap project44 and FourKites charge a premium to close.</p>
         </div>
       </div>
     </div>
   </section>
 
   <section class="block">
-    <div class="head"><span class="tag">02</span><h2 class="h">Since September</h2></div>
+    <div class="head"><span class="tag">02</span><h2 class="h">Since October</h2></div>
+    <p class="intro">Twelve releases, v0.91.11 &ldquo;Helmsman&rdquo; (21 Oct, the work on disk at the last edition) to v0.91.22
+      &ldquo;Tariff&rdquo; (11 Dec), plus the space configuration rework on disk, unreleased. One rating moved on new work, the
+      House B/L; the other rows got deeper.</p>
+    <div class="delta-wrap">
+      <table class="delta">
+        <thead><tr><th>Capability</th><th>21 Oct</th><th>15 Dec</th><th>What changed</th></tr></thead>
+        <tbody>
+          <tr><td class="area">Carrier booking workflow</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">Checked field by field against Booking 2.0.4 (24 Nov) and against every use case of DCSA's state diagram (1 Dec): five bugs and five lost carrier messages fixed, among them a high-cube reefer sent without its temperature, the wrong ports with a pick-up leg, and a roll on a confirmed booking. A booking can now be split and put back, copied, and its parties e-mailed when the carrier answers. A failed carrier call shows a cause code and a reference.</td></tr>
+          <tr><td class="area">Shipping Instructions</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">DCSA Shipping Instructions 3.0 to the carrier, then the carrier's Master B/L: its draft compared with what was sent, approval, amendments, and its custody as it reaches you (originals, PDF, eBL). No longer simulated.</td></tr>
+          <tr><td class="area">VGM</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">DCSA VGM 1.0, one declaration per container, sent to the carrier. No longer simulated.</td></tr>
+          <tr><td class="area">House B/L lifecycle</td><td class="grade"><span class="pill pill-partial">Partial</span></td><td class="grade"><span class="pill pill-full">Full</span> <span class="pill pill-new">Moved</span></td>
+            <td class="what">Issue rules and a numbering series, terms per legal entity and language, and the House B/L as a DCSA eBL 3.0: issued and surrendered through an eBL platform, signed. Only the built-in platform exists; a real one needs a membership.</td></tr>
+          <tr><td class="area">Real-time visibility</td><td class="grade"><span class="pill pill-partial">Partial</span></td><td class="grade"><span class="pill pill-partial">Partial</span></td>
+            <td class="what">Track &amp; Trace 3.0 pulled and pushed, Port Call berth times and Arrival Notices. The demo carrier now sends events; no live carrier does.</td></tr>
+          <tr><td class="area">Schedules &amp; routing</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">The route's rules on every save (leg order, dates, legs that meet). Vessel times checked against the carrier's Operational Vessel Schedules 3.0. Contract lines price the carrier's pick-up and delivery by place, kind and mode.</td></tr>
+          <tr><td class="area">Quote &rarr; booking</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">Conversion asks only for what the quote lacks and runs the shipment's own rules.</td></tr>
+          <tr><td class="area">Freight Audit &amp; Payment</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">Every charge is a name from one Charge Codes list, carriers' codes as aliases; a line off the list can't be posted, invoiced or exported.</td></tr>
+          <tr><td class="area">Invoicing</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">Payment terms per DCSA charge category, with the responsible and billing office for each.</td></tr>
+          <tr><td class="area">Live carrier network</td><td class="grade"><span class="pill pill-none">None</span></td><td class="grade"><span class="pill pill-none">None</span></td>
+            <td class="what">Zero carrier integrations (a copy of the database checked on 15 Dec). A CMA CGM connector translates the DCSA booking into CMA's own API and waits for CMA access; OAuth2 and API-key sign-in are built.</td></tr>
+          <tr><td class="area">Carrier allocations &amp; steering</td><td class="grade"><span class="pill pill-full">Full</span></td><td class="grade"><span class="pill pill-full">Full</span></td>
+            <td class="what">Space holds expire when a booking request doesn't go out in time. On disk, unreleased: a contract-first space configuration with an ISO-week planner and overbooking, Where to book priced for the shipment's own containers, and reason codes for booking against or without the steering.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="also">Also built, outside the matrix:
+      <ul style="margin:6px 0 0;padding-left:18px">
+        <li>carrier offices per place: who takes the booking, handles the import and bills, per carrier (v0.91.16);</li>
+        <li>haulage stops on pick-ups and deliveries, with terminals and depots in Master Data (v0.91.16);</li>
+        <li>the shipment's rules checked on every path that saves it, and again when it is opened (v0.91.20&ndash;v0.91.22);</li>
+        <li>a shipment exported as one file for QA and imported into a test system (v0.91.14);</li>
+        <li>reference data loaded by the server on its first start, with no setup step (v0.91.17).</li>
+      </ul></div>
+    <details class="ev" style="margin-top:18px"><summary>Between the first two editions, 25 Sep &rarr; 21 Oct</summary>
+      <div class="ev-body">
     <p class="intro">Three releases &mdash; v0.91.8 &ldquo;Bastion&rdquo;, v0.91.9 &ldquo;Reckoning&rdquo;, v0.91.10
       &ldquo;Plimsoll&rdquo; &mdash; plus unreleased work on disk. No existing rating moved on new work, but most
       rows got deeper. One rating was corrected and two capability areas are new.</p>
@@ -371,15 +416,17 @@
         <li>correct time zones for all 14,270 locations;</li>
         <li>Completed and Cancelled shipments locked, with cancellation gated on the carrier booking and filings.</li>
       </ul></div>
+      </div>
+    </details>
   </section>
 
   <section class="block">
     <div class="head"><span class="tag">03</span><h2 class="h">Capability matrix</h2></div>
     <p class="intro">
       Seventeen capability areas across the full FCL lifecycle: September's fifteen, and two built since.
-      CargoDesk's column was re-checked against the code on disk on 21 October (not documentation, not
-      memory). The vendors' columns come from their own product materials; September's were carried over
-      and the two new rows were researched now.
+      CargoDesk's column was re-checked against the code on disk on 15 December (not documentation, not
+      memory). The vendors' columns come from their own product materials, researched on 25 September and
+      21 October and carried over to this edition.
       Scroll sideways for the rest of the field &mdash; CargoDesk's own column stays pinned.
     </p>
     <div class="legend">
@@ -405,7 +452,7 @@
         <tbody>
           <tr>
             <td class="cap-col">Quote &rarr; booking conversion</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Spot offers and margin rules carry into the shipment</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Spot offers and margin rules carry into the shipment; conversion asks for what the quote lacks</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td title="Customs/compliance-centric, less forwarder-quoting focus"><span class="pill pill-partial">Partial</span></td>
@@ -415,7 +462,7 @@
           </tr>
           <tr>
             <td class="cap-col">Carrier booking workflow + BC01/BR01 docs</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">DCSA Booking 2.0 to the published spec; only the carrier confirms; escalations and Requested vs Carrier &mdash; live-carrier status is its own row below</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">DCSA Booking 2.0.4 checked against its state diagram; split, copy, parties e-mailed; only the carrier confirms &mdash; live-carrier status is its own row below</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td title="Via INTTRA, 60+ carriers"><span class="pill pill-full">Full</span></td>
             <td title="Via GLN"><span class="pill pill-full">Full</span></td>
@@ -425,7 +472,7 @@
           </tr>
           <tr>
             <td class="cap-col">Schedules &amp; routing</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Main vessel marked; DCSA Commercial Schedules coded to spec, unverified vs. a real sandbox</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Main vessel marked; route rules on every save; OVS 3.0 vessel times; unverified vs. a real carrier</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td title="Via INTTRA"><span class="pill pill-full">Full</span></td>
             <td title="Via GLN"><span class="pill pill-full">Full</span></td>
@@ -435,7 +482,7 @@
           </tr>
           <tr>
             <td class="cap-col">VGM &mdash; SOLAS Method 1/2</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Simulated; DCSA VGM 1.0 planned</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">DCSA VGM 1.0 per container, answered by the demo carrier</span></td>
             <td title="Live EDI (VERMAS)"><span class="pill pill-full">Full</span></td>
             <td title="Document generation"><span class="pill pill-full">Full</span></td>
             <td title="Claims largest number of ocean carriers"><span class="pill pill-full">Full</span></td>
@@ -445,7 +492,7 @@
           </tr>
           <tr>
             <td class="cap-col">Shipping Instructions</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Simulated, no live carrier EDI; DCSA SI 3.0 planned</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">DCSA SI 3.0, then the carrier's Master B/L draft, approval and amendments</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td title="Via INTTRA"><span class="pill pill-full">Full</span></td>
             <td><span class="pill pill-full">Full</span></td>
@@ -475,7 +522,7 @@
           </tr>
           <tr>
             <td class="cap-col">House B/L lifecycle</td>
-            <td class="cd-col"><span class="pill pill-partial">Partial</span><span class="cell-note">Status tracking full (Issued/Surrendered/Released); no eB/L transfer yet (DCSA eBL planned)</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Issue rules, terms per legal entity; DCSA eBL 3.0 issued and surrendered via the built-in platform &mdash; no real platform yet</span></td>
             <td title="Incl. live eB/L, DCSA/FIATA/BIMCO-aligned"><span class="pill pill-full">Full</span></td>
             <td title="Status only, no eB/L found"><span class="pill pill-partial">Partial</span></td>
             <td><span class="pill pill-partial">Partial</span></td>
@@ -485,7 +532,7 @@
           </tr>
           <tr>
             <td class="cap-col">Real-time container/vessel visibility</td>
-            <td class="cd-col"><span class="pill pill-partial">Partial</span><span class="cell-note">Live AIS for vessels; DCSA Track &amp; Trace ingestion built, but no carrier sends events yet</span></td>
+            <td class="cd-col"><span class="pill pill-partial">Partial</span><span class="cell-note">Live AIS for vessels; Track &amp; Trace 3.0, Port Call and Arrival Notice built &mdash; only the demo carrier sends events</span></td>
             <td title="Carrier EDI-fed tracking"><span class="pill pill-full">Full</span></td>
             <td><span class="pill pill-partial">Partial</span></td>
             <td><span class="pill pill-partial">Partial</span></td>
@@ -495,7 +542,7 @@
           </tr>
           <tr>
             <td class="cap-col">Freight Audit &amp; Payment</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Accrued-line and spot-offer matching, DET&ne;DEM pre-audit, tolerance, exception queue</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Accrued-line and spot-offer matching, DET&ne;DEM pre-audit, tolerance, exception queue; charges from one list</span></td>
             <td title="AI three-way match"><span class="pill pill-full">Full</span></td>
             <td title="D&D rate/cost tools; audit depth undocumented"><span class="pill pill-partial">Partial</span></td>
             <td><span class="pill pill-partial">Partial</span></td>
@@ -505,7 +552,7 @@
           </tr>
           <tr>
             <td class="cap-col">Invoicing (FR01) + credit notes (CN01)</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">VAT per charge line incl. reverse charge; consolidated statements</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">VAT per charge line incl. reverse charge; consolidated statements; payment terms per charge category</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td><span class="pill pill-full">Full</span></td>
             <td><span class="pill pill-partial">Partial</span></td>
@@ -545,7 +592,7 @@
           </tr>
           <tr>
             <td class="cap-col">Carrier allocations &amp; steering</td>
-            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Weekly or period space per contract line, Where to book waterfall, out-of-order reasons, steering rate</span></td>
+            <td class="cd-col"><span class="pill pill-full">Full</span><span class="cell-note">Weekly or period space per contract line, Where to book waterfall, out-of-order reasons, steering rate, expiring holds</span></td>
             <td title="&ldquo;Ocean Carrier Contracts and Allocations&rdquo; module"><span class="pill pill-full">Full</span></td>
             <td title="Freight Allocation and Incentive Management extension for Catapult QMS (2021); no current product page found"><span class="pill pill-partial">Partial</span></td>
             <td title="Allocation Management: steer bookings onto carrier agreements, confirm carriers meet commitments"><span class="pill pill-full">Full</span></td>
@@ -555,7 +602,7 @@
           </tr>
           <tr>
             <td class="cap-col">Live carrier network breadth</td>
-            <td class="cd-col"><span class="pill pill-none">None</span><span class="cell-note">0 carrier integrations on disk; every booking goes to the built-in DCSA demo carrier</span></td>
+            <td class="cd-col"><span class="pill pill-none">None</span><span class="cell-note">0 carrier integrations (15 Dec); a CMA CGM connector waits for access; every booking goes to a demo carrier</span></td>
             <td title="&ldquo;24 of 25 top forwarders&rdquo; (self-reported)"><span class="pill pill-full">Full</span></td>
             <td title="60+ via INTTRA"><span class="pill pill-full">Full</span></td>
             <td title="GLN: 24B messages/yr"><span class="pill pill-full">Full</span></td>
@@ -612,22 +659,23 @@
       </div>
       <div class="strength">
         <h4>Standards discipline on every carrier message</h4>
-        <p>Every DCSA message sent or received is validated against DCSA's own published specs, kept in the repo. The built-in DCSA carrier answers the way a real one would, so connecting a carrier will mostly be configuration, not rework.</p>
+        <p>Every DCSA message sent or received &mdash; booking, Shipping Instructions, VGM, events, vessel schedules, arrival notices, port calls and the eBL &mdash; is validated against DCSA's own published specs, kept in the repo. Built-in carriers answer the way real ones would, and the booking core was checked against every use case of DCSA's state diagram, so connecting a carrier will mostly be configuration, not rework.</p>
       </div>
     </div>
   </section>
 
   <section class="block">
     <div class="head"><span class="tag">05</span><h2 class="h">The real gaps, classified</h2></div>
-    <p class="intro">Split the way the last competitive pass split its findings: work that's genuinely engineering, and work that no amount of engineering closes alone. One buildable gap closed since September: DCSA Track &amp; Trace ingestion was built on 9 October.</p>
+    <p class="intro">Split the way the last competitive pass split its findings: work that's genuinely engineering, and work that no amount of engineering closes alone. One buildable gap closed between September and October: DCSA Track &amp; Trace ingestion, built on 9 October. Since then a second one closed: DCSA everywhere, every phase, released on 29 October (v0.91.12).</p>
     <div class="gap-groups">
       <div class="gap-group buildable">
         <div class="gap-group-head"><h3>Buildable</h3></div>
         <div class="sub">Real engineering effort, bounded and scoped</div>
         <ul class="gap-list">
-          <li><strong>Connect and validate one real carrier sandbox</strong>Booking, Track &amp; Trace and Schedules are all coded to DCSA's specs and waiting. Hapag-Lloyd's sandbox is public self-service, so this is mostly a signup step, with a modest tail to fix real-spec deviations.</li>
+          <li><strong>Connect and validate one real carrier sandbox</strong>Booking, Shipping Instructions, VGM, events, vessel schedules, arrival notices and port calls are all coded to DCSA's specs and waiting. Hapag-Lloyd's sandbox is public self-service, so this is mostly a signup step, with a modest tail to fix real-spec deviations. CMA CGM's own API has a connector waiting for access.</li>
           <li><strong>Live carrier spot APIs</strong>The spot-rates adapter shape exists and the demo carrier fills it. Hapag-Lloyd Quick Quotes and the Maersk Offers API need access; Maersk's is approval-gated.</li>
-          <li><strong>DCSA everywhere, phases 2&ndash;9</strong>Covers Shipping Instructions and transport documents (eBL 3.0), VGM 1.0, Track &amp; Trace 3.0, operational vessel schedules, Arrival Notice and Port Call. Planned phase by phase, with the demo carrier playing each one so the flows can be tested before a carrier connects.</li>
+          <li><strong>A retry queue for carrier calls</strong>A failed or timed-out call now shows its cause and a reference, but is sent again by hand. The queue waits for three answers on its mockup.</li>
+          <li><strong>Combining bookings, and a carrier's own split</strong>A booking can be split and put back; combining two, and receiving a split the carrier makes, aren't built.</li>
           <li><strong>Freight Audit matching-engine breadth</strong>More charge codes and D&amp;D edge cases &mdash; incremental extension of an engine that already works.</li>
           <li><strong>Direct AES/EEI government EDI transmission</strong>A defined, documented API (AESDirect/ACE). Needs filer credentials from the business, then a bounded build following the DCSA adapter's own pattern.</li>
         </ul>
@@ -647,7 +695,7 @@
 
   <section class="block">
     <div class="head"><span class="tag">06</span><h2 class="h">Detailed evidence</h2></div>
-    <p class="intro">Full citations behind every matrix row &mdash; collapsed by default, open any that need checking. Entries marked <em>Updated</em> or <em>New</em> were checked on disk on 21 October. The others keep September's file and line references (v0.91.7), which may have shifted since.</p>
+    <p class="intro">Full citations behind every matrix row &mdash; collapsed by default, open any that need checking. Entries marked <em>Updated 15 Dec</em> were checked on disk on 15 December, those marked <em>Updated 21 Oct</em> or <em>New</em> on 21 October. The others keep September's file and line references (v0.91.7), which may have shifted since.</p>
     <div class="evidence-list">
 
       <details class="ev"><summary>Quote &rarr; booking conversion <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
@@ -663,28 +711,31 @@
             <li><strong>Confirmation:</strong> manual confirmation and eAdapter were retired on 11 Oct. Only the carrier's DCSA confirmation confirms a booking (<code>applyCarrierState</code>, <code>routes/edi.js</code>).</li>
             <li><strong>Escalations:</strong> a rejected, changed or unanswered booking can be escalated, with the Lane Steering order offered as alternatives. A no-answer switch moves it on by itself (<code>lib/booking-escalations.js</code>).</li>
             <li><strong>Requested vs Carrier:</strong> every confirmation is compared detail by detail with the request (<code>lib/carrier-confirmation.js</code>).</li>
-            <li><strong>Tests:</strong> <code>dcsa-lifecycle</code>, <code>booking-escalations</code> and <code>main-vessel-carrier-changes</code>, among 107 backend files passing on 21 Oct.</li>
+            <li><strong>Updated 15 Dec &mdash; the gap review</strong> (24 Nov): every field sent was compared with Booking 2.0.4, and five bugs and five lost carrier messages were fixed (<code>lib/dangerous-goods.js</code>, <code>lib/sea-route.js</code>, <code>applyCarrierState</code>). Every use case of DCSA's state transition diagram was checked on 1 Dec (<code>tests/dcsa-booking-states.test.js</code>).</li>
+            <li><strong>Updated 15 Dec &mdash; around the booking:</strong> split and put back (<code>lib/shipment-split.js</code>), copy (<code>lib/shipment-copy.js</code>), e-mails when the carrier answers, with the Booking Confirmation attached (<code>lib/booking-notices.js</code>), carrier connection errors with a cause code and a reference (<code>lib/carrier-connections.js</code>), and a connector hub for carriers with their own API (<code>lib/carrier-integrations/cmacgm/</code>).</li>
+            <li><strong>Tests:</strong> <code>dcsa-lifecycle</code>, <code>dcsa-booking-states</code>, <code>carrier-booking-fixes</code>, <code>booking-escalations</code> and <code>cmacgm-connector</code>, among 166 backend files passing on the CI replica on 13 Dec.</li>
           </ul></div>
       </details>
 
       <details class="ev"><summary>Schedules &amp; routing <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
-        <div class="ev-body"><p><em>Updated 21 Oct.</em> The internal schedule catalog and mock fallback are unchanged (<code>routes/system.js</code>). Every sailing now names its main vessel, the leg with the longest transit, and marks its feeders. The shipment's vessel follows the main vessel (<code>lib/mainLeg.js</code>). The DCSA Commercial Schedules search was rebuilt to the spec (<code>searchSchedules</code> in <code>dcsa-bkg-v2.js</code>) but has not run against a real carrier.</p></div>
+        <div class="ev-body"><p><em>Updated 21 Oct.</em> The internal schedule catalog and mock fallback are unchanged (<code>routes/system.js</code>). Every sailing now names its main vessel, the leg with the longest transit, and marks its feeders. The shipment's vessel follows the main vessel (<code>lib/mainLeg.js</code>). The DCSA Commercial Schedules search was rebuilt to the spec (<code>searchSchedules</code> in <code>dcsa-bkg-v2.js</code>) but has not run against a real carrier.</p>
+          <p><em>Updated 15 Dec:</em> the route's rules run on every save (<code>lib/route-rules.js</code>), and &ldquo;Check vessel times&rdquo; reads the carrier's Operational Vessel Schedules 3.0 (<code>lib/carrier-integrations/dcsa-ovs-v3.js</code>).</p></div>
       </details>
 
       <details class="ev"><summary>VGM &mdash; SOLAS Method 1/2 <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
-        <div class="ev-body"><p>Pending&rarr;Submitted is blocked without a declared Method 1 (Weighing) or Method 2 (Calculated) (<code>routes/shipments.js:1009-1021</code>; UI at <code>src/pages/shipments/VgmServicePage.jsx:45-46,82-83</code>) &rarr;Accepted/Rejected via a dedicated simulator (<code>:1132-1168</code>), with a <code>vgm_declaration</code> EDI message logged on submit (<code>:1111-1122</code>, explicitly simulated) and automatic milestone completion once every container is Submitted (<code>:1123-1126</code>). <em>Updated 21 Oct:</em> still simulated; DCSA VGM 1.0 is a later phase of the DCSA-everywhere plan.</p></div>
+        <div class="ev-body"><p>Pending&rarr;Submitted is blocked without a declared Method 1 (Weighing) or Method 2 (Calculated) (<code>routes/shipments.js:1009-1021</code>; UI at <code>src/pages/shipments/VgmServicePage.jsx:45-46,82-83</code>) &rarr;Accepted/Rejected via a dedicated simulator (<code>:1132-1168</code>), with a <code>vgm_declaration</code> EDI message logged on submit (<code>:1111-1122</code>, explicitly simulated) and automatic milestone completion once every container is Submitted (<code>:1123-1126</code>). <em>Updated 15 Dec:</em> the declaration now goes to the carrier as DCSA VGM 1.0, one per container (<code>lib/carrier-integrations/dcsa-vgm-v1.js</code>), and the demo carrier answers it. The line references above are September's.</p></div>
       </details>
 
-      <details class="ev"><summary>Shipping Instructions <span class="ev-rating"><span class="pill pill-full">Full, simulated</span></span></summary>
-        <div class="ev-body"><p><code>routes/shipping-instructions.js</code> implements an independent Draft&rarr;Submitted&rarr;Confirmed/Rejected machine (mirrors customs-filing's shape, <code>:1-9</code>), gated on shipper/consignee/container completeness (<code>:62-65</code>), auto-completing the <code>si_submitted</code> milestone (<code>:81</code>), with reset-and-resubmit after rejection (<code>:116-127</code>). Explicitly disclosed as simulated, no live carrier EDI (<code>:8</code>). <em>Updated 21 Oct:</em> unchanged; DCSA Shipping Instructions and transport documents (eBL 3.0) are planned.</p></div>
+      <details class="ev"><summary>Shipping Instructions <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
+        <div class="ev-body"><p><code>routes/shipping-instructions.js</code> implements an independent Draft&rarr;Submitted&rarr;Confirmed/Rejected machine (mirrors customs-filing's shape, <code>:1-9</code>), gated on shipper/consignee/container completeness (<code>:62-65</code>), auto-completing the <code>si_submitted</code> milestone (<code>:81</code>), with reset-and-resubmit after rejection (<code>:116-127</code>). Explicitly disclosed as simulated, no live carrier EDI (<code>:8</code>). <em>Updated 15 Dec:</em> the instructions now go to the carrier as DCSA Shipping Instructions 3.0 (<code>lib/carrier-integrations/dcsa-ebl-v3.js</code>). The carrier's Master B/L follows: its draft compared with what was sent, approval, amendments and custody (<code>routes/master-bl.js</code>). The line references above are September's.</p></div>
       </details>
 
       <details class="ev"><summary>AES/EEI &amp; ISF/AMS filing <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
         <div class="ev-body"><p><code>routes/customs-filing.js</code> supports both AES/EEI (export) and ISF/AMS (import) as independent filing types per shipment (<code>UNIQUE(shipment_id, filing_type)</code>, <code>:1-12</code>), each with its own Draft&rarr;Filed&rarr;Accepted/Rejected cycle, required-broker-role gate (<code>:117-119</code>), priced-cargo gate, and USPPI/Ultimate-Consignee validation (<code>:126-130</code>). Export-control fields (Schedule B, ECCN, license type/value) come from <code>container_packages</code> (<code>:39-53</code>) and are snapshotted at filing time. A live staleness check recomputes whether the snapshot still matches the shipment's current carrier/vessel/voyage/cargo (<code>:56-70</code>). ISF/AMS is confirmed present as filing type <code>ISF_AMS</code> &mdash; easy to miss on a bare name search. Simulated only, no live AESDirect/ACE transmission (<code>:11-12</code>).</p></div>
       </details>
 
-      <details class="ev"><summary>House B/L lifecycle <span class="ev-rating"><span class="pill pill-partial">Partial</span></span></summary>
-        <div class="ev-body"><p>BL01 auto-completes the <code>bl_issued</code> milestone (<code>routes/shipment-ops.js:1263</code>; regression-tested in <code>tests/house-bl-lifecycle.test.js:118-140</code>, including that a manually-completed milestone is never overwritten). Mark Surrendered / Mark Released are idempotent and logged as entity events (<code>tests/house-bl-lifecycle.test.js:142-162</code>). A <code>bl_release_type</code> field distinguishes Original/Telex Release/Surrendered/Seaway Bill (<code>routes/shipments.js:77</code>). No electronic B/L transfer (Bolero/essDOCS/WaveBL-style) exists anywhere in the codebase.</p></div>
+      <details class="ev"><summary>House B/L lifecycle <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
+        <div class="ev-body"><p>BL01 auto-completes the <code>bl_issued</code> milestone (<code>routes/shipment-ops.js:1263</code>; regression-tested in <code>tests/house-bl-lifecycle.test.js:118-140</code>, including that a manually-completed milestone is never overwritten). Mark Surrendered / Mark Released are idempotent and logged as entity events (<code>tests/house-bl-lifecycle.test.js:142-162</code>). A <code>bl_release_type</code> field distinguishes Original/Telex Release/Surrendered/Seaway Bill (<code>routes/shipments.js:77</code>). </p><p><em>Updated 15 Dec:</em> the House B/L follows issue rules and a numbering series, carries terms per legal entity and language (<code>bl_terms</code>), and goes out as a DCSA eBL 3.0: issued and surrendered through an eBL platform, its documents signed (<code>lib/ebl.js</code>). The only platform is the built-in one (<code>lib/ebl-platform-simulator.js</code>); WAVE, CARX, Bolero and the others each need a membership. The paragraph above is September's.</p></div>
       </details>
 
       <details class="ev"><summary>Milestones &amp; real-time tracking <span class="ev-rating"><span class="pill pill-partial">Partial</span></span></summary>
@@ -692,12 +743,14 @@
           <ul>
             <li><strong>Vessels:</strong> departure and arrival are still confirmed live from AIS (<code>lib/ais-listener.js</code>).</li>
             <li><strong>New since September:</strong> DCSA Track &amp; Trace ingestion (<code>routes/carrier-tracking.js</code>, mapping in <code>lib/carrier-integrations/tnt-mapping.js</code>). It pulls a booking's equipment and transport events, on demand or in a periodic sweep. It records them through the same <code>recordContainerEvent</code> as a manual entry, so milestones complete the same way and a re-pull never duplicates.</li>
-            <li><strong>Why it's still Partial:</strong> ingestion needs an integration with the <code>tracking</code> capability, and none exists. The built-in DCSA carrier offers only booking and spot rates (<code>lib/dcsa-simulator/index.js</code>). In practice, container events are still entered by hand.</li>
+            <li><strong>Updated 15 Dec:</strong> Track &amp; Trace 3.0 is pulled and pushed, with corrections and retractions (<code>lib/track-trace.js</code>); Port Call berth times and Arrival Notices move the ETA (<code>lib/port-calls.js</code>, <code>lib/arrival-notices.js</code>). The demo carrier now reports events (<code>lib/dcsa-simulator/track-trace.js</code>).</li>
+            <li><strong>Why it's still Partial:</strong> only a live carrier's events count, and none is connected. On real shipments, container events are still entered by hand.</li>
           </ul></div>
       </details>
 
       <details class="ev"><summary>Freight Audit &amp; Payment <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
-        <div class="ev-body"><p><code>routes/carrier-invoices.js</code> reconciles a carrier's invoice line against an already-accrued cost line where one exists (<code>:128-143</code>) or the live contract rate otherwise (<code>:145-154</code>). Detention and Demurrage are distinct charge types with independent free-time windows and independent <code>container_events</code> anchor pairs (<code>:91-125</code>) &mdash; a previously-fixed bug is noted in the code where both used to share one window (<code>:96-98</code>). A configurable variance-tolerance percentage (<code>:170</code>) drives matched/variance classification; an exception queue surfaces worst-variance-first, capped at 200 rows (<code>:200-226</code>). Approving a line actualizes the matched cost line or creates a new one, and refuses to silently overwrite an already-posted line (<code>:401-417</code>). Full dispute capture and audit-event logging throughout. <em>Updated 21 Oct:</em> a spot offer's BUY lines are an expected source too (&ldquo;vs. spot offer&rdquo;, <code>routes/carrier-invoices.js</code>).</p></div>
+        <div class="ev-body"><p><code>routes/carrier-invoices.js</code> reconciles a carrier's invoice line against an already-accrued cost line where one exists (<code>:128-143</code>) or the live contract rate otherwise (<code>:145-154</code>). Detention and Demurrage are distinct charge types with independent free-time windows and independent <code>container_events</code> anchor pairs (<code>:91-125</code>) &mdash; a previously-fixed bug is noted in the code where both used to share one window (<code>:96-98</code>). A configurable variance-tolerance percentage (<code>:170</code>) drives matched/variance classification; an exception queue surfaces worst-variance-first, capped at 200 rows (<code>:200-226</code>). Approving a line actualizes the matched cost line or creates a new one, and refuses to silently overwrite an already-posted line (<code>:401-417</code>). Full dispute capture and audit-event logging throughout. <em>Updated 21 Oct:</em> a spot offer's BUY lines are an expected source too (&ldquo;vs. spot offer&rdquo;, <code>routes/carrier-invoices.js</code>).</p>
+          <p><em>Updated 15 Dec:</em> every charge is a name from one Charge Codes list, with the carriers' codes as aliases; an invoice line with an unknown code lands as Other and Freight Audit warns (<code>lib/charge-codes.js</code>).</p></div>
       </details>
 
       <details class="ev"><summary>Invoicing, credit notes &amp; multi-entity accounting <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
@@ -709,11 +762,13 @@
             <li>GL Export to a generic journal-entry file (<code>routes/gl-export.js</code>).</li>
             <li>FX revaluation, realised and unrealised (<code>routes/fx-revaluation.js</code>).</li>
             <li>Receivables counted at gross.</li>
+            <li><em>Updated 15 Dec:</em> payment terms per DCSA charge category, with the responsible and billing office for each (<code>lib/payment-terms.js</code>, <code>lib/office-split.js</code>).</li>
           </ul></div>
       </details>
 
       <details class="ev"><summary>Multi-carrier integration depth <span class="ev-rating"><span class="pill pill-full">Plumbing</span><span class="pill pill-none">0 live</span></span></summary>
-        <div class="ev-body"><p><em>Updated 21 Oct.</em> The registry, the spec-built DCSA adapter (booking, Track &amp; Trace, schedules) and the signed webhook receiver are real and tested (<code>lib/carrier-integrations/</code>, <code>routes/carrier-webhooks.js</code>, <code>tests/carrier-integrations.test.js</code>). <code>carrierIntegrationFor</code> falls back to the built-in DCSA carrier when no integration exists. Checked through the API on 21 Oct, the database on disk holds <strong>zero</strong> carrier integrations, so every booking goes to the demo carrier. The Hapag-Lloyd sandbox signup is still with the business.</p></div>
+        <div class="ev-body"><p><em>Updated 21 Oct.</em> The registry, the spec-built DCSA adapter (booking, Track &amp; Trace, schedules) and the signed webhook receiver are real and tested (<code>lib/carrier-integrations/</code>, <code>routes/carrier-webhooks.js</code>, <code>tests/carrier-integrations.test.js</code>). <code>carrierIntegrationFor</code> falls back to the built-in DCSA carrier when no integration exists. Checked through the API on 21 Oct, the database on disk holds <strong>zero</strong> carrier integrations, so every booking goes to the demo carrier. The Hapag-Lloyd sandbox signup is still with the business.</p>
+          <p><em>Updated 15 Dec:</em> a connector hub sends the canonical DCSA booking to a carrier with its own API through that carrier's connector. CMA CGM's is built (<code>lib/carrier-integrations/cmacgm/</code>), with a demo CMA CGM in Test Tools, and waits for CMA access. Sign-in by OAuth2 client credentials or an API key (<code>lib/carrier-integrations/auth.js</code>). A copy of the database checked on 15 Dec still holds zero carrier integrations.</p></div>
       </details>
 
       <details class="ev"><summary>Denied-party screening <span class="ev-rating"><span class="pill pill-full">Full</span></span></summary>
@@ -742,7 +797,9 @@
             <li><strong>The verdict:</strong> booking against the steering asks for a reason, and the server records the verdict on the shipment.</li>
             <li><strong>Reporting:</strong> Dashboard &rarr; Steering gives the steering rate by lane and carrier (<code>GET /api/reports/steering</code>).</li>
             <li><strong>Not built:</strong> MQC pace against elapsed time, and steering lines by region, country or port.</li>
-            <li><strong>Tests:</strong> <code>weekly-space</code> (30), <code>where-to-book</code> (23), <code>steering-verdict</code> (21), Cypress <code>where-to-book</code> (4).</li>
+            <li><strong>Updated 15 Dec, released:</strong> space holds expire when a booking request doesn't go out in time (<code>lib/space-holds.js</code>, v0.91.19).</li>
+            <li><strong>Updated 15 Dec, on disk:</strong> a contract-first space configuration with an ISO-week planner and overbooking (<code>lib/space-plan.js</code>). Where to book takes real space first, prices each option for the shipment's own containers (<code>lib/contract-price.js</code>) and asks a reason code for booking against or without the steering (<code>lib/steering-booking.js</code>).</li>
+            <li><strong>Tests:</strong> <code>weekly-space</code>, <code>where-to-book</code>, <code>where-to-book-phase2</code>, <code>space-config-contract-first</code>, <code>steering-verdict</code>; Cypress <code>where-to-book</code> and <code>where-to-book-dialog</code>.</li>
           </ul></div>
       </details>
 
@@ -756,7 +813,7 @@
 
   <section class="block">
     <div class="head"><span class="tag">07</span><h2 class="h">Sources</h2></div>
-    <p class="intro">Vendor claims below are drawn from each company's own marketing and help-center pages, plus one third-party comparison. Self-reported figures (like CargoWise's "99%+ of world's ocean freight electronically bookable") are marketing claims, not independently audited ones &mdash; treat them accordingly. The last eight sources were added on 21 October for the two new rows.</p>
+    <p class="intro">Vendor claims below are drawn from each company's own marketing and help-center pages, plus one third-party comparison. Self-reported figures (like CargoWise's "99%+ of world's ocean freight electronically bookable") are marketing claims, not independently audited ones &mdash; treat them accordingly. The last eight sources were added on 21 October for the two new rows. None was added on 15 December: the vendors' columns were carried over.</p>
     <ul class="sources">
       <li><a href="https://www.cargowise.com/solutions/cargowise-forwarding/ocean/">CargoWise &mdash; Ocean Forwarding</a></li>
       <li><a href="https://www.cargowise.com/solutions/electronic-bills-of-lading/">CargoWise &mdash; Electronic Bills of Lading</a></li>
@@ -793,19 +850,18 @@
   </section>
 
   <section class="block closer">
-    <p>This is analysis only. CargoDesk's ratings were re-checked against the code on disk on 21 October
-      2026 (v0.91.10 plus unreleased work), and every finding traces to a file, a test or a named, dated
-      vendor source, not to memory or prior write-ups. The six vendors' ratings on September's fifteen rows
-      were carried over, not re-researched; the two new rows were researched now. Where a claim couldn't
-      be verified in code, that's stated plainly rather than assumed either way. Say which of the
-      buildable items to turn into real Kanban tickets, the same way the last competitive pass did, or
-      which one to just start on first.</p>
+    <p>This is analysis only. CargoDesk's ratings were re-checked against the code on disk on 15 December
+      2026 (v0.91.22 plus unreleased work), and every finding traces to a file, a test or a named, dated
+      vendor source, not to memory or prior write-ups. The six vendors' ratings were carried over from
+      25 September and 21 October, not re-researched. Where a claim couldn't be verified in code, that's
+      stated plainly rather than assumed either way. Say which of the buildable items to turn into real
+      Kanban tickets, or which one to start on first.</p>
   </section>
 
 </div>
 
 <footer class="pf">
   <span>CargoDesk &middot; FCL Competitive Dossier</span>
-  <span class="mono">Codebase audit + 6-vendor research &middot; 21 Oct 2026 (v0.91.10 + unreleased) &middot; first edition v0.91.7</span>
+  <span class="mono">Codebase audit &middot; 15 Dec 2026 (v0.91.22 + unreleased) &middot; vendor research 25 Sep and 21 Oct &middot; first edition v0.91.7</span>
 </footer>
 </body></html>

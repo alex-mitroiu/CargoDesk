@@ -61,7 +61,8 @@ describe("Lane steering", () => {
   before(() => {
     ["MSCU", "CMDU"].forEach(code => {
       api("POST", "/contracts", { carrierCode: code, contractNumber: `CY-LS-${code}-${stamp}`, status: "Active",
-        validFrom: fromToday(-60), validTo: fromToday(400), legs: [{ pol: "NLRTM", pod: "USNYC" }] })
+        validFrom: fromToday(-60), validTo: fromToday(400), legs: [{ pol: "NLRTM", pod: "USNYC" }],
+        rates: [{ serviceCode: "OF", amount: 1650, currency: "USD", unit: "per_container", containerType: "40HC" }] })
         .then(res => { expect(res.status, JSON.stringify(res.body)).to.eq(201); contracts[code] = res.body.id; });
     });
     cy.then(() => api("GET", `/contracts/${contracts.MSCU}`))

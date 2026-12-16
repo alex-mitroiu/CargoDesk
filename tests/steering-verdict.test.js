@@ -73,7 +73,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
       cleanup.allocations.push(r.body.id);
       return r.body;
     };
-    const maeuSpace = await space(maeu, { allocatedTEU: 4, spaceBasis: "week" });
+    const maeuSpace = await space(maeu, { allocatedTEU: 4, spaceBasis: "week", weekReading: "week" });
     const hlcuSpace = await space(hlcu, { allocatedTEU: 10 });
     const line = await request("POST", "/api/lane-steerings", { originLane: "EU-N", destLane: "NAM", validFrom: scenarioDay("2028-01-01"), validTo: scenarioDay("2028-12-31"),
       options: [{ carrierCode: "MAEU", contractId: maeu.id }, { carrierCode: "HLCU", contractId: hlcu.id }, { carrierCode: "CMDU", contractId: cmdu.id }] }, token);

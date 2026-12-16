@@ -89,21 +89,29 @@ function assert(label, condition, detail = "") {
     const outside = await create("a period outside the contract's validity is refused", { effectiveDate: "2026-12-15", endDate: "2027-01-15" }, 400);
     assert("…with a message naming the validity", /inside the contract's validity/i.test(outside.body.error || ""), outside.body.error);
     const offLoop = await create("a ticked line that doesn't sail on the loop is refused", { routingIds: [lineLAX, lineHAM], effectiveDate: "2026-12-01", endDate: "2026-12-31" }, 400);
-    assert("…naming the line and the loop", /doesn't sail on loop TPX/.test(offLoop.body.error || ""), offLoop.body.error);
-    await create("several loops on the ticked lines and none picked is refused", { routingIds: [lineLAX, lineHAM], loopCode: "", effectiveDate: "2026-12-01", endDate: "2026-12-31" }, 400);
+    assert("…naming the line and the loop", /doesn't sail on service TPX/.test(offLoop.body.error || ""), offLoop.body.error);
+    // Since the contract-first form (TKT-PH7H6Y, answer 7): no service picked on a contract with several = All.
+    const all = await create("several services on the ticked lines and none picked is All (201)", { routingIds: [lineLAX, lineHAM], loopCode: "", effectiveDate: "2026-12-01", endDate: "2026-12-31" });
+    assert("…stored as no single service", all.body.loopCode === "", JSON.stringify(all.body.loopCode));
     await create("a commodity that isn't on the contract is refused", { commodityCode: "001404", effectiveDate: "2026-12-01", endDate: "2026-12-31" }, 400);
     await create("a routing that isn't on the contract is refused", { routingIds: ["CRTG-NOPE"], effectiveDate: "2026-12-01", endDate: "2026-12-31" }, 400);
 
-    console.log("\nA reference reserved for a named account passes the account on");
+    // Since the contract-first form (TKT-PH7H6Y, answer 4): another customer than the named account is allowed, noted.
+    console.log("\nA reference reserved for a named account: another customer is allowed, with a note");
     const named = await request("POST", "/api/contracts", {
       contractNumber: `SCL-NA-${Date.now()}`, carrierCode: "HLCU", status: "Active", validFrom: "2026-10-01", validTo: "2026-12-31",
       namedAccountId: other.id, namedAccount: other.companyName, legs: [{ pol: "NLRTM", pod: "USLAX", vesselService: "TPX" }],
     }, token);
     cleanup.contracts.push(named.body.id);
-    const onNamed = await request("POST", "/api/allocations", { contractId: named.body.id, allocatedTEU: 20, effectiveDate: "2026-10-01", endDate: "2026-10-31",
+    const onNamed = await request("POST", "/api/allocations", { contractId: named.body.id, allocatedTEU: 20, effectiveDate: "2026-11-01", endDate: "2026-11-30",
       routingIds: [named.body.routings[0].id], customerId: acme.id, customerName: acme.companyName }, token);
     if (onNamed.body.id) cleanup.allocations.push(onNamed.body.id);
-    assert("created, with the named account as its customer (not the one sent)", onNamed.status === 201 && onNamed.body.customerId === other.id, JSON.stringify(onNamed.body));
+    assert("created for the customer sent, noted as not the contract's named account", onNamed.status === 201 && onNamed.body.customerId === acme.id
+      && onNamed.body.notNamedAccount === true, JSON.stringify(onNamed.body));
+    const onNamedOwn = await request("POST", "/api/allocations", { contractId: named.body.id, allocatedTEU: 20, effectiveDate: "2026-10-01", endDate: "2026-10-31",
+      routingIds: [named.body.routings[0].id], customerId: other.id, customerName: other.companyName }, token);
+    if (onNamedOwn.body.id) cleanup.allocations.push(onNamedOwn.body.id);
+    assert("for the named account itself, no note", onNamedOwn.status === 201 && onNamedOwn.body.notNamedAccount === false, JSON.stringify(onNamedOwn.body));
 
     console.log("\n/api/allocations/match walks the lines and filters by loop, principal and commodity");
     const match = async q => (await request("GET", `/api/allocations/match?pol=NLRTM&pod=USLAX&etd=2026-10-15&${q}`, null, token)).body.map(a => a.id);
@@ -114,8 +122,8 @@ function assert(label, condition, detail = "") {
     const noPrincipal = await match("commodityCode=9999&loopCode=TPX");
     assert("without a principal, customer-specific space isn't offered", !noPrincipal.includes(forAcme.body.id) && noPrincipal.includes(c1.body.id), JSON.stringify(noPrincipal));
     assert("a sailing on another loop sees none of the TPX space", !(await match(`principalId=${acme.id}&commodityCode=9999&loopCode=AL5`)).includes(c1.body.id));
-    assert("the named-account space is only offered to that account", (await match(`principalId=${other.id}&commodityCode=9999`)).includes(onNamed.body.id)
-      && !(await match(`principalId=${acme.id}&commodityCode=9999`)).includes(onNamed.body.id));
+    assert("the named-account space is only offered to that account", (await match(`principalId=${other.id}&commodityCode=9999`)).includes(onNamedOwn.body.id)
+      && !(await match(`principalId=${acme.id}&commodityCode=9999`)).includes(onNamedOwn.body.id));
 
     console.log("\nA sailing on another loop drops the shipment's space link, not its contract");
     const ship = await request("POST", "/api/shipments", {

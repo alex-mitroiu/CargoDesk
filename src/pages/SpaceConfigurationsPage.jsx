@@ -273,14 +273,18 @@ const SpaceConfigurationsPage = ({
             <span style={{ fontFamily: T.mono, fontSize: 11, color: T.textMuted }}>
               {r.pol} <span style={{ color: T.border }}>›</span> {r.pod}
               {r.extraRoutings > 0 && <span style={{ fontFamily: T.body }}> +{r.extraRoutings} more routing{r.extraRoutings === 1 ? "" : "s"}</span>}
+              {r.ownRoutings > 0 && <span style={{ fontFamily: T.body }}> +{r.ownRoutings} added here</span>}
             </span>
           )}
           {(r.loopCode || r.customerName) && (
             <span style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted }}>
-              {r.loopCode && <>Loop <span style={{ fontFamily: T.mono }}>{r.loopCode}</span></>}
+              {r.loopCode && <>Service <span style={{ fontFamily: T.mono }}>{r.loopCode}</span></>}
               {r.loopCode && r.customerName && " · "}
               {r.customerName && <>for {r.customerName}</>}
             </span>
+          )}
+          {r.notNamedAccount && (
+            <span data-testid={`space-row-not-named-${r.id}`} style={{ fontFamily: T.body, fontSize: 11, color: T.warning }}>Not the contract's named account</span>
           )}
           {r.notes && (
             <span style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted, fontStyle: "italic",
@@ -301,8 +305,9 @@ const SpaceConfigurationsPage = ({
     { key: "teu", header: "TEU", width: 100,
       render: r => (
         <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-          <span style={{ fontFamily: T.mono, fontSize: 13, color: T.text, fontWeight: 700 }}>{r.allocated} TEU{r.weekly ? "/wk" : ""}</span>
-          {r.weekly && <span data-testid={`space-row-week-${r.id}`} style={{ fontFamily: T.body, fontSize: 10, color: T.textMuted }}>Week {r.weekNumber}</span>}
+          <span style={{ fontFamily: T.mono, fontSize: 13, color: T.text, fontWeight: 700 }}>{r.allocated} TEU</span>
+          {r.weekly && <span data-testid={`space-row-week-${r.id}`} style={{ fontFamily: T.body, fontSize: 10, color: T.textMuted }}>Week {r.weekNumber} · {r.spaceLabel}</span>}
+          {!r.weekly && r.overbook && <span data-testid={`space-row-overbook-${r.id}`} style={{ fontFamily: T.body, fontSize: 10, color: T.warning }}>{r.spaceLabel}</span>}
           <ConsumptionBar allocated={r.allocated} confirmed={r.confirmed} pending={r.pending} rejected={r.rejected} height={4} width={72} />
           <span style={{ fontFamily: T.mono, fontSize: 9.5, color: T[r.barLevel] }}>
             {r.pct.toFixed(0)}% <span style={{ color: T.border }}>/ {r.thresh}%</span>
@@ -366,6 +371,19 @@ const SpaceConfigurationsPage = ({
       ) },
   ];
 
+  // Add / Edit / Renew open the form as a page (TKT-PH7H6Y: the user's arrangement needs about 2,000 px), back to the list after.
+  if (allocModal) {
+    const close = () => { setAllocModal(null); setRenewInit(null); };
+    const adding = allocModal === "add";
+    return (
+      <SpaceConfigurationForm key={adding ? `new-${renewInit?.id || ""}` : allocModal.id}
+        init={adding ? (renewInit ? { ...renewInit, id: undefined } : {}) : allocModal}
+        mode={adding ? (renewInit ? "renew" : "new") : "edit"} carriers={carriers}
+        onSave={async form => { if (adding) await onAddAlloc(form); else await onEditAlloc(allocModal.id, form); close(); }}
+        onCancel={close} />
+    );
+  }
+
   return (
     <div>
       {/* ── Header ── */}
@@ -413,24 +431,6 @@ const SpaceConfigurationsPage = ({
         emptyFilteredMessage="No configurations match your filters."
         pagination={{ total: t.total, offset: t.offset, limit: t.limit, onPage: t.goPage, onLimit: t.changeLimit }} />
 
-      {/* ── Add / Edit modal ── */}
-      {allocModal === "add" && (
-        <Modal title={renewInit ? "Renew Space Configuration" : "Add Space Configuration"}
-          onClose={() => { setAllocModal(null); setRenewInit(null); }} width={760} minHeight={620}>
-          {/* A renewal is a NEW configuration prefilled from an old one — drop the source's id so
-              the form treats it as new (and checks it against its source for duplicates). */}
-          <SpaceConfigurationForm init={renewInit ? { ...renewInit, id: undefined } : {}} tradeLanes={tradeLanes}
-            onSave={async form => { await onAddAlloc(form); setAllocModal(null); setRenewInit(null); }}
-            onCancel={() => { setAllocModal(null); setRenewInit(null); }} />
-        </Modal>
-      )}
-      {allocModal && allocModal !== "add" && (
-        <Modal title="Edit Space Configuration" onClose={() => setAllocModal(null)} width={760} minHeight={620}>
-          <SpaceConfigurationForm init={allocModal} tradeLanes={tradeLanes}
-            onSave={async form => { await onEditAlloc(allocModal.id, form); setAllocModal(null); }}
-            onCancel={() => setAllocModal(null)} />
-        </Modal>
-      )}
 
       {/* ── Delete confirm ── */}
       {confirmAlloc && (
@@ -488,7 +488,8 @@ const SpaceConfigurationsPage = ({
         const pendingTEU   = a.pendingTEU;
         const rejectedTEU  = a.rejectedTEU;
         const totalTEU    = confirmedTEU + pendingTEU + rejectedTEU;
-        const allocated   = a.allocatedTEU;
+        // The space shown: this week's planned TEU by ISO week, else the Confirmed TEU (spaceTEU, TKT-PH7H6Y).
+        const allocated   = a.spaceTEU ?? a.allocatedTEU;
         const pct         = allocated > 0 ? Math.round((confirmedTEU / allocated) * 100) : 0;
         const barColor    = pct >= 100 ? T.danger : pct >= (a.alertThreshold ?? 80) ? T.warning : T.success;
         const SHP_COLS    = ["Shipment ID", "POL → POD", "ETD", "Contract", "TEU", "Status"];
@@ -515,7 +516,7 @@ const SpaceConfigurationsPage = ({
                 <div style={{ fontFamily: T.mono, fontSize: 11, color: T.textMuted, marginBottom: 3 }}>
                   {weekly && <span>Week {a.weekNumber}: </span>}
                   <span style={{ color: barColor, fontWeight: 700 }}>{confirmedTEU}</span>
-                  {" / "}{allocated} TEU{weekly ? "/wk" : ""} confirmed ({pct}%)
+                  {" / "}{allocated} TEU confirmed ({pct}%)
                 </div>
                 <ConsumptionBar allocated={allocated} confirmed={confirmedTEU} pending={pendingTEU} rejected={rejectedTEU} height={6} width={140} />
               </div>
@@ -524,16 +525,17 @@ const SpaceConfigurationsPage = ({
             {weekly && (a.weeks || []).length > 0 && (
               <div data-testid="linked-weeks" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))", gap: 8, marginBottom: 16 }}>
                 {a.weeks.map(w => {
-                  const used = w.confirmedTEU + w.pendingTEU, free = allocated - used;
+                  // Each week against its own planned TEU (the ISO-week planner, TKT-PH7H6Y).
+                  const planned = w.plannedTEU ?? allocated, used = w.confirmedTEU + w.pendingTEU, free = planned - used;
                   return (
                     <div key={w.week} data-testid={`linked-week-${w.week}`} title={weekRange(w.week)}
                       style={{ padding: "8px 10px", borderRadius: 7, border: `1px solid ${w.week === a.week ? T.accent : T.border}`, background: T.bg,
                         display: "flex", flexDirection: "column", gap: 4 }}>
                       <span style={{ fontFamily: T.mono, fontSize: 11, fontWeight: 700, color: T.text }}>Week {w.weekNumber}</span>
                       <span style={{ fontFamily: T.body, fontSize: 10, color: T.textMuted }}>{weekRange(w.week)}</span>
-                      <ConsumptionBar allocated={allocated} confirmed={w.confirmedTEU} pending={w.pendingTEU} rejected={w.rejectedTEU} height={4} width="100%" />
+                      <ConsumptionBar allocated={planned} confirmed={w.confirmedTEU} pending={w.pendingTEU} rejected={w.rejectedTEU} height={4} width="100%" />
                       <span style={{ fontFamily: T.mono, fontSize: 10.5, color: free < 0 ? T.danger : T.textMuted }}>
-                        {free < 0 ? `${-free} over` : `${free} of ${allocated} free`}
+                        {free < 0 ? `${-free} over` : `${free} of ${planned} free`}
                       </span>
                     </div>
                   );

@@ -364,8 +364,8 @@ contract record (contract number + reference) for a route and period — with co
 real-time Confirmed/Pending/Rejected consumption tracking against each configuration. When a
 shipment's chosen space is full, the contract picker suggests another reference under the same
 contract number that fits (checking named account, container types, DG and space, and showing the
-freight-rate difference), or lets the user book anyway after confirming an overage reason; how the
-space was picked (suggested / direct / overbooked) is recorded on the shipment. The Dashboard's
+freight-rate difference), or lets the user book anyway after a warning that the carrier may reject it (since 2026-12-13 no
+overage reason is asked); how the space was picked (suggested / direct / overbooked) is recorded on the shipment. The Dashboard's
 Contract Consumption view groups consumption per carrier + contract number — a bar per contract,
 a six-week confirmed trend, and a breakdown per reference showing confirmed, pending, available and
 over-allocated space plus how many bookings followed the steering suggestion — in TEU or % of the
@@ -386,9 +386,20 @@ before the sea leg to Savannah is a Pick-up leg VNSGN Door → VNVUT Terminal by
 The Space Configurations list shows each configuration's trade as an Origin Trade and a Destination Trade
 (lanes not stored on an older configuration are worked out from its ports and marked as such), and can be
 searched, filtered by carrier / route / trade / contract / status, and sorted by awarded TEU or consumption.
-A space configuration holds its TEU **per period** or **per week** (that TEU every Monday-to-Sunday week of
-the period, nothing carried over; a shipment counts in the week of its ETD, or of its cargo-ready date until
-it has one); weekly ones show their week everywhere, and the Dashboard counts them per week of its dates.
+**Setting one up, contract first** (since 2026-12-12, ARCHITECTURE.md §8.71): the form opens as a page. Type the contract
+number or reference and pick it from the list (or find it with the magnifier by port, customer, carrier or date; a
+linked port finds it too); the carrier, reference, routing lines, service and customer fill in from the contract.
+- **Service**: when the contract has several, the service is All (booking looks at every service the contract supports) or
+  one, which ticks its lines.
+- **Customer**: defaults to the contract's named account but can be another, which is noted on the form and the list.
+- **Routings**: one can be added to this configuration only (a POL and POD, the contract untouched). A contract with no
+  routing lines takes the POL and POD typed on the configuration.
+- **Overbooking**: switched on, a percentage of the Confirmed TEU or a number of TEU on top.
+
+A space configuration holds its TEU **per period** or **per ISO week** (Monday to Sunday; a shipment counts in the week of its
+ETD, or of its cargo-ready date until it has one). By ISO week the Confirmed TEU is spread evenly over the weeks (or read as the
+same figure every week), and any week can be changed as long as the weeks add up to no more than the confirmed TEU plus the
+overbooking. Weekly ones show their week everywhere, and the Dashboard counts each week's planned TEU over its dates.
 **Space on Contracts & Schedules** (the tab shows no charges: Cost Entry has them): a shipment whose lane and customer
 have a Lane Steering line sees the line's options in order, each with its space in the shipment's week (total, used,
 pending, remaining), which one it is booked on and whether that followed the steering. Otherwise, a shipment that books
@@ -396,12 +407,27 @@ against a space configuration shows that space ahead of the
 contract's charges (which stay one click away): allocated, used (confirmed by the carrier), awaiting the carrier's
 answer, not booked yet, rejected, remaining, what stays free once every open booking is confirmed, and which of these
 the shipment itself is in (ARCHITECTURE.md §8.47).
-**Where to book**: when a contract is assigned (the shipment form or the Schedules page), CargoDesk shows the
-Lane Steering line for the shipment's customer and trade lane, each option as skipped (with the reason), full or
-available with its free space in the ETD's week, and pre-selects the first available one (the pick) for the user
-to confirm. Choosing a lower option while a higher one has space, a contract off the line, or SPOT asks for a
-reason first and is recorded on the shipment as *out of order* / *off the steering* (never blocked); Lane
-Steering's Check shows the same answer for a shipment typed in. The Dashboard's **Steering** tab counts, for its
+**Where to book** (a pop-up since 2026-12-13, ARCHITECTURE.md §8.72): when a contract is assigned on a lane a Lane Steering
+line covers (the New Shipment form's contract step, or Contracts & Schedules' Where to book / Change Contract), CargoDesk shows
+the line's options in order. Each option shows its space configuration with a bar (confirmed, pending, the overbooking zone) and
+the buy price for the shipment's own containers, with its lines and the best rate. Each is available, in its overbooking, full,
+can't be booked (the contract doesn't price a container type the shipment has) or skipped (with the reason). The steering's pick
+is the first option with real space for the whole shipment; only when none has any, the first that fits inside its overbooking.
+- **Against the steering**: booking a lower option while a higher one has space asks for a reason code and is recorded as *out
+  of order*. Booking the first option while it is full is not against the steering.
+- **The overbooking**: booking into a configuration's overbooking is allowed with no warning (History says so). Past it, or past
+  the space with overbooking off, a pop-up says the carrier may reject the booking; Book anyway books it, and Send Booking
+  Request warns again while it is still over. Never blocked.
+- **Without the steering**: "Don't use the steering" asks a reason code, then opens the contract search (every contract that
+  fits, the steered ones too, each priced for the containers). A contract taken there is booked *unsteered* and counted
+  against no space configuration; History logs "Booked without steering".
+- **A contract that can't price** the shipment's containers can't be booked from Where to book or the contract search ("The
+  contract does not support the following container types: …").
+- **Reasons** are codes from Master Data → Reason Codes, each assigned to where it can be picked (against the steering,
+  without the steering, skipping a space configuration on a lane with no steering); Other needs a note.
+
+A contract or SPOT picked any other way still asks why when a higher steered option has space, and is recorded as *off the
+steering*. Lane Steering's Check shows the same answer for a shipment typed in. The Dashboard's **Steering** tab counts, for its
 dates, how many shipments followed the steering (the steering rate), by trade lane and carrier, with the ones
 that didn't and why.
 **Space holds** (since 2026-11-26, ARCHITECTURE.md §8.63): a shipment booked on a space configuration only holds that space until
@@ -412,7 +438,7 @@ Sending the booking request takes the space again; with no room the shipment sho
 never reached the carrier, so its hold still ends. Contracts & Schedules says until when the shipment holds its space, Space
 Configurations counts the holds, and the bell lists the holds of the export offices the user handles.
 **Roles**: admin, operator, trade_manager (write); all roles (read).
-**Primary data**: `contracts`* , `contract_legs`* , `contract_rates`* , `allocations`, `lane_steerings`, `shipments` (the steering verdict).
+**Primary data**: `contracts`* , `contract_legs`* , `contract_rates`* , `allocations`, `lane_steerings`, `reason_codes`, `shipments` (the steering verdict, its reason code and whether it was booked unsteered).
 *(owned by the Contract Management Service when `contract_source=remote`, monolith-local
 otherwise.)*
 **Business rules**: every consumption view buckets bookings the same way — *Confirmed* (the
@@ -426,11 +452,16 @@ carrier reply isn't sold twice. Disagreement between views has been a recurring,
 class in this codebase. A configuration is unique per contract record, route and period: two
 references under one contract number may each hold space on the same lane, which is what makes
 steering between them possible. Where to book follows the Steering & Allocation rules: a customer's own
-line first, else the line for everyone; a customer's own space is theirs only; the first option with space
-is the pick, and a shipment bigger than what's left stays there as an overbooking; with every option full,
-the first one takes it. A steered contract with no space configuration counts as order only (no cap). The
-verdict is worked out by the server whenever a contract or space is saved, not by the screen. See
-ARCHITECTURE.md §8.6, §8.31, §8.32, §8.39.
+line first, else the line for everyone; a customer's own space is theirs only; the first option
+with real space for the whole shipment is the pick, then the first that fits in its overbooking, then the first that can be
+booked at all; an option the contract can't price for the shipment's containers is never the pick. A contract's price for a
+shipment is its rate rows for the shipment's own container types (a reefer at its dry type plus the reefer rows when it has no
+rate of its own, a non-operating reefer as dry, dangerous-goods rows only on DG containers, per B/L once), in USD, valid on the
+ETD. A steered contract with no space configuration counts as order only (no cap); a booking made without the steering
+counts against no space configuration. The
+verdict is worked out by the server whenever a contract or space is saved, not by the screen, and the server checks a booking
+from Where to book or the contract search again (the price, the reason, the space). See ARCHITECTURE.md §8.6, §8.31, §8.32,
+§8.39, §8.72.
 
 ### 5.4 Compliance Screening (P4 / P4a)
 **Purpose**: screen every shipment party and customer against denied-party lists before/while a
@@ -929,7 +960,7 @@ PDF Render (P9a) is stateless and owns no data store.
 
 D1 also holds master-data registries that are deliberately *not* mirrored into D3: `loop_codes`
 and `loop_code_ports` (carrier service loops and their directional rotations), `hs_codes`
-(curated HS-6 classification codes), `charge_codes` (the Charge Codes list, §5.11) and the carrier profiles (`carrier_offices`, `carrier_office_coverage`,
+(curated HS-6 classification codes), `charge_codes` (the Charge Codes list, §5.11), `reason_codes` (the reasons given against or without the steering, §5.3) and the carrier profiles (`carrier_offices`, `carrier_office_coverage`,
 `carrier_account_numbers`: company-specific settings, like Carrier Integrations).
 
 ## 8. Glossary
@@ -946,7 +977,8 @@ and `loop_code_ports` (carrier service loops and their directional rotations), `
 | **Booking escalation** | Handing a rejected, changed or unanswered booking to OCC/AY or CCL/CO (and on to Trade/AY) for an alternative, which OCC/BK then books as instructed (§5.12). |
 | **Lane steering** | The carrier order per trade lane (for everyone or one customer), shown as Where to book when a contract is assigned and tried first by escalations (§5.3, §5.12). |
 | **Where to book** | The Lane Steering line for a shipment with each option's status and free space, and the pick: the first option with space (§5.3). |
-| **Weekly space** | A space configuration holding its TEU every Monday-to-Sunday week of its period, nothing carried over, instead of once for the period (§5.3). |
+| **Weekly space** | A space configuration held per ISO week (Monday to Sunday): its Confirmed TEU spread over the weeks, or the same every week, each week planned up to the confirmed TEU plus the overbooking (§5.3). |
+| **Confirmed TEU / overbooking** | The space the carrier confirmed to you on a configuration / the room allowed above it, as a percentage of the Confirmed TEU or TEU on top (§5.3). |
 | **Order only** | A steered contract with no space configuration: it can be booked with no cap. |
 | **Out of order / steering rate** | Booking a lower steered option while a higher one has space (recorded with the reason) / the share of shipments that followed the steering, on the Dashboard's Steering tab (§5.3). |
 | **Main vessel** | The sea leg with the longest transit in a transshipment; the shipment and every sailing list are headlined by it, feeders marked (§5.12). |

@@ -3,7 +3,7 @@
 > Freight management application for tracking ocean shipments, carrier space utilisation, contracts, and maritime master data.
 
 [![CI](https://github.com/alex-mitroiu/CargoDesk/actions/workflows/ci.yml/badge.svg)](https://github.com/alex-mitroiu/CargoDesk/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.91.22-blue)](.)
+[![Version](https://img.shields.io/badge/version-0.91.23-blue)](.)
 ![Node](https://img.shields.io/badge/node-22.5%2B-green)
 ![License](https://img.shields.io/badge/license-custom-lightgrey)
 
@@ -52,13 +52,13 @@ End-User License Agreement for full terms.
 - **The main vessel** — a transshipment is listed under its main vessel (the longest-transit leg, marked MAIN) everywhere a sailing is picked, with feeders in order; the shipment's vessel follows it.
 - **Requested vs Carrier** — Booking & Review compares every detail requested with the carrier's confirmation (vessel, dates with day deltas, legs, equipment, cut-offs, parties, charges), then accept the carrier's version, ask it to amend, or escalate.
 - **Booking escalations & Lane Steering** — a rejected, changed or unanswered booking goes to OCC/AY or CCL/CO (and on to Trade/AY) for an alternative, guided by the carrier order per trade lane, and OCC/BK books as instructed — all inside the shipment.
-- **Where to book** — when a contract is assigned, the Lane Steering line shows each carrier option as the pick, available, full or skipped, with its free space in the ETD's week, and pre-selects the first with space; booking a lower option, another contract or SPOT while a better one has space asks why and is recorded on the shipment; the Dashboard's Steering tab gives the steering rate by lane and carrier.
-- **Weekly space** — a space configuration holds its TEU per period or per ISO week (nothing carried over), counted in each shipment's ETD week everywhere it's shown.
+- **Where to book** — when a contract is assigned on a steered lane, a pop-up shows each carrier option in order with its space configuration and the buy price for the shipment's own containers (reefer, DG and per-B/L rows included, in USD); the pick is the first option with room for the whole shipment. Booking a lower option asks a reason code; past a configuration's space and overbooking a warning says the carrier may reject it (never blocked, and again at Send); a contract that can't price a container type can't be booked from there; "Don't use the steering" asks a reason and opens the contract search, where a booking is unsteered and counts against no space. Reasons come from Master Data → Reason Codes. The Dashboard's Steering tab gives the steering rate by lane and carrier.
+- **Weekly space** — a space configuration holds its TEU per period or per ISO week: the Confirmed TEU spread over the weeks (or the same every week), each week planned as the trade sees fit up to the confirmed TEU plus any overbooking, counted in each shipment's ETD week everywhere it's shown.
 
 ### Contracts & Space Allocation
 - **Carrier contracts** — rate contracts with route legs, POL/POD location type, validity, and IMDG class filters, MDM-managed.
 - **Contract matching** — resolves eligible contracts from a shipment's route/dates/routing term, with inclusive carrier-haulage logic.
-- **Space configurations** — TEU allocation per carrier/route with conflict detection, utilisation sparklines, and an alert-threshold badge, a trade split into Origin and Destination Trade, search, column filters and a sort by awarded TEU or consumption, plus a renewal archive for expired configs.
+- **Space configurations** — set up contract first: type the contract number or reference (or find it by port, customer or carrier) and the carrier, reference, lines, service and customer fill in; All services or one, routings added to one configuration, contracts with no fixed POL/POD, another customer than the named account (noted), and an overbooking as a percentage or TEU on top. The list has conflict detection, utilisation sparklines, an alert-threshold badge, a trade split into Origin and Destination Trade, search, column filters and a sort by awarded TEU or consumption, plus a renewal archive for expired configs.
 - **Linked Shipments & consumption tracking** — see every shipment consuming a config's space (contract-aware, resolves linked-port equivalents), and a Dashboard view of Allocated vs. Consumed TEU per contract.
 - **Requires Attention** — a landing-page section surfacing over-threshold allocations and shipments needing review, worst-first.
 
@@ -194,6 +194,16 @@ It only answers on `localhost`, and only outside `NODE_ENV=production`. Use it b
 terminal window, restarting after a code change, or killing a stuck port (see Troubleshooting
 below) — it's the same clean shutdown a signal handler runs, just reachable over HTTP so it
 works even for a detached or background process.
+
+That route stops the API server alone (for a restart). **To stop everything `npm run dev` started**,
+add `?stack=1`, or use **Shutdown Dev Server** in the app (Settings → Danger Zone, or the header's
+⏻ for an admin): each microservice and Vite are asked to stop first (every service closes its own
+database on the way out, and so does Ctrl+C), the API server waits until their ports are closed,
+then stops itself, and `npm run dev` ends. Its log line names anything still running.
+
+```powershell
+Invoke-WebRequest -Uri "http://localhost:3001/internal/dev/shutdown?stack=1" -Method POST
+```
 
 Want every reference row back exactly as the files have it (rows someone deleted included, ports
 refreshed from `data/seaports.csv`)? That is `npm run seed`, a full restore. **Stop the server first**
@@ -562,6 +572,7 @@ CargoDesk/
 | `carrier_bookings` | One carrier booking per shipment: DCSA state, the carrier's confirmation (for Requested vs Carrier), requested ETA |
 | `booking_escalations` | Escalated bookings and their steps (who holds it, instructions, the outcome) |
 | `lane_steerings` | The carrier order per trade lane, for everyone or one customer, with a note; Where to book reads it, and each shipment keeps its steering verdict |
+| `reason_codes` | The reasons given against or without the steering, or for skipping a space configuration; each code says where it can be picked |
 | `spot_offers` / `spot_offer_lines` | Carrier spot offers: reference, kind, validity, penalty terms, and their charges |
 | `margin_rules` | The margin a quote adds, by customer, lane and container, with a minimum |
 | `user_scope_items` | Per-user shipment scope restrictions (carrier, POL, POD, trade_lane filters) |
@@ -576,6 +587,7 @@ Recent releases below; full version history (back to v0.1.0) lives in [CHANGELOG
 
 | Version | Codename | Summary |
 |---------|----------|---------|
+| 0.91.23 | Allotment | Space configuration contract first, and steering on the shipment — a space configuration starts from the contract (type its number or reference, or find it by port, customer or carrier) and the carrier, reference, lines, service and customer fill in; space held per period or by ISO week with a planner, an overbooking (% or TEU), routings added to one configuration only (POL and POD looked up by code or place name, resolved as you leave the field) and open contracts; Where to book is a pop-up with each option's space and its buy price for the shipment's own containers, the steering's pick, a reason code from Master Data → Reason Codes when booking against or without the steering, and a warning, never a block, past the space and its overbooking, again at Send; Shutdown Dev Server stops the whole dev stack, each service closing its database; the pre-release audit TKT-OUGJ89 (five findings, all fixed). |
 | 0.91.22 | Tariff | Split, copy, and one list of charges — a shipment splits into parts that sail on their own (the containers that can still move, on the same, the next or a later sailing) and a part goes back into the order with the carrier's amendment; a shipment copies into one to ten new ones (what every shipment needs ticked and locked, containers and services optional); an export office can e-mail a shipment's addresses when the carrier answers its booking (confirmed with the Booking Confirmation attached, with changes, partly, rejected, an update asked, a cancellation confirmed, and a change after confirming when ticked); charges are names from the Charge Codes list (Master Data → Finance): a typed code or alias is refused with the name to use, a line named off the list is flagged and corrected on the line before it is posted, invoiced, put on a statement or exported, and a carrier's unknown code lands as Other. Converting a quote asks only for what the quote lacks; Contracts & Schedules says why a contract came off; Test Tools lists only the user's own shipments; a carrier's notifications apply one at a time per booking; plus the pre-release audit (TKT-T391WX, six findings) fixed. |
 | 0.91.21 | Survey | Leaving a page saves first, and a shipment says what no longer passes — every shipment-page editor saves before you leave it (Back and Forward, the command palette, a link, Sign Out, the » bar), or keeps you on the page with the reason; the field still in focus saves itself; idle sign-out saves what passes and discards the rest, keeping nothing on the computer, and the sign-in page names what was discarded; the New/Edit Shipment form saves on the way out instead of asking to discard. Opening a shipment page re-checks the saved shipment against today's rules: a red summary under the header lists what no longer passes on that page, each a link to its field (outlined with the reason), the other pages' problems as links, and a save refused for older problems lists them with links to fix them there. Parties & Offices and Conditions move to Trade Horizon Next: a section nav with one highlighted action (Edit parties, Edit conditions), framed sections, each party with where it is, the offices side by side; plus the pre-release audit (TKT-T9YOX9, one finding) fixed. |
 | 0.91.20 | Tally | One rule set on every path — a shipment's required fields (ports, carrier, contract type and a Central shipment's contract, shipper, consignee, principal, Incoterm, commodity, an active export and import office, dates in order), the route (legs that meet, a carrier for every sea leg that names a vessel, dates in order, removing a leg included), saved sailings, container numbers on import, service types and a document's prerequisites are now refused by the server exactly as the screens refuse them, and a save that fixes a problem always goes through; taking a contract off makes a shipment Pending. Opening the app while the server is down keeps you signed in ("Reaching the server…", then "Cannot reach the API server") and only a refused session signs out. A PDF signature ending in a zero byte is read whole, the tests no longer age out with the calendar, vite build works from a lower-case drive letter, and the pre-release audit's finding (editing a saved sailing moved the sea legs past the route's rules) is fixed. |

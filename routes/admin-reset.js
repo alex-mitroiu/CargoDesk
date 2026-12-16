@@ -36,7 +36,7 @@ const PRESERVE_TABLES = new Set([
 ]);
 
 module.exports = function adminResetRoutes(app, ctx) {
-  const { query, transaction, ok, err, auth, requireRole, logAdminEvent, seedAdmin, seedTestFixtureAdmin, seedSigningCert, gracefulShutdown } = ctx;
+  const { query, transaction, ok, err, auth, requireRole, logAdminEvent, seedAdmin, seedTestFixtureAdmin, seedSigningCert, gracefulShutdown, stopDevStackThenShutdown } = ctx;
 
   const listTables = async () => (await query(
     "SELECT table_name AS name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name"
@@ -95,7 +95,10 @@ module.exports = function adminResetRoutes(app, ctx) {
   // browser simply doesn't exist there.
   app.post("/api/admin/dev-shutdown", auth(), requireRole(["admin"]), async (req, res) => {
     if (process.env.NODE_ENV === "production") return err(res, "Not available in production", 404);
-    ok(res, { ok: true });
-    gracefulShutdown(`HTTP /api/admin/dev-shutdown (${req.user?.email || "admin"})`);
+    // The whole dev stack, not the monolith alone (lib/dev-stack.js, 2026-12-16: the user found the services and Vite still
+    // running after it, "stale instances again"): each service and Vite stop cleanly first, then this process.
+    ok(res, { ok: true, stack: true });
+    const why = `HTTP /api/admin/dev-shutdown (${req.user?.email || "admin"})`;
+    if (stopDevStackThenShutdown) stopDevStackThenShutdown(why); else gracefulShutdown(why);
   });
 };

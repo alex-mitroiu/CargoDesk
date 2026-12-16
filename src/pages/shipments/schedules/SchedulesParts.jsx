@@ -353,11 +353,14 @@ const SpaceFig = ({ label, value, sub, dot, strong, testId }) => (
 );
 // A configuration in its buckets (either source; older responses carry only pendingTEU: all of it is then not booked).
 export const spaceBuckets = sp => {
-  const allocated = Number(sp.allocatedTEU) || 0, used = Number(sp.confirmedTEU) || 0, rejected = Number(sp.rejectedTEU) || 0;
+  // The space: this week's planned TEU by ISO week, else the Confirmed TEU (spaceTEU, TKT-PH7H6Y).
+  const allocated = Number(sp.spaceTEU ?? sp.allocatedTEU) || 0, used = Number(sp.confirmedTEU) || 0, rejected = Number(sp.rejectedTEU) || 0;
   const awaiting = Number(sp.awaitingCarrierTEU) || 0;
   const notBooked = sp.notBookedTEU != null ? Number(sp.notBookedTEU) || 0 : Math.max(0, (Number(sp.pendingTEU) || 0) - awaiting);
   const remaining = sp.remainingTEU != null ? Number(sp.remainingTEU) : Math.max(0, allocated - used);
-  return { allocated, used, awaiting, notBooked, pending: awaiting + notBooked, rejected, remaining, free: allocated - used - awaiting - notBooked };
+  // The overbooking room on top (Period; by ISO week it is planned into the weeks, so 0 here): phase 2, §8.72.
+  const overbook = Number(sp.overbookTEU) || 0;
+  return { allocated, used, awaiting, notBooked, pending: awaiting + notBooked, rejected, remaining, free: allocated - used - awaiting - notBooked, overbook };
 };
 export const SpaceFigures = ({ space, testId = "shipment-schedules-space-figures" }) => {
   const b = spaceBuckets(space);
@@ -373,6 +376,8 @@ export const SpaceFigures = ({ space, testId = "shipment-schedules-space-figures
         <SpaceFig testId="space-fig-pending" label="Pending" value={b.pending} dot={SPACE_DOT.awaiting()} sub={`${b.awaiting} awaiting the carrier · ${b.notBooked} not booked yet`} />
         {b.rejected > 0 && <SpaceFig testId="space-fig-rejected" label="Rejected" value={b.rejected} dot={SPACE_DOT.rejected()} sub="declined by the carrier" />}
         <SpaceFig testId="space-fig-remaining" label="Remaining" value={b.remaining} strong={b.remaining === 0 ? HZ.crit : HZ.good} sub="total less used" />
+        {b.overbook > 0 && <SpaceFig testId="space-fig-overbooking" label="Overbooking" value={`+${b.overbook}`} dot={HZ.warn}
+          sub={`${overbookText(space) || "on top"}, up to ${b.allocated + b.overbook}`} />}
       </div>
       <div aria-hidden style={{ display: "flex", height: 8, borderRadius: 8, background: HZ.neutralBg, overflow: "hidden", marginTop: 12 }}>
         {[["used", b.used], ["awaiting", b.awaiting], ["notBooked", b.notBooked], ["rejected", b.rejected]].map(([k, v]) => v > 0 && (
@@ -384,8 +389,10 @@ export const SpaceFigures = ({ space, testId = "shipment-schedules-space-figures
         {b.pending > 0 && <span style={{ color: HZ.warn }}> · +{b.pending} pending</span>}
         {b.rejected > 0 && <span style={{ color: HZ.crit }}> · +{b.rejected} rejected</span>}
       </div>
-      <div data-testid="space-free-line" style={{ fontFamily: HZ_BODY, fontSize: 12, color: b.free < 0 ? HZ.crit : HZ.textMuted, marginTop: 4 }}>
-        {b.free < 0 ? `${-b.free} TEU over the space if every pending booking is confirmed.` : `${b.free} TEU still free once every pending booking is confirmed.`}
+      <div data-testid="space-free-line" style={{ fontFamily: HZ_BODY, fontSize: 12, color: b.free >= 0 ? HZ.textMuted : -b.free <= b.overbook ? HZ.warn : HZ.crit, marginTop: 4 }}>
+        {b.free >= 0 ? `${b.free} TEU still free once every pending booking is confirmed.`
+          : -b.free <= b.overbook ? `${-b.free} TEU into the overbooking once every pending booking is confirmed (${b.overbook + b.free} of its ${b.overbook} left).`
+          : `${-b.free - b.overbook} TEU over the space${b.overbook ? " and its overbooking" : ""} if every pending booking is confirmed: the carrier may reject a booking.`}
       </div>
     </>
   );
@@ -405,7 +412,7 @@ const ThisShipment = ({ shipmentTeu, bookingStatus, carrierCode }) => {
   );
 };
 const spaceWhen = sp => sp.spaceBasis === "week"
-  ? <span data-testid="schedules-space-week" style={{ color: HZ.text }}>Week {sp.weekNumber}, {Number(sp.allocatedTEU) || 0} TEU a week</span>
+  ? <span data-testid="schedules-space-week" style={{ color: HZ.text }}>Week {sp.weekNumber}, {Number(sp.spaceTEU ?? sp.allocatedTEU) || 0} TEU {sp.weekReading === "period" ? "planned that week" : "a week"}</span>
   : <>Valid {fmtDate(sp.effectiveDate)} → {fmtDate(sp.endDate)} · {Number(sp.allocatedTEU) || 0} TEU for the period</>;
 
 // Space holds expire (TKT-K1RODK, plan board 1NxW2Na8KtWLVbvLTSwMSq): this shipment's hold on its space — held until a
@@ -506,18 +513,30 @@ export const SpacePanel = ({ space, shipmentTeu = 0, bookingStatus, carrierCode 
 // order with the space each has in the shipment's week (Where to book's answer, lib/where-to-book.js), which one the
 // shipment is booked on, and the verdict saved when its contract was (steeringChipOf). With a line, this block holds
 // the space: the separate space panel isn't shown, so no figure appears twice.
-const optionTag = (o, booked, pickRank) => booked ? ["booked here", HZ.good, HZ.goodBg]
+// Phase 2 (§8.72): booked unsteered (from the contract search, counted against no space, D1), the pick, overbooking (it fits only
+// in the overbooking room), full, can't be booked (the contract doesn't price the containers, S10c), order only, skipped.
+const optionTag = (o, booked, unsteered, pickRank) => booked ? (unsteered ? ["booked unsteered · not counted", HZ.warn, HZ.warnBg] : ["booked here", HZ.good, HZ.goodBg])
   : o.status === "skipped" ? ["skipped", HZ.textMuted, HZ.neutralBg]
+  : o.status === "unpriced" ? ["can't be booked", HZ.crit, HZ.critBg]
   : o.status === "full" ? ["full", HZ.crit, HZ.critBg]
   : o.rank === pickRank ? ["the pick", HZ.good, HZ.goodBg]
+  : o.status === "overbooking" ? ["overbooking", HZ.warn, HZ.warnBg]
   : o.orderOnly ? ["order only", HZ.textMuted, HZ.neutralBg] : ["available", HZ.cyan, HZ.cyanBg];
-export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDirty, onRebook }) => {
+const overbookText = sp => !sp?.overbookMode ? "" : sp.overbookMode === "pct" ? `${sp.overbookValue} % of ${sp.spaceTEU ?? sp.allocatedTEU}` : `${sp.overbookValue} TEU on top`;
+const verdictBox = tone => ({ marginTop: 12, borderRadius: 10, padding: "10px 12px", border: `1px solid color-mix(in srgb, ${tone} 45%, transparent)`,
+  background: `color-mix(in srgb, ${tone} 12%, transparent)`, fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, lineHeight: 1.5 });
+export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDirty, onRebook, onWhereToBook, onOpenHistory }) => {
   const line = answer.line;
   const chip = steeringChipOf(shipment);
   const chipColor = chip?.tone === "good" ? HZ.good : chip?.tone === "warn" ? HZ.warn : HZ.textMuted;
-  const notFollowed = ["out_of_order", "other_contract", "other_carrier", "spot"].includes(shipment.steeringVerdict);
+  const notFollowed = ["out_of_order", "other_contract", "other_carrier", "spot", "unsteered"].includes(shipment.steeringVerdict);
+  const unsteered = shipment.steeringMode === "unsteered" || shipment.steeringVerdict === "unsteered";
   const pickRank = answer.pick?.rank;
+  const pick = answer.options.find(o => o.rank === pickRank);
   const bookedOn = o => !!shipment.contractId && o.contractId === shipment.contractId && o.carrierCode === shipment.carrierCode;
+  const booked = answer.options.find(bookedOn);
+  const p = shipment.steeringPick || {};
+  const histLink = onOpenHistory && <button type="button" data-testid="shipment-schedules-steering-history" onClick={onOpenHistory} style={{ ...pillBtnStyle(), padding: "2px 10px", fontSize: 11, marginLeft: 6 }}>Open History</button>;
   return (
     <div id="shpsched-steering" data-testid="shipment-schedules-steering" style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${HZ.border}`, scrollMarginTop: 90 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -530,7 +549,8 @@ export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDi
       </div>
       {answer.options.map(o => {
         const booked = bookedOn(o);
-        const [tag, tagColor, tagBg] = optionTag(o, booked, pickRank);
+        const [tag, tagColor, tagBg] = optionTag(o, booked, unsteered, pickRank);
+        const extra = o.status === "overbooking" && tag !== "overbooking";
         return (
           <div key={`${o.rank}-${o.contractId}`} data-testid={`shipment-schedules-steering-option-${o.rank}`} data-booked={booked ? "true" : "false"}
             style={{ marginTop: 8, padding: "10px 12px", borderRadius: 10, border: `1px solid ${booked ? `color-mix(in srgb, ${HZ.good} 50%, ${HZ.border})` : HZ.border}`,
@@ -539,8 +559,12 @@ export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDi
               <span style={{ fontFamily: HZ_MONO, fontSize: 13, fontWeight: 800, color: HZ.textMuted }}>#{o.rank}</span>
               <CarrierChip code={o.carrierCode} />
               <b style={{ fontFamily: HZ_MONO, fontSize: 12, color: HZ.text }}>{o.contractNumber}</b>
-              <span style={{ marginLeft: "auto", fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase",
-                padding: "2px 8px", borderRadius: 999, color: tagColor, background: tagBg }}>{tag}</span>
+              <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
+                {extra && <span data-testid={`shipment-schedules-steering-option-${o.rank}-overbooking`} style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase",
+                  padding: "2px 8px", borderRadius: 999, color: HZ.warn, background: HZ.warnBg }}>overbooking</span>}
+                <span data-testid={`shipment-schedules-steering-option-${o.rank}-tag`} style={{ fontFamily: HZ_MONO, fontSize: 10, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase",
+                  padding: "2px 8px", borderRadius: 999, color: tagColor, background: tagBg }}>{tag}</span>
+              </span>
             </div>
             {(o.note || o.reason) && <div style={{ fontFamily: HZ_BODY, fontSize: 11.5, color: HZ.textMuted, marginTop: 4 }}>{[o.note, o.reason].filter(Boolean).join(" · ")}</div>}
             {o.orderOnly && <div style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted, marginTop: 6, fontStyle: "italic" }}>No space configured on this route: booked on order, with no cap.</div>}
@@ -549,18 +573,46 @@ export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDi
                 <div style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted }}>Space configuration {sp.id} · {spaceWhen(sp)}{sp.customerName ? ` · ${sp.customerName} only` : ""}</div>
                 <SpaceFigures space={sp} testId={`shipment-schedules-steering-space-${o.rank}`} />
                 {booked && sp.id === shipment.allocationId && <ThisShipment shipmentTeu={shipmentTeu} bookingStatus={shipment.bookingStatus} carrierCode={shipment.carrierCode} />}
+                {booked && unsteered && (
+                  <div data-testid="shipment-schedules-steering-not-counted" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, padding: "8px 12px", borderRadius: 10,
+                    border: `1px solid ${HZ.border}`, background: HZ.tint, fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text, flexWrap: "wrap" }}>
+                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: HZ.textMuted, flexShrink: 0 }} />
+                    <span>This shipment: <b style={{ fontFamily: HZ_MONO }}>{shipmentTeu} TEU</b> on {o.contractNumber}, booked unsteered: <b>not counted</b> against {sp.id}.</span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
         );
       })}
       {notFollowed && chip && (
-        <div data-testid="shipment-schedules-steering-off" style={{ marginTop: 12, borderRadius: 10, padding: "10px 12px", border: `1px solid color-mix(in srgb, ${HZ.warn} 45%, transparent)`,
-          background: HZ.warnBg, fontFamily: HZ_BODY, fontSize: 12.5, color: HZ.text }}>
-          {chip.title}
+        <div data-testid="shipment-schedules-steering-off" data-verdict={shipment.steeringVerdict} style={verdictBox(HZ.warn)}>
+          {shipment.steeringVerdict === "unsteered"
+            ? <>Booked without the steering, from the contract search: <b>{shipment.steeringReason || "no reason recorded"}</b>. Logged in History as "Booked without steering";
+              its {shipmentTeu} TEU are counted against no space configuration{p.rank ? <>. The steering's pick was #{p.rank} {p.carrierCode} {p.contractNumber}</> : null}.</>
+            : shipment.steeringVerdict === "out_of_order"
+              ? <>Booked on #{shipment.steeringRank} while #{p.rank} ({p.carrierCode} {p.contractNumber}) had the space: <b>{shipment.steeringReason || "no reason recorded"}</b>. Logged in History as "Booked out of order".</>
+              : chip.title}
+          {histLink}
           {canEdit && <div style={{ marginTop: 8 }}>
             <button type="button" data-testid="shipment-schedules-steering-rebook" disabled={isDirty} onClick={onRebook} style={pillBtnStyle({ disabled: isDirty })}>
               Book on #{pickRank || 1} instead</button></div>}
+        </div>
+      )}
+      {shipment.spaceBadge === "exceeded" && booked && !unsteered && (
+        <div data-testid="shipment-schedules-steering-over" style={verdictBox(HZ.crit)}>
+          Booked over the space{booked.space?.some(sp => sp.overbookTEU > 0) ? " and its overbooking" : ""}: {shipment.carrierCode || "the carrier"} may reject the booking.{histLink}
+        </div>
+      )}
+      {shipment.spaceBadge === "overbooking" && booked && !unsteered && (
+        <div data-testid="shipment-schedules-steering-into" style={verdictBox(HZ.warn)}>
+          In the overbooking of {shipment.allocationId}: allowed, booked with no warning.{histLink}
+        </div>
+      )}
+      {!shipment.contractId && canEdit && onWhereToBook && (
+        <div data-testid="shipment-schedules-steering-wtb" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+          <button type="button" data-testid="shipment-schedules-where-to-book" disabled={isDirty} onClick={onWhereToBook} style={ctaStyle({ disabled: isDirty })}>Where to book</button>
+          {pick && <span style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.textMuted }}>The steering's pick is #{pick.rank}, {pick.carrierCode} {pick.contractNumber}{pick.status === "overbooking" ? ", in its overbooking" : ""}.</span>}
         </div>
       )}
     </div>
@@ -568,7 +620,7 @@ export const SteeringBlock = ({ answer, shipment, shipmentTeu = 0, canEdit, isDi
 };
 
 export const ContractCard = ({ shipment, contractDetail, commodityLabel, rateSnapshotId, mismatch, pol, pod, canEdit, isDirty, onChange, steeringChip,
-  space = null, spaceMissing = false, steering = null, shipmentTeu = 0, today = todayIso(), hold = null, onGoToBooking = null }) => {
+  space = null, spaceMissing = false, steering = null, shipmentTeu = 0, today = todayIso(), hold = null, onGoToBooking = null, onWhereToBook = null, onOpenHistory = null }) => {
   const isCentral = shipment.contractType === "Central";
   const detail = isCentral ? contractDetail : null;
   const unlinked = isCentral && shipment.contractRef && !shipment.contractId;
@@ -646,7 +698,8 @@ export const ContractCard = ({ shipment, contractDetail, commodityLabel, rateSna
       )}
 
       {steered ? (
-        <SteeringBlock answer={steering} shipment={shipment} shipmentTeu={shipmentTeu} canEdit={canEdit} isDirty={isDirty} onRebook={onChange} />
+        <SteeringBlock answer={steering} shipment={shipment} shipmentTeu={shipmentTeu} canEdit={canEdit} isDirty={isDirty} onRebook={onChange}
+          onWhereToBook={onWhereToBook} onOpenHistory={onOpenHistory} />
       ) : (
         <>
           {space && <SpacePanel space={space} shipmentTeu={shipmentTeu} bookingStatus={shipment.bookingStatus} carrierCode={shipment.carrierCode} />}

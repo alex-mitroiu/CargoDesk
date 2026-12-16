@@ -469,8 +469,8 @@ const ShipmentsPage = ({ shipments, carriers, onDelete, onNew, onRefresh, onCopi
                 {s.spaceBadge === "exceeded" && (
                   <Badge variant="danger" size={9.5}>Space exceeded</Badge>
                 )}
-                {s.spaceBadge === "warning" && (
-                  <Badge variant="warning" size={9.5}>Space warning</Badge>
+                {s.spaceBadge === "overbooking" && (
+                  <Badge variant="warning" size={9.5}>In overbooking</Badge>
                 )}
               </div>
               <div data-testid={`booking-cell-${s.id}`} style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "center", minWidth: 0 }}>

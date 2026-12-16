@@ -26,3 +26,6 @@ docker-secrets
 docker-data
 cypress/screenshots
 cypress/videos
+
+# UI mockups: local only, drawn from the user's own database (see .gitignore)
+mockups

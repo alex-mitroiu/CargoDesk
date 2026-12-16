@@ -1,10 +1,16 @@
 # CargoDesk — Architecture Reference
-**Version:** 0.91.22 "Tariff" · **Date:** 2026-12-11
+**Version:** 0.91.23 "Allotment" · **Date:** 2026-12-16
 **Audience:** Software architects, senior engineers, technical reviewers
 **See also:** [`DFS.md`](DFS.md) — the Design & Functional Specification (data flow diagrams,
 per-domain functional scope, roles) covers *what* the system does and *how data moves through it*;
 this document covers *how it's built*.
 
+> **2026-12-16 (v0.91.23 "Allotment") — release.** §8.71 (the space configuration form, contract first: the ISO-week planner, overbooking,
+> routings added to one configuration with their port look-up, open contracts) and §8.72 (steering on the shipment: Where to book's
+> pop-up, the price for the shipment's own containers, reason codes, the overbooking warning, booking without the steering) are new;
+> Shutdown Dev Server stops the whole dev stack (lib/dev-stack.js); the pre-release audit TKT-OUGJ89 (five findings, all fixed) is
+> logged in §11.
+>
 > **2026-12-11 (v0.91.22 "Tariff") — release.** §8.64 grows phase 2b (quote conversion asks for what the quote lacks; why a
 > contract came off), §8.67 (splitting a shipment and putting a part back), §8.68 (e-mails when the carrier answers a booking),
 > §8.69 (copying a shipment) and §8.70 (the Charge Codes list) are new, Test Tools lists by scope (R6, §8.44), and the pre-release
@@ -660,12 +666,23 @@ and 25 indexes now exist beyond primary keys (§11 — this resolves the old "no
 
 ## 6. Data Model
 
-**148 tables** in the monolith's own database (remeasured 2026-12-09 with `grep -c "CREATE TABLE IF NOT EXISTS"
-lib/schema.js`, after `charge_codes`; 147 after `shipment_notify_recipients` and `booking_notices`; 145 after `shipment_put_backs`; 144 after the carrier connection errors' two; the count above this line had stayed at 132 through the carrier office tables of 2026-11-16), plus the
+**151 tables** in the monolith's own database (remeasured 2026-12-13 with `grep -c "CREATE TABLE IF NOT EXISTS"
+lib/schema.js`, after `reason_codes`; 150 after `allocation_weeks` and `allocation_own_routings`; 148 after `charge_codes`; 147 after `shipment_notify_recipients` and `booking_notices`; 145 after `shipment_put_backs`; 144 after the carrier connection errors' two; the count above this line had stayed at 132 through the carrier office tables of 2026-11-16), plus the
 archive database's one (`archived_records`, §8.62), plus the
 Contract Management service's own 4-table copy (`contracts`/`contract_legs`/`contract_rates`/`contract_routings`) when
 `contract_source='remote'` (§8.1) — never both populated as the live source at once.
 
+- **2026-12-13 (steering on the shipment, §8.72):** +1 — `reason_codes` (code PK, label, functions JSON of steer_against |
+  steer_without | space_skip, needs_note, sort, retired_at, created_at, updated_at, updated_by; ten seeded once on an empty
+  table). New columns `shipments.steering_reason_code` (the code given against or without the steering; `steering_reason` keeps
+  the words) and `shipments.steering_mode` ('' | 'unsteered': booked from the contract search after "Don't use the steering",
+  holds no space configuration), `contract_rates.applies_to` ('' every container | reefer | dg; also in the Contract Management
+  Service's copy).
+- **2026-12-12 (space configuration, contract first, §8.71):** +2 — `allocation_weeks` (allocation_id FK cascade, week = the ISO
+  Monday, teu; the planner's TEU per week) and `allocation_own_routings` (id ARTG-…, allocation_id FK cascade, pol, pod,
+  created_by, created_at; routings added to one configuration only). New columns `allocations.overbook_mode` ('' | pct | teu),
+  `overbook_value`, `week_reading` (period | week). A weekly configuration saved before was moved to `week_reading='week'` with
+  its weeks planned at its old TEU (startup, once).
 - **2026-12-09 (the Charge Codes list, §8.70):** +1 — `charge_codes` (code PK, name, sides both | BUY | SELL, grp, aliases JSON,
   retired_at, created_at, updated_at, updated_by; index `idx_charge_codes_name` on LOWER(name)). No new column: a cost line keeps
   its name in `shipment_cost_lines.charge_code`; off the list is worked out, not stored.
@@ -839,9 +856,11 @@ COMMERCIAL
 contracts ──┬── contract_legs
             ├── contract_rates
             └── contract_routings                    (named multi-routing per contract)
-allocations ── allocation_routings                   (space configurations on contract routing
-                                                      lines; TEU per period or per ISO week, §8.33,
-                                                      §8.39)
+allocations ──┬── allocation_routings                (space configurations on contract routing
+              │                                       lines; TEU per period or per ISO week, §8.33,
+              │                                       §8.39)
+              ├── allocation_weeks                    (the ISO-week planner's TEU per week, §8.71)
+              └── allocation_own_routings             (routings added to one configuration, §8.71)
 lane_steerings ── lane_steering_options              (the carrier order per trade lane, read by
                                                       Where to book and escalations, §8.36, §8.39)
 spot_offers ── spot_offer_lines · margin_rules       (SPOT rates, §8.38)
@@ -905,6 +924,12 @@ OFFICE-SIDE PERMISSIONS (added v0.91.7 — see §8.26)
 charge_code_sides                       (charge_code → 'Export'|'Import'; backs both the cost-line
                                           read filter and, since v0.91.8, its write gate — a code
                                           with no row is "shared," never gated)
+
+REASON CODES (added 2026-12-13 — see §8.72)
+───────────────────────────────────────────
+reason_codes                            (the reasons given against or without the steering,
+                                          or for skipping a space configuration; each code
+                                          says where it can be picked)
 
 THE CHARGE CODES LIST (added 2026-12-09 — see §8.70)
 ─────────────────────────────────────────────────────
@@ -3192,6 +3217,9 @@ would have clashed with the transshipment meaning above.
 
 ### 8.33 Contract Routing Lines (added v0.91.10)
 
+> Since 2026-12-12 (§8.71): a space configuration may also hold routings added to it only, a contract with no lines takes the
+> configuration's own POL/POD, its service may be All, and its customer may differ from the named account (noted).
+
 Every leg of a contract now belongs to a routing (`contract_routings` row), and each routing is one
 **line**: one connected run of legs: an optional Pick-up leg, its SEA legs and an optional Delivery leg
 (typed legs since 2026-11-07, at the end of this section). No two routings on a contract may describe the same line. The
@@ -3758,6 +3786,10 @@ is warned and accrued as a BUY line (re-billing the customer stays manual).
 
 ### 8.39 Where to book: weekly space, the steering waterfall, out-of-order, steering report (Epic TKT-KFGL81, 2026-10-21)
 
+> Since 2026-12-12 (§8.71): weekly space is the ISO-week planner's TEU per week (`allocation_weeks`), read through
+> `lib/space-plan.js` (`spaceTEU` on every configuration). "The TEU every week" below is the 'week' reading; the default reading
+> spreads the Confirmed TEU over the weeks. Configurations saved before were moved to the 'week' reading, unchanged.
+
 Items 1–4 of the review of the standalone Steering & Allocation app (2026-10-21). Scope doc:
 https://claude.ai/artifact/X9n2jk6TyGFKfbE7GsWKCy; approved mockup: https://claude.ai/artifact/KTkERe9u1qHg1yaESQaCEm.
 Before this, space configurations knew the space and Lane Steering (§8.36) knew the carrier order,
@@ -3793,9 +3825,12 @@ of space (the Steering & Allocation app replaced them; CargoDesk deliberately do
     is order only: available, no cap.
   - **The pick** is the first available option, on its first configuration with free space
     (allocated − confirmed − pending). A shipment bigger than what's left stays there as an
-    overbooking; every option full → the first one not skipped, as an overbooking.
+    overbooking; every option full → the first one not skipped, as an overbooking. **Since 2026-12-13 (§8.72, S6)** the pick
+    goes down the order to the first option with real space for the whole shipment, then one inside its overbooking room,
+    and an option the contract can't price is never the pick.
   - **Read by:** the contract picker (`WhereToBookPanel`, `src/components/shared/WhereToBook.jsx`,
-    in `ContractPickerModal`; the pick is pre-selected, still needing Confirm Selection), Lane
+    in `ContractPickerModal`; the pick is pre-selected, still needing Confirm Selection; since §8.72 the pop-up
+    `WhereToBookDialog.jsx` instead, the panel kept for Check), Lane
     Steering's Check dialog and option space list, and the escalation alternatives.
     `alternatives()` now wraps `forShipment(row, { anyLoop: true, noHaulage: true })`, keeping its
     output shape and note wording. Its `remainingTeu` is now the stricter free figure, so the
@@ -6378,6 +6413,191 @@ Names to correct row's "Shipments" expands in place.
   `ensureChargeNames` adds a name a test needs); Vitest `CostLineForm.test.jsx` (8), `MdmChargeCodeListPage.test.jsx` (5),
   `chargeCodes.parity.test.js` (4).
 
+### 8.71 Space configuration, contract first (2026-12-12, TKT-PH7H6Y, phase 1 of 3)
+
+Mockup "Space configuration, contract first", https://claude.ai/artifact/5HKaMydVHNEYuwn7ULqEJK (the user's answers 1–11 and
+their own arrangement, 2026-12-11; ed. 3i adds the four fields the earlier editions didn't draw, question 12, open). The bug
+behind it: adding a configuration forced carrier → contract → reference and filtered by nothing else. Phase 2 (steering on the
+shipment, S1–S10e) and phase 3 (the Dashboard views, D1–D6) follow; plan `wiggly-kindling-castle.md`.
+
+- **The form is a page** inside Space Configurations (Add, Edit and Renew; Back to the list), Trade Horizon Next, because the
+  arrangement's first row needs about 2,000 px (rows wrap below that). `src/components/spaceConfig/`: `SpaceConfigurationForm.jsx`
+  (the boxes), `ContractField.jsx`, `ContractFinder.jsx`, `CustomerField.jsx` (+ its lookup), `AddRoutingModal.jsx` (its POL and POD
+  are `PortLookupField.jsx`),
+  `WeekPlanner.jsx`, `scfStyles.js`. It joins the unsaved-changes guard (`useUnsavedChanges`, §8.64 phase 3).
+  - **Contract box**: Contract · Carrier · Reference · POL · POD · Service code · Customer, then Valid from · Valid to · Confirmed
+    TEU, then the contract's summary.
+  - **Customer and lines**: the reference's routing lines (ticked, they share the TEU), the routings added here, ＋ Add a routing,
+    and the commodity (a picker only when the contract has several codes).
+  - **Space on this contract**: Allocation by · Overbooking, the ISO-week planner, the contract's configurations as a timeline,
+    the verdict.
+  - **Alerts, minimum and holds**: a fold (`FoldSection`) under "Space on this contract", closed to start with (the user's answer
+    to ed. 3i question 12, "fold the holds"). Folded, one line says the alert, the minimum, the holds rule and whether there are
+    notes; open, the utilisation alert slider, the minimum commitment, CargoDesk's or an own hold rule (days held, days before
+    ETD, release or flag) and the notes. A minimum above the period's confirmed TEU or hold days outside 0–90 stop Create.
+  - Create sits below every box. A save that leaves `holdOwnRule` out (an older API caller) keeps the stored rule.
+- **The contract first** (answers 1–3, 10):
+  - **Type-ahead**: Contract searches the number and reference only, Active contracts. A contract is taken only when picked (a
+    click, or Enter on the highlighted one).
+  - **Carrier**: filled from the contract. Typed first, it narrows the search; changing it clears the contract, reference and
+    lines.
+  - **The magnifier's finder**: POL, POD (linked ports match), customer (the named account; open contracts too), valid on,
+    drafts, carrier chips. One row per fitting line; Use takes the contract with only that line.
+  - **Endpoint**: both use GET `/api/allocations/contracts` (`q`, `carriers`, `pol`, `pod`, `account`, `validOn`, `drafts`,
+    `include`, `limit`), local and `contract_source=remote` alike. Each contract comes with its legs and routings, `fits` (the
+    lines that match the ports) and the configurations already on it. `ctx.hydrateContractRows` is exposed by
+    routes/contracts.js for it. The old form loaded only the first 50 contracts (GET /api/contracts' default limit).
+- **The customer** (answers 4–6): defaults only from the contract's named account ID; a contract that keeps the name only
+  leaves it empty, with a note. A request that leaves `customerId` out gets the same default on the server (as before);
+  sent empty, it is any customer. Another customer is allowed: the API answers `notNamedAccount: true` (by ID, or by name for a
+  name-only contract), shown on the form and on the list. The server no longer forces the named account. The lookup lists every
+  customer, the named account and its group first (GET `/api/allocations/customer-group?customerId=`, `resolveCustomerGroup`),
+  in two columns: name, and ID with Copy.
+- **Scope, ports and service** (answers 7 and 9):
+  - **Ports**: the ticked lines (and routings added here) fix POL and POD ("fixed"); otherwise they are entered ("enter it"). A
+    contract with no lines and nothing added stores the configuration's own POL/POD (an "open contract").
+  - **Service code**: every loop code on the contract's lines is an option. Several → All (`loop_code` '', the default: booking
+    searches every service the contract supports) or one code, which ticks the lines sailing on it. One code → filled in and
+    locked. None → any, or typed.
+  - **Routings added to one configuration**: POL/POD pairs in `allocation_own_routings`, id `ARTG-…`, the contract untouched.
+    Real UN/LOCODEs in Port Locations, POL ≠ POD, not already a line on the contract. A linked-port twin of a line is a
+    `warnings` entry in the response, not a refusal. Taking one off that a linked shipment travels on is refused (409).
+    The pop-up's POL and POD are look-up fields (2026-12-16, mockup edition 3l, the user's "add a autoresolution and lookup option
+    as per our design defaults"; `PortLookupField.jsx`): a UN/LOCODE or a place name, the matching ports listed under the field
+    (`api.ports.search`, code or name); an exact UN/LOCODE is taken as typed once Port Locations knows it, and a name that only one
+    port matches, or exactly one port's name, is taken on Enter, Tab or leaving the field (`onePortFor`; with several, nothing is
+    taken until one is picked). The in-field magnifier opens the shared port lookup (`PortPickerModal`, which takes an
+    `initialSearch`) on what was typed. A five-letter text that isn't a known code is searched as a name, not refused.
+  - **Duplicates**: same scope (a shared ticked line; an added pair; an open contract's POL/POD), services that overlap (All
+    overlaps every code), same customer and commodity, overlapping periods. The mirror for the form: `findClashes` in
+    `src/utils/spaceConfigRules.js`.
+- **Allocated by ISO week: the planner** (answers 8, 11, S5):
+  - `allocations.week_reading`: 'period' (the default) = the Confirmed TEU for the whole period, spread evenly over its ISO
+    weeks (whole TEU, the remainder to the first weeks); 'week' = the same figure every week.
+  - `allocation_weeks (allocation_id, week = the Monday, teu)` holds each week's TEU as planned. A week only partly in the
+    period gets a full share. Any week can be changed, as long as the weeks add up to no more than the confirmed TEU plus the
+    overbooking (else 400 "The weeks add up to N TEU, M more than …"). A new Confirmed TEU or new dates spread it again.
+  - **Migration (startup, once)**: a weekly configuration saved before the planner became `week_reading='week'` with every week
+    at its old TEU, so its space didn't change.
+- **Overbooking** (answer 11): `overbook_mode` ('' off, 'pct' % of the Confirmed TEU, 'teu' TEU on top) and `overbook_value`.
+  Allocated by Period it is room above the space (`overbookTEU`). By ISO week it is planned into the weeks, nothing on top. Phase
+  1 stores, shows and checks it against the planner only; its effect on booking (the warnings, the steering pick) is phase 2.
+- **One reader for a configuration's space**: `lib/space-plan.js`, browser twin `src/utils/spacePlan.js` (parity test).
+  - **Functions**: `weekPlan`, `overbookTeu`, `spaceOf(config, monday)`, `periodSpaceOf`, `spaceOverRange`, `overbookRoomOf`,
+    `spaceLabel`.
+  - **Fields the API adds**: `spaceTEU` (the space for the week shown, or the period), `periodSpaceTEU`, `overbookTEU`,
+    `plannedWeeks`, `ownRoutings`, `notNamedAccount`, and `plannedTEU` on each week.
+  - **Who reads them**: the space badge (server.js) and the overage message (`ctx.spaceForDate`), Where to book's free space,
+    the list and its week breakdown, the bell, the shipment form's contract picker, Contracts & Schedules' space panel, the
+    Dashboard and Landing totals (`teuOverRange` / `periodTeuOf` read the planned weeks), and Lane Steering's labels.
+  - **`allocatedTEU` stays the typed Confirmed TEU**: never multiply it by weeks.
+- **`/match`**: open-contract configurations by their stored POL/POD (linked ports included); added routings by their pair
+  (`matchedOwnRoutingId`; `matchedRoutingId` stays empty, since it is no contract routing); service All fits any sailing.
+- **Tests**:
+  - **New**: `tests/space-config-contract-first.test.js` (82 on the CI replica: every rule above, the finder, the group).
+  - **Updated**: tests/space-config-lines (All and another customer, the user's new rules); weekly-space, where-to-book,
+    steering-verdict and cypress where-to-book send `weekReading: "week"` (they test "the TEU every week").
+  - **Vitest**: `spacePlan.parity.test.js` (26), `spaceConfigRules.test.js` (17), `SpaceConfigurationsPage.test.jsx` (the
+    form's six).
+  - **Cypress**: `space-config-form.cy.js`; space-holds' form test opens the fold.
+
+### 8.72 Steering on the shipment: Where to book, prices, reason codes (2026-12-13, TKT-H1RG0U, phase 2 of 3)
+
+Mockup "Space configuration, contract first", https://claude.ai/artifact/5HKaMydVHNEYuwn7ULqEJK, the steering view (S1–S10e, D1,
+D3, all decided 2026-12-11). The user's answers when phase 2 started (2026-12-13): the S10c block only in Where to book and the
+contract search; reason codes built like Charge Codes, no mockup; one Where to book pop-up for Contracts & Schedules and the New
+Shipment form. Epic TKT-DSWSBQ; reason codes were TKT-JD3KC8. Phase 3 (the Dashboard views) follows.
+
+- **Reason codes** (`reason_codes`, `lib/reason-codes.js`, `ctx.reasonCodes`, `routes/reason-codes.js`):
+  - **Functions**: `steer_against` (booking lower than an option with space, S2), `steer_without` (going without the steering,
+    S8), `space_skip` (skipping a space configuration on a lane no steering covers, D3). A code lists the functions it can be
+    picked for; `needs_note` asks a typed note (Other).
+  - **Seeded once** on an empty table: the mockup's five steering reasons and Other, and the four space-skip reasons the contract
+    picker had (`SKIP_REASONS`, now codes EXHAUSTED, CARRIER_DIRECT, CUSTOMER_REQUEST, OPERATIONAL_EXCEPTION; an old stored
+    lower-case value still matches its code).
+  - **API**: GET `/api/reason-codes` (?function=, ?all=1 for retired ones), `/functions`; POST/PUT/DELETE for admins and trade
+    managers. A code a shipment carries (steering or skip reason) is retired, not removed (409).
+  - **Screens**: Master Data → Reason Codes (`MdmReasonCodesPage.jsx`, under Lane Steering, Trade Horizon Next): the list, a filter
+    by function, the dialog with the functions as ticks, retire. Pickers read `useReasonCodes(fn)` (src/hooks, cached per
+    function; the page calls `reloadReasonCodes`).
+  - `check(fn, code, note)` → `{ code, label, text }` (text = the label, with the note after Other) or `{ error }`.
+- **The price for the shipment's own containers** (S10–S10e, `lib/contract-price.js`, pure):
+  - `priceFor({ rates, containers, routingId, date, usd, isOceanFreight })` → `{ totalUsd, lines, missing, unconverted, complete }`.
+  - Each container type's rows × its count; a flat ocean-freight row (no type) prices every type; rows with no type once per
+    container they apply to; per B/L once; per kg / per cbm on the containers' weight and volume.
+  - **`contract_rates.applies_to`** (S10a, marked on each rate row): '' every container, 'reefer', 'dg'. In the monolith, the
+    Contract Management Service (schema, `mapRate`, save) and the contract editor's "Applies to" column (`MdmContractsPage.jsx`).
+  - **Reefer** (S10b): its own type's rows, else the dry type's (20 → 20DC, 40 → 40HC, 45 → 45HC) plus the reefer rows.
+    **Non-operating reefer** (S10d): its dry type, no reefer rows. **Validity** (S10e): the rows valid on the ETD, else on the
+    cargo-ready date. **Routing**: the booked line's rows plus the contract-wide ones.
+  - **USD**: every amount through `ctx.usdConverter()` (the FX rates, and the dollar pegs of AED, SAR, QAR, OMR, BHD, JOD in
+    `toUsd`: until now an amount in those was read 1:1 as dollars). Not the stored `amount_usd`.
+  - **Missing** (S10c): a type the contract doesn't price → `missing`, the total incomplete, never best rate, and
+    "The contract does not support the following container types: …". A contract with no rate rows at all prices none (on the
+    user's database only AUDIT test contracts have none, 2026-12-13; tests give their contracts a rate).
+  - **Where it is served**: each Where to book option's `price`, and `/api/contracts/match`'s `price` per match when given
+    `?shipmentId=` (only a shipment the caller can see) or `?containers=40HC,40HC,20DC-DG,40RF-NOR` (the New Shipment form's typed
+    containers, one token each, `-DG` / `-NOR` flags; `containersFromParam`, browser twin `containersParam` in
+    `src/utils/steeringBooking.js`). The picker's old total (every rate row added once) is gone.
+- **Where to book's statuses and the pick** (`lib/where-to-book.js`, S1, S3, S4, S6):
+  - Each option: **available** (a configuration with real free space ≥ the shipment's TEU, or order only), **overbooking** (fits
+    only with a Period configuration's overbooking room, `overbookTEU`), **full** (past even that), **unpriced** (S10c),
+    **skipped** (as before). Each option also carries `routingId` (the line that covers the route).
+  - **The pick** (S6): the first available; only when none, the first with room in its overbooking; else the first full one
+    (which then gets the warning). An unpriced option is never the pick. `bestRank`: the lowest complete price.
+  - **Against the steering** (S2, S4): booking an option while a higher one is available. Booking #1 while it is full, or an
+    option inside its overbooking, isn't.
+  - **A saved shipment isn't counted against itself** (audit TKT-OUGJ89 A1, 2026-12-16): `matchAllocations(…, { shipmentId })`
+    reports per configuration how much of the shipment its figures hold (`ownConfirmedTEU`, `ownPendingTEU`: nothing once its
+    booking is rejected, only what the carrier confirmed of a partial confirmation), and the statuses and the pick judge the room
+    as free space plus that. The figures shown stay the configuration's own.
+  - **Escalations** (`lib/booking-escalations.js`): an unpriced option stays usable in the alternatives, its note saying what
+    the contract doesn't price (the S10c block is only Where to book and the contract search); the no-answer switch follows the
+    pick and passes it by.
+- **Booking through Where to book or the contract search** (`lib/steering-booking.js`, `ctx.steeringBooking`):
+  - The shipment's save (POST /api/shipments with the form's `containers`, PUT /api/shipments/:id) takes `bookedFrom`
+    ("where-to-book" | "search"), `steeringReasonCode` + `steeringReasonNote`, `overageAcknowledged`. Without `bookedFrom`
+    nothing changes for other callers.
+  - **Checked before the write**: the price (400 `CONTRACT_UNPRICED`); booking lower than an available option needs a
+    steer_against code; the search on a steered lane needs a steer_without code (400 `REASON_REQUIRED`); past a configuration's
+    space and its overbooking needs `overageAcknowledged` (409 `OVERAGE` with the facts).
+  - **Unsteered** (D1): from the search on a steered lane, `steering_mode='unsteered'`, no space configuration
+    (`allocation_id` cleared), verdict `unsteered`, History "Booked without steering". A booking from Where to book sets the mode
+    back to ''; a contract change any other way clears it, the escalation's rebook included (audit A4). A copy never carries it
+    (COPY_SKIP, A3); a split part does (same order, same contract).
+  - **History**: BOOKED_OUT_OF_ORDER (with the code's words), BOOKED_WITHOUT_STEERING, BOOKED_INTO_OVERBOOKING (no warning was
+    shown), SPACE_OVERAGE (the warning was shown, booked anyway); the space events carry their facts.
+  - **D3**: on a steered lane the steering's reason replaces the space-skip reason; `space_skip_reason` (now a code, its words in
+    History and the message, `spaceSkipNote` for Other) stays for lanes with no steering line.
+  - **The badge** (`recomputeSpaceBadge`): '' | `overbooking` (inside the room) | `exceeded` (past it), shown "In overbooking" /
+    "Space exceeded"; the old `warning` from an overage reason is gone.
+  - **Again at Send** (S7): GET `/api/shipments/:id/space-check` → `{ over, intoOverbooking, overBy, … }`; Send Booking Request
+    shows the same warning while the shipment is over, with Send anyway (never blocked). It and the overage check read
+    everyone else's figures (`ctx.allocationFigures(id, date, { exceptShipmentId })`) and put the shipment on top: its
+    `confirmedTEU`/`pendingTEU` are the other shipments' (audit A1). The badge is re-checked on an overbooking change too (A2).
+- **The screens**:
+  - **`src/components/shared/WhereToBookDialog.jsx`** (Trade Horizon Next, portaled): the options as cards (the pick,
+    overbooking, full, can't be booked; the space bar `SpaceBar.jsx`: confirmed, pending, the overbooking zone; the buy price
+    with Lines; best rate), "After booking on option N", the verdicts (blocked, against with its reason picker, into the
+    overbooking, over), "Don't use the steering: search contracts…" → a steer_without reason → the contract search.
+    `OverageWarning` ("<carrier> may reject this booking", Book anyway / Send anyway) is shared by the pop-up, the search and
+    Carrier Booking.
+  - **The contract search** (`ContractPickerModal`, ShipmentFormPage.jsx): on a steered lane it opens as the pop-up; after "Don't
+    use the steering" it lists the contracts with the reason, the way back, no space configurations. Every contract with the
+    server's price; an unpriced one can't be taken. A configuration past its space and overbooking: "Book here anyway" → the
+    warning (`OVERAGE_REASONS` gone); into the overbooking, a note, no warning. Skip reasons are space_skip codes. Its pick goes
+    to the save with `bookedFrom: "search"`.
+  - **Where it opens**: Contracts & Schedules (Change Contract; with no contract, the steering block's "Where to book"), the New
+    Shipment form's contract step (`ContractField`, typed containers), the contract-mismatch pop-up (the saved shipment).
+  - **Contracts & Schedules' steering block** (`SchedulesParts.jsx`): the tags booked here / booked unsteered · not counted /
+    the pick / overbooking / full / can't be booked / order only / skipped; the Overbooking figure; the lines for unsteered (with
+    its reason), out of order (with its reason), over the space or in the overbooking, each with Open History.
+- **Tests**: backend `tests/contract-price.test.js` (16), `tests/reason-codes.test.js` (15), `tests/where-to-book-phase2.test.js`
+  (32), `tests/contract-applies-to.test.js` (10, local and remote); `tests/where-to-book.test.js` reads the S6 pick. Vitest
+  `steeringBooking.test.js` (14, parity of the container parameter), `WhereToBookDialog.test.jsx` (9),
+  `MdmReasonCodesPage.test.jsx` (5), two steering-block cases in `SchedulesParts.test.jsx`. Cypress `where-to-book.cy.js` (the
+  pop-up and a reason code) and `where-to-book-dialog.cy.js` (full + the warning, unpriced, unsteered).
+
 ## 9. Data Flow Diagrams
 
 The four diagrams in this section (shipment creation with auto-screening; contract recalculation;
@@ -6662,6 +6882,7 @@ continues; don't rewrite history once an item's checked.
 | 2026-12-04 | **Pre-release audit of 0.91.20 (TKT-90NLYC)** (the user: "perform the audit automatically"): everything since v0.91.19 (the session check, the PDF signature read by its DER length, the stale-dated tests TKT-WZ9QM1, validation phases 2a and 2c–2e of TKT-H2C02L, §8.64), read path by path against every other writer of the same data: every INSERT/UPDATE/DELETE of shipment_legs, shipment_services and containers; every screen that calls POST …/documents/generate and the data it passes to the prerequisite check; the order of each new check against the writes after it. | **One finding, fixed (In Testing).** Verified on the CI replica: backend 152/152 files, Vitest 708/708, Cypress 44/44 (325/325) in Edge. | **A1 TKT-OXFS22**: PUT `/api/shipments/:id/schedules/:scheduleId` wrote the sea legs' vessel, voyage, dates and carrier directly, so a sailing moved to leave before the pick-up arrived saved; it now runs the leg routes' save rule (400 `ROUTE_RULES`), and a call that moves no leg isn't judged (Contracts & Schedules saves the legs first). Noted, by design: the carrier's facts write legs without the rules (its version, the escalation rebook, AIS, Track & Trace); quote conversion is exempt until 2b; the template resolve route sits behind the global `/api` sign-in. Found while verifying: `vite build` failed every time from a lower-case `c:` working directory (taken for an intermittent failure, TKT-BW4XON); `vite.config.js` sets `root` with the drive letter in capitals. |
 | 2026-12-04 | **Pre-release audit of 0.91.21 (TKT-T9YOX9)** (the user: "run an audit, fix the findings, create the commit, and push it to main with a version bump"): everything since v0.91.20 (validation phase 3's rest TKT-A5T5YD, phase 4 TKT-80GV6C, Parties & Offices and Conditions in Trade Horizon Next §8.65), read path by path: the check route's scope and lock; every problem the rules report against a marked field on its page; App.jsx's address guard and idle sign-out; each editor's leave-time save against "leaving never does anything final"; the transport document card's single send; the restyle's ids and its new reads. | **One finding, fixed (In Testing).** Verified before the release run: ShipmentCheck.test.jsx 10/10, PartiesConditionsNext.test.jsx 7/7. | **A1**: a save refused for a problem it ADDS (clearing the Incoterm in Edit conditions) also turned the summary under the header into "This change can't be saved yet: fix one of these first", over an empty list when the saved shipment passes, or over its older problems, which wouldn't let that save through. Only the server's "has problems to fix first" refusal (no problem `added`) shows the list now (`refusalFrom`, ShipmentCheck.jsx; App.jsx); the toast names what the change adds. |
 | 2026-12-11 | **Pre-release audit of 0.91.22 (TKT-T391WX)** (the user: "audit before creating the commit, fix any findings, run the tests locally, then create the commit and push with a version bump"): everything since v0.91.21 (validation phase 2b TKT-VP6HMB §8.64, Test Tools by scope R6 TKT-58E1KT and R7, splitting and putting back C1 §8.67, carrier-answer e-mails C2 §8.68, copying C3 §8.69, carrier notifications one at a time per booking TKT-OM8V4W, the Charge Codes list K1 §8.70), read path by path: the four new route files' roles and sides; every new `/api/shipments/:id/…` route against the scope, lock and imported guards; split and copy against the shipment's rules, their transaction and the imported flag; the put-back's send through `ctx.sendBookingUpdate`; the notice's once-per-message claim; every K1 path that posts, bills, adjusts, reverses, puts on a statement or exports; quote conversion's fills; the webhook lane. | **Six findings, all fixed (In Testing).** tests/release-audit-0922.test.js (in the npm chain). | **A1** (low): putting a split part back on an imported shipment answered "No active booking integration" (nothing was sent: the request runs in `importedShipmentContext`); `/put-back` is on `IMPORTED_SENDING_PATHS` now → 409 IMPORTED_SHIPMENT. **A2** (medium): a BC01 that couldn't be rendered stopped the carrier-answer e-mail; it now goes without it, saying why. **A3** (low): GL Export's held-back record lived on the module, so two runs at once reported each other's; it is each run's own. **A4** (low): a charge name only a Charge Default line or a GL mapping used could be renamed, orphaning them; refused now, naming what uses it. **A5** (low): `PUT …/booking-notices` without `enabled` switched the e-mails off; it keeps the switch. **A6** (low): a recipient's name went into the To header with < > or line breaks; cleaned on save. |
+| 2026-12-16 | **Pre-release audit of 0.91.23 (TKT-OUGJ89)** (the user: "when done, start the audit, then create the commit and push with a version bump"): everything since v0.91.22 (the space configuration form contract first TKT-9BG2J9 §8.71, steering on the shipment TKT-H1RG0U §8.72, reason codes TKT-JD3KC8, the routing pop-up's port look-up), read path by path: the new and changed routes' roles and every shipment id through the access filter (the space check, the contract match with prices, Where to book); the configuration save (the planner, overbooking, added routings, routings in use); the booking checks on POST/PUT /api/shipments; every reader of a configuration's figures against the bucket rules (Confirmed / Pending / Rejected, ended holds, partial confirmations, the week); the new `shipments` columns against split and copy; every path that changes a contract against `steering_mode`; the contract service's `applies_to`; the pegged currencies. The user found a fifth while the tests waited: stale dev instances. | **Five findings, all fixed (In Testing).** tests/release-audit-0923.test.js and tests/dev-stack.test.js (in the npm chain); A5 checked live on the replica. | **A1** (medium, TKT-XNXB4T): a shipment's own TEU was counted against it. The space check at Send and a booking's overage check took its whole TEU off the figures, which hold it only while its booking counts (a rejected booking sent again after another took the space got no warning); Where to book showed a saved shipment's own configuration full for itself. Now `allocationFigures(…, { exceptShipmentId })` gives everyone else's figures, `matchAllocations` reports `ownConfirmedTEU`/`ownPendingTEU`, and the statuses, the pick and the browser's `bookingFacts`/`configFor`/`factsFromSpaceCheck` add back only that. **A2** (low, TKT-HV8YA3): changing the overbooking didn't re-check the badges; it does. **A3** (low, TKT-SPJO1A): a copy came out "unsteered" with the first one's reason code; `steering_mode`/`steering_reason_code` are in COPY_SKIP. **A4** (low, TKT-31WYEA): booking as instructed after an escalation left the booking "unsteered"; the rebook clears it. **A5** (medium, TKT-S9K84X, found by the user: "we are ending up with stale instances again"): Shutdown Dev Server stopped the monolith only, and `concurrently` kept the seven services and Vite running (ports held, the services' pglite open); the services had no clean stop at all. Now each service closes its HTTP server and database on Ctrl+C, SIGTERM or a loopback-only `POST /internal/dev/shutdown` (`lib/db.js close()`), Vite answers `/__cargodesk/dev-shutdown`, and `lib/dev-stack.js` stops them all before the monolith (the button, `?stack=1`); the plain route still stops the monolith alone. |
 | 2026-11-24 | **Pre-release audit of 0.91.18 (TKT-T3QZ6Z)**: everything since v0.91.17 (§8.58: the booking request's six points TKT-JV1SF2 with the transport document and loading, D1 TKT-ML3GRC, the House B/L panel's screens 1–4, the SMDG leading-zeros warning). Method: the diff read path by path against every reader of the same data (each `termsOf` caller, each Freight Terms reader, the booking send and update, remote customer mode, the House B/L statement, the facilities import); live checks on the CI replica (an untouched FOB booked, a refused DG send, a Completed shipment, an off-list Freight Terms); the user's database read for the Freight Terms in use. | **5 findings (1 medium, 4 low); all fixed the same day** | A TKT-TY4AOH Freight Terms defaulted to Prepaid, so with D1 an untouched FOB booked freight Prepaid → follows the Incoterm until picked (the user: "Follow the Incoterm"); B TKT-FXZUWR a refused send saved the payment terms (pre-existing since v0.91.15) → saved only after every check; C TKT-W29BNX a locked shipment's cards offered a save → read-only; D TKT-UKAFDT any Freight Terms text accepted, readers disagreed → three values, one reader; E TKT-EYDOU0 the transport document said "sent with the booking" after it went → "goes with the next update". **Sound:** party details in remote customer mode; no key collisions in the booking body; clauses cleared when none are sent; the new route scope-, side- and lock-guarded, validated, logged. Tests: tests/release-audit-0918.test.js, paymentTerms.parity.test.js, TransportDocumentCard.test.jsx. |
 | 2026-11-22 | **Pre-release audit of the first-start reference data (TKT-QXISZ8)**, before 0.91.17: everything since v0.91.16 (§8.57: lib/reference-data.js, the SMDG first-start download, GET /api/reference-data, npm run seed / setup, CI without a seed step, the Dockerfile, the MDM Service's seed file). Method: the new code read against everything touching the same tables (Reset Demo Data, mdm_source=remote, the startup chain and port caches, Docker, the documents and page that show facility data); live checks on the CI replica (a real reset, restarts, production mode, a tampered database) and on a copy of the user's database. | **4 findings (1 medium, 2 low, 1 kept and documented) + the Excel-dates bug; all fixed the same day** | R1 TKT-N0KINO Reset Demo Data wiped facilities, hs_codes and reference_data_loads (SMDG gone for good, deleted rows back on the next start) → preserved; R2 TKT-LR6UIL one failing dataset stopped the rest → each on its own; R3 TKT-39M0YA a failed History line read as a failed download → separate; R4 TKT-E4KE62 an upgraded install adds every missing file row once → documented; TKT-5OGR56 a spreadsheet re-save of the SMDG list lost its dates → read by the file's own order. **Sound:** /api/reference-data admin-only; the download URL fixed; facility data escaped in PU01/DL01, websites never links; concurrent starts on one Postgres safe; the uploaded CSV kept out of Docker builds. Pre-existing: a reset also wipes 20 Master Data-like tables; the user, 2026-11-23: "count them as demo, predefined data" (wiped by design). Tests: tests/reference-data.test.js, tests/admin-reset.test.js, tests/haulage-stops.test.js. |
 | 2026-11-18 | **Audit of the Carrier Booking folds (TKT-CJNFID)**, before their commit (§8.54). Method: the diff read path by path (the Next pages list, FoldSection/useFolds, the Details page, PaymentTermsCard, payable-at); the booking send in each state (Created, Pending, sent but not received, Confirmed, cancellation requested, Rejected, Cancelled); the payment terms before and after they are saved; the folds' accessibility; a real-browser pass on a copy of the user's database; and, at the user's question, the whole DCSA booking request against the Booking 2.0 spec. | **6 findings (1 high, 2 medium, 3 low): 5 fixed, D1 waits on a decision; the request review became story TKT-JV1SF2** | B1 TKT-KQYQU3 a booking request the carrier never received couldn't be sent again (409 "already pending", Send disabled; Review said to resend from Details), since 2026-10-09; B2 TKT-3G1MVU a refused request was announced as "Booking request sent"; D1 TKT-ML3GRC before the payment terms are saved, the booking card's Freight Terms and the freight row can disagree and sending applies the Incoterm's (since v0.91.15); B3 TKT-2ADXRB a folded section's aria-controls named a removed element; B4 TKT-39XAWL "In the booking request" looked like the whole request; B5 TKT-L7ESEV a requested cancellation read as plain Confirmed on Details. Checked clean: fold memory per user id, folds after a reload, a pill opens its section, Costs and charges from a folded section, the same payable-at in the booking, the SI and the preview, the header and » pill on both tabs. **Fixed:** B1 the server resends a `send_failed` request, Details offers Send ("Not received by <carrier>"); B2 the carrier's error in a red toast; B3 the body hidden, not removed; B4 "Payment terms in the booking request" and where the whole request is; B5 "Confirmed by <carrier> · cancellation requested". Tests: dcsa-lifecycle (resend, 409 once received), Vitest Details 6, FoldSection 3, PaymentTerms 7; Cypress folds + booking lifecycle/negative 12/12. |

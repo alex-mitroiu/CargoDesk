@@ -3,8 +3,8 @@
  * approved mockup https://claude.ai/artifact/KTkERe9u1qHg1yaESQaCEm, 2026-10-21):
  *   - Space Configurations: a weekly configuration reads "TEU/wk" and its week;
  *   - Lane Steering: the space behind each option, the line's note, and Check;
- *   - Schedules → Change contract: the Where to book panel with #1 pre-selected; booking #2 instead asks
- *     why (out of order), and the shipment's Contract area then says so;
+ *   - Schedules → Change contract: Where to book (the pop-up, phase 2 §8.72) with #1 picked; booking #2 instead asks
+ *     a reason code (out of order), and the shipment's Contract area then says so;
  *   - Dashboard → Steering: the rate and the shipment that didn't follow.
  *
  * Prerequisites:
@@ -43,7 +43,7 @@ describe("Where to book", () => {
       .then(() => newContract("MAEU")).then(c => { maeu = c; })
       .then(() => newContract("HLCU")).then(c => { hlcu = c; })
       // #1 MAEU holds 4 TEU a week; #2 HLCU has no space configured (order only).
-      .then(() => api("POST", "/allocations", { contractId: maeu.id, routingIds: [maeu.routings[0].id], allocatedTEU: 4, spaceBasis: "week",
+      .then(() => api("POST", "/allocations", { contractId: maeu.id, routingIds: [maeu.routings[0].id], allocatedTEU: 4, spaceBasis: "week", weekReading: "week",
         effectiveDate: inDays(-7), endDate: inDays(90) }))
       .then(res => { expect(res.status, JSON.stringify(res.body)).to.eq(201); maeuSpace = res.body; })
       .then(() => api("POST", "/lane-steerings", { originLane: "EU-N", destLane: "NAM", validFrom: inDays(-7), validTo: inDays(90),
@@ -110,26 +110,24 @@ describe("Where to book", () => {
     cy.screenshot("wtb-2-check", { capture: "viewport" });
   });
 
-  it("assigning the contract: #1 pre-selected; #2 instead asks why, and the shipment says out of order", () => {
+  it("assigning the contract: #1 picked; #2 instead asks a reason code, and the shipment says out of order", () => {
     goto(`shipments/${shipmentId}/schedules`);
-    cy.get('[data-testid="shipment-schedules-contract-btn"]', { timeout: 20000 }).click();
-    // A Pending shipment (no contract decided) starts at the contract type: Central, then search the contracts.
-    cy.get('[data-testid="shipment-schedules-contract-assign-type-field"]', { timeout: 10000 }).contains("button", "Central").click();
-    cy.get('[data-testid="shipment-schedules-contract-assign-search-btn"]').click();
-    cy.get('[data-testid="where-to-book"]', { timeout: 20000 }).should("be.visible");
+    // No contract yet on a steered lane: the steering block offers Where to book.
+    cy.get('[data-testid="shipment-schedules-where-to-book"]', { timeout: 20000 }).click();
+    cy.get('[data-testid="wtb-dialog"]', { timeout: 20000 }).should("be.visible");
     // Not on MAEU's space yet: all 4 TEU of the week are free.
-    cy.get('[data-testid="where-to-book-option-1"]').should("contain", "THE PICK").and("contain", "4 of 4 TEU free");
-    cy.get('[data-testid="where-to-book-book-1"]').should("contain", "Selected — confirm below");
-    cy.get('[data-testid="where-to-book-option-2"]').should("contain", "Only when MAEU is full");
-    cy.screenshot("wtb-3-panel", { capture: "viewport" });
+    cy.get('[data-testid="wtb-option-1-pick"]').should("contain", "steering pick");
+    cy.get('[data-testid="wtb-option-1"]').should("contain", "4 of 4 TEU free");
+    cy.get('[data-testid="wtb-option-1-radio"]').should("be.checked");
+    cy.get('[data-testid="wtb-option-2"]').should("contain", "Only when MAEU is full").and("contain", "order only");
+    cy.screenshot("wtb-3-dialog", { capture: "viewport" });
 
-    cy.get('[data-testid="where-to-book-book-2"]').click();
-    cy.get('[data-testid="shipment-form-contract-picker-confirm-btn"]').click();
-    cy.get('[data-testid="steering-warning-dialog"]').should("be.visible").and("contain", "#1 MAEU").and("contain", "4 TEU free");
-    cy.get('[data-testid="steering-warning-anyway"]').should("be.disabled");
-    cy.get('[data-testid="steering-warning-reason"]').type("The customer asked for Hapag-Lloyd");
-    cy.screenshot("wtb-4-warning", { capture: "viewport" });
-    cy.get('[data-testid="steering-warning-anyway"]').click();
+    cy.get('[data-testid="wtb-option-2-radio"]').check();
+    cy.get('[data-testid="wtb-verdict-against"]').should("contain", "Option 1 (MAEU");
+    cy.get('[data-testid="wtb-book"]').should("be.disabled");
+    cy.get('[data-testid="wtb-against-reason-code"]').select("CUSTOMER_CARRIER");
+    cy.screenshot("wtb-4-reason", { capture: "viewport" });
+    cy.get('[data-testid="wtb-book"]').should("not.be.disabled").click();
 
     // Picking a contract chains into the sailing search; leave it without a sailing.
     cy.get("body").then($b => {
@@ -142,7 +140,8 @@ describe("Where to book", () => {
     cy.screenshot("wtb-5-chip", { capture: "viewport" });
     api("GET", `/shipments/${shipmentId}`).then(res => {
       expect(res.body.steeringVerdict).to.eq("out_of_order");
-      expect(res.body.steeringReason).to.eq("The customer asked for Hapag-Lloyd");
+      expect(res.body.steeringReason).to.eq("The customer asked for another carrier");
+      expect(res.body.steeringReasonCode).to.eq("CUSTOMER_CARRIER");
     });
   });
 
@@ -151,7 +150,7 @@ describe("Where to book", () => {
     cy.get('[data-testid="dashboard-tab-steering"]', { timeout: 20000 }).click();
     cy.get('[data-testid="steering-report"]', { timeout: 20000 }).should("be.visible");
     cy.get('[data-testid="steering-report-count-out_of_order"]').invoke("text").should("match", /Out of order [1-9]/);
-    cy.get('[data-testid="steering-report-not-followed"]').should("contain", shipmentId).and("contain", "The customer asked for Hapag-Lloyd");
+    cy.get('[data-testid="steering-report-not-followed"]').should("contain", shipmentId).and("contain", "The customer asked for another carrier");
     cy.screenshot("wtb-6-dashboard", { capture: "viewport" });
   });
 });

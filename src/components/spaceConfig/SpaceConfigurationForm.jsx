@@ -1,578 +1,506 @@
-import { useState, useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import useSaving from "../../hooks/useSaving";
-import { T, todayIso } from "../../tokens";
+import useUnsavedChanges, { revealElement } from "../../hooks/useUnsavedChanges";
 import { api } from "../../api";
-import Btn from "../primitives/Btn";
 import Spinner from "../primitives/Spinner";
-import DatePicker from "../primitives/DatePicker";
-import { Field, Inp, Textarea, inputBase } from "../primitives/Form";
-import CarrierCombobox from "../shared/CarrierCombobox";
-import CustomerCombobox from "../shared/CustomerCombobox";
-import ConsumptionBar from "../shared/ConsumptionBar";
-import { mondaysBetween } from "../../utils/isoWeek";
-import LanePill from "../shared/LanePill";
+import { HZ, HZ_MONO, useHorizonFonts } from "../../pages/shipments/shipmentDetailTheme";
+import { pillBtnStyle, ctaStyle, DotPill } from "../../pages/shipments/schedules/SchedulesParts";
+import { NextFrame, GroundWash } from "../shared/NextFacts";
+import { FoldSection, FactsPills } from "../shared/FoldSection";
 import { HOLD_DAYS, CUTOFF_DAYS } from "../../utils/spaceHolds";
-import { contractLines, loopsOf, lineOnLoop, commodityCodesOf, findClashes, overlappingConfigs, periodProblems, periodDays,
-  nextFreePeriod, FAK_CODE } from "../../utils/spaceConfigRules";
+import { contractLines, loopsOf, commodityCodesOf, findClashes, clashLabel, periodProblems, accountOf, notNamedAccount, defaultsFor,
+  UNLOCODE, FAK_CODE } from "../../utils/spaceConfigRules";
+import { weekPlan, overbookTeu } from "../../utils/spacePlan";
+import ContractField from "./ContractField";
+import ContractFinder from "./ContractFinder";
+import CustomerField from "./CustomerField";
+import AddRoutingModal from "./AddRoutingModal";
+import WeekPlanner from "./WeekPlanner";
+import { fieldStyle, labelRowStyle, rowStyle, inputStyle, textareaStyle, noteStyle, tagStyle, segStyle, segBtnStyle, lineRowStyle, cardStyle, carrierChipStyle,
+  verdictStyle, pageTitleStyle, monoStyle } from "./scfStyles";
 
-// Space configuration form (approved mockup: https://claude.ai/artifact/MDkX8f7EEG3TNVquYeor3h).
-// Contract first: carrier → contract number → reference → loop → the reference's routing lines
-// (ticked; they share the TEU) → customer → commodity → period → TEU. Duplicates are checked per
-// routing line (same loop, customer and commodity in an overlapping period — the rule set on
-// 2026-09-30), so a reference can hold separate configurations for different lines, loops,
-// customers or commodities at the same time. The rules live in src/utils/spaceConfigRules.js;
-// the server applies the same ones (routes/allocations.js resolveConfig).
+// The space configuration form, contract first (TKT-PH7H6Y, 2026-12-12; mockup "Space configuration, contract first",
+// https://claude.ai/artifact/5HKaMydVHNEYuwn7ULqEJK, answers 1–11, the user's own arrangement). A page inside Space
+// Configurations (the arrangement's rows need about 2,000 px):
+//   Contract box  Contract · Carrier · Reference · POL · POD · Service code · Customer / Valid from · Valid to · Confirmed TEU /
+//                 the contract's summary
+//   Customer and lines  the reference's routing lines, ticked (they share the TEU), and routings added here only
+//   Space on this contract  Allocation by · Overbooking / the ISO-week planner / the contract's configurations and the verdict
+//   Alerts, minimum and holds  folded (the user's answer to ed. 3i question 12, 2026-12-12: "fold the holds"), a one-line
+//                 summary while folded: the utilisation alert, the minimum commitment, the holds rule, the notes
+// The rules are src/utils/spaceConfigRules.js and src/utils/spacePlan.js; the server applies the same ones
+// (routes/allocations.js resolveConfig).
 
-const box = (tone) => ({ background: T.bg, border: `1px solid ${tone || T.border}`, borderRadius: 8, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10 });
-const boxTitle = () => ({ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", gap: "4px 8px",
-  fontFamily: T.body, fontSize: 10.5, color: T.textMuted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".08em" });
-const hint = () => ({ fontFamily: T.body, fontSize: 11.5, fontWeight: 500, color: T.textMuted, textTransform: "none", letterSpacing: 0 });
-const note = () => ({ fontFamily: T.body, fontSize: 12, color: T.textMuted, lineHeight: 1.5, margin: 0 });
-const msg = tone => ({ fontFamily: T.body, fontSize: 12, lineHeight: 1.5, borderRadius: 6, padding: "8px 11px",
-  color: tone === "bad" ? T.danger : T.info, background: tone === "bad" ? T.dangerBg : T.infoBg });
-const choice = on => ({ display: "grid", gridTemplateColumns: "auto 1fr auto", gap: "4px 10px", alignItems: "center", padding: "9px 11px",
-  border: `1px solid ${on ? T.accent : T.border}`, borderRadius: 7, background: on ? T.accentBg : T.surface, cursor: "pointer" });
-const fmt = s => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "…");
-const fmtY = s => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "…");
-const range = (a, b) => `${fmt(a)} – ${fmtY(b)}`;
-
-// Origin / Destination Trade card (moved here from SpaceConfigurationsPage with the old form).
-const TradeCard = ({ testId, label, code, name, from }) => (
-  <div data-testid={testId} style={{ border: `1px solid ${T.border}`, borderRadius: 7, background: T.surface,
-    padding: "10px 12px", display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
-    <div style={{ fontFamily: T.body, fontSize: 10.5, color: T.textMuted, fontWeight: 600, textTransform: "uppercase", letterSpacing: ".08em" }}>{label}</div>
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      {code ? <LanePill code={code} /> : <span style={{ fontFamily: T.mono, fontSize: 12, color: T.border }}>—</span>}
-      {name && <span style={{ fontFamily: T.body, fontSize: 12.5, color: T.text }}>{name}</span>}
-    </div>
-    {from && <span style={{ fontFamily: T.mono, fontSize: 10.5, color: T.textMuted }}>{from}</span>}
+const fmtDay = s => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "…");
+const fmtDayY = s => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+const up = s => String(s || "").trim().toUpperCase();
+const Tag = ({ color, children, testId }) => <span data-testid={testId} style={tagStyle(color)}>{children}</span>;
+const Field = ({ label, tags, width, children, testId }) => (
+  <div data-testid={testId} style={fieldStyle(width)}>
+    <span style={labelRowStyle()}>{label}{tags}</span>
+    {children}
   </div>
 );
 
-const ChainChips = ({ chain }) => {
-  if (!chain) return <span style={note()}>No legs</span>;
-  const parts = [["PKU", chain.pku], ["POL", chain.pol], ["VIA ORIGIN", chain.viaOrigin], ["VIA DEST.", chain.viaDestination], ["POD", chain.pod], ["DEL", chain.del]].filter(([, v]) => v);
-  return (
-    <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 4, fontFamily: T.mono, fontSize: 12, fontWeight: 600, color: T.text }}>
-      {parts.map(([k, v], i) => (
-        <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-          {i > 0 && <span style={{ color: T.textMuted }}>→</span>}
-          <span><span style={{ fontFamily: T.body, fontSize: 8.5, fontWeight: 700, color: T.textMuted, letterSpacing: ".07em", marginRight: 3 }}>{k}</span>{v}</span>
-        </span>
-      ))}
-    </span>
-  );
-};
-
-// Contract validity as a strip: one row per other configuration of this reference, the one being
-// entered on the bottom row (red when it has a problem).
-const Timeline = ({ from, to, others, current, bad, clashIds }) => {
-  const DAY = 86400000, t = s => new Date(`${s}T00:00:00Z`).getTime();
-  const lo = t(from), hi = t(to) + DAY, span = hi - lo;
-  if (!(span > 0)) return null;
-  const pos = s => Math.max(0, Math.min(100, (t(s) - lo) / span * 100));
-  const end = s => Math.max(0, Math.min(100, (t(s) + DAY - lo) / span * 100));
-  const rows = Math.max(1, others.length), newTop = 4 + rows * 20, trackH = newTop + 22, tickTop = trackH + 3;
-  const block = (c, top, tone) => (
-    <div key={c.id || "new"} title={c.title} style={{ position: "absolute", top, height: tone === "new" ? 18 : 16, left: `${pos(c.from)}%`,
-      width: `${Math.max(1.5, end(c.to) - pos(c.from))}%`, borderRadius: 4, padding: "0 5px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-      fontFamily: T.mono, fontSize: 10, fontWeight: 600, lineHeight: tone === "new" ? "14px" : "14px",
-      background: tone === "clash" || tone === "bad" ? T.dangerBg : tone === "new" ? T.accentBg : T.surfaceHover,
-      color: tone === "clash" || tone === "bad" ? T.danger : tone === "new" ? T.accent : T.textMuted,
-      border: `${tone === "new" || tone === "bad" ? 2 : 1}px solid ${tone === "clash" || tone === "bad" ? T.danger : tone === "new" ? T.accent : T.border}` }}>
-      {c.label}
-    </div>
-  );
-  const months = [];
-  const m = new Date(lo); m.setUTCDate(1); m.setUTCMonth(m.getUTCMonth() + 1);
-  for (let x = m.getTime(); x < hi - 5 * DAY; ) {
-    const p = (x - lo) / span * 100;
-    if (p > 12 && p < 88) months.push([p, new Date(x).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" })]);
-    const n = new Date(x); n.setUTCMonth(n.getUTCMonth() + 1); x = n.getTime();
-  }
-  return (
-    <div style={{ overflowX: "auto" }}>
-      <div data-testid="space-config-timeline" role="img" aria-label={`Contract validity ${range(from, to)} with this reference's configurations`}
-        style={{ position: "relative", minWidth: 360, height: tickTop + 14 }}>
-        <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, borderRadius: 5, background: T.surface, border: `1px dashed ${T.border}` }} />
-        {others.map((c, i) => block(c, 4 + i * 20, clashIds.includes(c.id) ? "clash" : "taken"))}
-        {current && block(current, newTop, bad ? "bad" : "new")}
-        <span style={{ position: "absolute", top: tickTop, left: 0, fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>{fmt(from)}</span>
-        <span style={{ position: "absolute", top: tickTop, right: 0, fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>{fmt(to)}</span>
-        {months.map(([p, l]) => <span key={l + p} style={{ position: "absolute", top: tickTop, left: `${p}%`, transform: "translateX(-50%)", fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>{l}</span>)}
-      </div>
-    </div>
-  );
-};
-
-const SpaceConfigurationForm = ({ init = {}, tradeLanes = [], onSave, onCancel }) => {
-  const isEdit = !!init.id;
-  const [contracts, setContracts] = useState(null);
-  const [configs,   setConfigs]   = useState([]);
-  const [carrierCode, setCarrierCode] = useState(init.carrierCode || "");
-  const [number,      setNumber]      = useState(init.contractNumber || "");
-  const [contractId,  setContractId]  = useState(init.contractId || "");
-  const [loopCode,    setLoopCode]    = useState(init.loopCode || "");
-  const [routingIds,  setRoutingIds]  = useState(init.routingIds || []);
-  const [customer,    setCustomer]    = useState({ id: init.customerId || "", name: init.customerName || "" });
-  const [commodity,   setCommodity]   = useState(init.commodityCode || "");
-  const [effectiveDate, setEffectiveDate] = useState(init.effectiveDate || "");
-  const [endDate,       setEndDate]       = useState(init.endDate || "");
-  const [teuStr,        setTeuStr]        = useState(init.allocatedTEU ? String(init.allocatedTEU) : "");
-  // Per period (the whole period's TEU) or per week (that TEU every ISO week, nothing carried
-  // over) — Epic TKT-KFGL81, Story 1.
-  const [spaceBasis,    setSpaceBasis]    = useState(init.spaceBasis === "week" ? "week" : "period");
-  const [alertThreshold, setAlertThreshold] = useState(init.alertThreshold ?? 80);
-  const [minTeuStr,     setMinTeuStr]     = useState(init.minimumTEU != null ? String(init.minimumTEU) : "");
-  // Space holds (TKT-K1RODK): off = CargoDesk's fixed 5 days, 7 before departure; on = this configuration's own.
-  const [holdOwn,       setHoldOwn]       = useState(!!init.holdOwnRule);
-  const [holdDaysStr,   setHoldDaysStr]   = useState(String(init.holdDays ?? HOLD_DAYS));
-  const [holdCutStr,    setHoldCutStr]    = useState(String(init.holdCutoffDays ?? CUTOFF_DAYS));
-  const [holdAction,    setHoldAction]    = useState(init.holdAction === "flag" ? "flag" : "release");
-  const [notes,         setNotes]         = useState(init.notes || "");
-  const [lanes,         setLanes]         = useState({});
-  // The configuration's Origin / Destination Trade. Derived from the first ticked line's ports;
-  // a stored lane is kept when editing (it may have been set deliberately), and Override lets the
-  // user pick another lane, as the old form did.
-  const [originLane,    setOriginLane]    = useState(init.originLane || "");
-  const [destLane,      setDestLane]      = useState(init.destLane || "");
-  const [laneOptions,   setLaneOptions]   = useState({});
-  const [laneOverride,  setLaneOverride]  = useState(false);
-  const [commodityNames, setCommodityNames] = useState({});
-  const [serverErr,     setServerErr]     = useState("");
-  const [isSaving,      withSaving]       = useSaving();
-
-  useEffect(() => {
-    // GET /api/contracts with no filters: every contract with its legs and routings.
-    api.contracts.search().then(r => setContracts(Array.isArray(r) ? r : r.results || [])).catch(() => setContracts([]));
-    api.allocations.list().then(setConfigs).catch(() => setConfigs([]));
-  }, []);
-
-  // Once contracts load, a prefilled contract (edit / renew) sets the number it belongs to.
-  useEffect(() => {
-    if (!contracts || !contractId) return;
-    const c = contracts.find(x => x.id === contractId);
-    if (c) { setNumber(c.contractNumber); if (!carrierCode) setCarrierCode(c.carrierCode); }
-  }, [contracts]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const forCarrier = useMemo(() => (contracts || []).filter(c => c.carrierCode === carrierCode
-    && (c.status === "Active" || c.status === "Draft" || c.id === init.contractId)), [contracts, carrierCode, init.contractId]);
-  const numbers = [...new Set(forCarrier.map(c => c.contractNumber))].sort();
-  const records = forCarrier.filter(c => c.contractNumber === number);
-  const contract = (contracts || []).find(c => c.id === contractId) || null;
-  const lines = useMemo(() => contractLines(contract), [contract]);
-  const loops = loopsOf(lines);
-  const commodities = commodityCodesOf(contract);
-  const locked = !!contract?.namedAccountId;
-  const customerId = locked ? contract.namedAccountId : customer.id;
-  const customerName = locked ? contract.namedAccount : customer.name;
-
-  // Picking a reference fills in whatever has only one possible value.
-  const applyContract = c => {
-    setContractId(c?.id || ""); setServerErr("");
-    const ls = contractLines(c), lp = loopsOf(ls);
-    const loop = lp.length === 1 ? lp[0] : "";
-    setLoopCode(loop);
-    const tickable = ls.filter(l => lineOnLoop(l, loop));
-    setRoutingIds(tickable.length === 1 ? [tickable[0].id] : []);
-    const cc = commodityCodesOf(c);
-    setCommodity(cc.length === 1 ? cc[0] : "");
-    setCustomer({ id: "", name: "" });
-  };
-  useEffect(() => { if (records.length === 1 && records[0].id !== contractId && !isEdit) applyContract(records[0]); }, [number]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Trade per line end, and the commodity descriptions, fetched once per port / code.
-  useEffect(() => {
-    const ports = [...new Set(lines.flatMap(l => [l.chain?.pol, l.chain?.pod]).filter(p => p && !(p in lanes)))];
-    ports.forEach(p => api.portLanes(p)
-      .then(d => { setLanes(x => ({ ...x, [p]: d.primary || "" })); setLaneOptions(x => ({ ...x, [p]: d.lanes || [] })); })
-      .catch(() => setLanes(x => ({ ...x, [p]: "" }))));
-    commodities.filter(c => !(c in commodityNames)).forEach(c =>
-      api.commodities.get(c).then(r => setCommodityNames(x => ({ ...x, [c]: r.description }))).catch(() => setCommodityNames(x => ({ ...x, [c]: "" }))));
-  }, [contractId, lines.length]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const teu = parseInt(teuStr, 10) || 0;
-  const minTeu = minTeuStr.trim() === "" ? null : (parseInt(minTeuStr, 10) || 0);
-  const weekly = spaceBasis === "week";
-  const weeksInPeriod = effectiveDate && endDate ? mondaysBetween(effectiveDate, endDate).length : 0;
-  // The minimum commitment is for the whole period, whichever way the space is held.
-  const periodTeu = weekly ? teu * weeksInPeriod : teu;
-  const thresh = Math.min(100, Math.max(1, parseInt(alertThreshold, 10) || 80));
-  const threshColour = thresh >= 90 ? T.danger : thresh >= 75 ? T.warning : T.success;
-  const dates = !!effectiveDate && !!endDate;
-  const problems = dates ? periodProblems({ from: effectiveDate, to: endDate, validFrom: contract?.validFrom, validTo: contract?.validTo }) : [];
-  const key = { contractId, routingIds, loopCode, customerId, commodityCode: commodity, excludeId: init.id };
-  const clashes = contract && dates ? findClashes(configs, { ...key, from: effectiveDate, to: endDate }) : [];
-  const overlapping = contract && dates ? overlappingConfigs(configs, { contractId, from: effectiveDate, to: endDate, excludeId: init.id }) : [];
-  const ownConfigs = contract ? configs.filter(c => c.contractId === contractId && c.id !== init.id) : [];
-  const lineLabel = id => lines.find(l => l.id === id)?.label || id;
-  const firstLine = lines.find(l => routingIds.includes(l.id));
-  const firstPol = firstLine?.chain?.pol || "", firstPod = firstLine?.chain?.pod || "";
-  // A different first line (or none stored yet) takes its ports' own primary lanes; the line a
-  // configuration was saved with keeps whatever lanes it was saved with.
-  const keepStoredLanes = isEdit && firstLine && firstLine.id === (init.routingIds || [])[0];
-  useEffect(() => {
-    if (keepStoredLanes || laneOverride) return;
-    if (firstPol && firstPol in lanes) setOriginLane(lanes[firstPol] || "");
-    if (firstPod && firstPod in lanes) setDestLane(lanes[firstPod] || "");
-  }, [firstPol, firstPod, lanes[firstPol], lanes[firstPod]]); // eslint-disable-line react-hooks/exhaustive-deps
-  const laneName = code => [...Object.values(laneOptions).flat(), ...tradeLanes].find(l => l.code === code)?.name || "";
-  const laneSelect = (port, value, set, label) => {
-    const opts = [...(laneOptions[port]?.length ? laneOptions[port] : tradeLanes)];
-    if (value && !opts.some(o => o.code === value)) opts.push({ code: value, name: laneName(value) });
+// The contract's other configurations as bars over its validity, the one being made on the bottom row (red on a clash).
+function SpaceTimeline({ contract, others, current, bad }) {
+  const lo = contract.validFrom || [...others.map(x => x.effectiveDate), current?.from].filter(Boolean).sort()[0];
+  const hi = contract.validTo || [...others.map(x => x.endDate), current?.to].filter(Boolean).sort().pop();
+  if (!lo || !hi) return null;
+  const span = (Date.parse(hi) - Date.parse(lo)) || 1;
+  const pos = s => Math.max(0, Math.min(100, ((Date.parse(s) - Date.parse(lo)) / span) * 100));
+  const bar = (key, f, t, text, tone) => {
+    const l = pos(f), w = Math.max(3, pos(t) - l), c = tone === "bad" ? HZ.crit : tone === "new" ? HZ.cyan : null;
     return (
-      <Field label={label}>
-        <select value={value} onChange={e => set(e.target.value)} aria-label={label} style={{ ...inputBase, fontSize: 13, width: "100%" }}>
-          <option value="">—</option>
-          {opts.map(o => <option key={o.code} value={o.code}>{o.code} – {o.name}</option>)}
-        </select>
-      </Field>
+      <div key={key} style={{ position: "relative", height: 18, margin: "4px 0" }}>
+        <span title={text} style={{ position: "absolute", top: 0, bottom: 0, ...(l > 50 ? { right: `${Math.max(0, 100 - l - w)}%` } : { left: `${l}%` }), width: `${w}%`,
+          minWidth: "fit-content", borderRadius: 4, fontFamily: HZ_MONO, fontSize: 10, fontWeight: 600, lineHeight: "18px", padding: "0 5px", whiteSpace: "nowrap",
+          overflow: "hidden", textOverflow: "ellipsis", color: c || HZ.text, background: c ? `color-mix(in srgb, ${c} 16%, transparent)` : HZ.neutralBg,
+          outline: c ? `1px solid ${c}` : "none" }}>{text}</span>
+      </div>
     );
   };
-
-  const dayCount = v => (/^\d+$/.test(String(v).trim()) && Number(v) <= 90 ? Number(v) : null);
-  const holdDaysOk = dayCount(holdDaysStr) !== null, holdCutOk = dayCount(holdCutStr) !== null;
-  const why = !contract ? "Pick the contract reference"
-    : loops.length && !loopCode ? "Pick the loop"
-    : !routingIds.length ? "Tick at least one routing"
-    : !commodity ? "Pick the commodity"
-    : !dates ? "Set the period"
-    : problems.length ? problems[0]
-    : clashes.length ? `Duplicate of ${clashes[0].config.id}`
-    : teu <= 0 ? "Enter the TEU"
-    : minTeu !== null && minTeu > periodTeu ? "Minimum commitment is above the period's TEU"
-    : holdOwn && !(holdDaysOk && holdCutOk) ? "Hold days must be whole days from 0 to 90" : "";
-
-  const handleSave = () => {
-    if (why) return;
-    withSaving(async () => {
-      try {
-        await onSave({
-          contractId, contractNumber: contract.contractNumber, carrierCode: contract.carrierCode,
-          routingIds, loopCode, customerId, customerName, commodityCode: commodity,
-          allocatedTEU: teu, spaceBasis, effectiveDate, endDate, alertThreshold: thresh, minimumTEU: minTeu, notes,
-          pol: firstLine?.chain?.pol || "", pod: firstLine?.chain?.pod || "",
-          originLane, destLane, tradeLane: `${originLane}_${destLane}`,
-          holdOwnRule: holdOwn, ...(holdOwn && { holdDays: dayCount(holdDaysStr), holdCutoffDays: dayCount(holdCutStr), holdAction }),
-        });
-      } catch (e) { setServerErr(e.message || "Could not save the space configuration"); }
-    });
-  };
-
-  if (contracts === null) return <div style={{ display: "flex", justifyContent: "center", padding: 40 }}><Spinner /></div>;
-
-  const periodBad = dates && (problems.length > 0 || clashes.length > 0);
-  const nextFree = contract && routingIds.length ? nextFreePeriod(configs, { ...key, validFrom: contract.validFrom, validTo: contract.validTo }) : null;
-  const ed = isEdit ? configs.find(c => c.id === init.id) : null;
-
   return (
-    <div data-testid="space-config-form" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-        <Field label="Carrier" required>
-          <CarrierCombobox value={carrierCode} onChange={v => { setCarrierCode(v); setNumber(""); applyContract(null); }} />
-        </Field>
-        <Field label="Contract number" required>
-          <select value={number} disabled={!carrierCode} aria-label="Contract number"
-            onChange={e => { setNumber(e.target.value); applyContract(null); }}
-            style={{ ...inputBase, fontFamily: T.mono, fontSize: 13, width: "100%" }}>
-            <option value="">{carrierCode ? (numbers.length ? "Pick a contract…" : "No active contracts") : "Pick the carrier first"}</option>
-            {numbers.map(n => <option key={n} value={n}>{n}</option>)}
-          </select>
-        </Field>
-      </div>
-
-      {number && (
-        <div role="radiogroup" aria-labelledby="scf-ref" style={box(contract ? T.success : null)}>
-          <div id="scf-ref" style={boxTitle()}><span>Contract reference <span style={{ color: T.danger }}>*</span></span>
-            <span style={hint()}>{records.length === 1 ? "Only reference on this contract, selected for you" : `${records.length} references on this contract number`}</span></div>
-          {records.map(c => {
-            const n = configs.filter(x => x.contractId === c.id).length;
-            return (
-              <label key={c.id} style={choice(c.id === contractId)}>
-                <input type="radio" name="scf-ref" checked={c.id === contractId} disabled={records.length === 1 || isEdit}
-                  onChange={() => applyContract(c)} style={{ margin: 0, accentColor: T.accent }} />
-                <span style={{ display: "flex", flexWrap: "wrap", gap: "4px 10px", alignItems: "baseline" }}>
-                  <span style={{ fontFamily: T.mono, fontSize: 13, fontWeight: 700, color: T.text }}>{c.contractRef || <span style={{ color: T.textMuted }}>(no reference)</span>}</span>
-                  <span style={{ fontFamily: T.body, fontSize: 12, color: T.textMuted }}>{c.namedAccount || "All accounts"}{c.namedAccountId ? ` · ${c.namedAccountId}` : ""}</span>
-                </span>
-                <span style={{ fontFamily: T.body, fontSize: 11.5, color: T.textMuted, whiteSpace: "nowrap" }}>{range(c.validFrom, c.validTo)}</span>
-                <span style={{ gridColumn: "2 / 4", fontFamily: T.body, fontSize: 11.5, color: T.textMuted }}>
-                  {(c.routings || []).length} routing{(c.routings || []).length === 1 ? "" : "s"} · {n ? `${n} configuration${n === 1 ? "" : "s"}` : "no configurations yet"}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      )}
-
-      {contract && (<>
-        {loops.length > 0 ? (
-          <div role="radiogroup" aria-labelledby="scf-loop" style={box(loopCode ? T.success : null)}>
-            <div id="scf-loop" style={boxTitle()}><span>Loop <span style={{ color: T.danger }}>*</span></span>
-              <span style={hint()}>{loops.length === 1 ? "Only loop on this reference's routings, selected for you" : "One loop per configuration"}</span></div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {loops.map(lp => {
-                const n = lines.filter(l => l.loops.includes(lp)).length;
-                return (
-                  <label key={lp} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 11px", borderRadius: 999, cursor: "pointer",
-                    border: `1px solid ${loopCode === lp ? T.accent : T.border}`, background: loopCode === lp ? T.accentBg : T.surface,
-                    fontFamily: T.mono, fontSize: 12, fontWeight: 700, color: loopCode === lp ? T.accent : T.text }}>
-                    <input type="radio" name="scf-loop" checked={loopCode === lp} disabled={loops.length === 1} style={{ margin: 0, accentColor: T.accent }}
-                      onChange={() => { setLoopCode(lp); setRoutingIds(ids => ids.filter(id => lineOnLoop(lines.find(l => l.id === id), lp))); }} />
-                    {lp} <span style={{ fontFamily: T.body, fontSize: 11, fontWeight: 500, color: T.textMuted }}>{n} routing{n === 1 ? "" : "s"}</span>
-                  </label>
-                );
-              })}
-            </div>
-            {lines.some(l => !l.loops.length) && (
-              <p style={note()}>{lines.filter(l => !l.loops.length).map(l => l.label).join(", ")} {lines.filter(l => !l.loops.length).length === 1 ? "has" : "have"} no loop code on the contract, so {lines.filter(l => !l.loops.length).length === 1 ? "it goes" : "they go"} with any loop.</p>
-            )}
-          </div>
-        ) : (
-          <div style={box()}>
-            <div style={boxTitle()}><span>Loop</span><span style={hint()}>None on this reference</span></div>
-            <p style={note()}>This reference's routings have no loop codes on the contract, so the configuration applies to any loop.</p>
-          </div>
-        )}
-
-        <div role="group" aria-labelledby="scf-lines" style={box(routingIds.length ? T.success : null)}>
-          <div id="scf-lines" style={boxTitle()}><span>Routings <span style={{ color: T.danger }}>*</span></span>
-            <span style={hint()}>{lines.length === 1 ? "Only routing on this reference" : loopCode ? `Tick every routing on ${loopCode} this space covers` : "Tick every routing this space covers"}</span></div>
-          {lines.map(l => {
-            const on = routingIds.includes(l.id), fits = lineOnLoop(l, loopCode);
-            const clash = clashes.find(c => c.routingId === l.id);
-            return (
-              <label key={l.id} data-testid={`scf-line-${l.id}`} style={{ ...choice(on), gridTemplateColumns: "auto 1fr", opacity: fits ? 1 : 0.55, cursor: fits ? "pointer" : "not-allowed" }}>
-                <input type="checkbox" checked={on} disabled={!fits} style={{ margin: 0, accentColor: T.accent }}
-                  onChange={e => setRoutingIds(ids => e.target.checked ? [...ids, l.id] : ids.filter(x => x !== l.id))} />
-                <ChainChips chain={l.chain} />
-                <span style={{ gridColumn: 2, display: "flex", flexWrap: "wrap", gap: "4px 12px", alignItems: "center", fontFamily: T.body, fontSize: 11.5, color: T.textMuted }}>
-                  {l.loops.length ? l.loops.map(x => (
-                    <span key={x} style={{ fontFamily: T.mono, fontSize: 10.5, fontWeight: 700, borderRadius: 4, padding: "1px 6px",
-                      color: x === loopCode ? "#fff" : T.accent, background: x === loopCode ? T.accent : T.accentBg }}>{x}</span>
-                  )) : <span>No loop code</span>}
-                  <span>Trade {lanes[l.chain?.pol] || "—"} → {lanes[l.chain?.pod] || "—"}</span>
-                  {!fits && <span style={{ color: T.warning }}>Not on {loopCode}</span>}
-                  {clash && <span style={{ color: T.danger }}>Already in {clash.config.id}</span>}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-
-        {firstLine && (
-          <div style={box()}>
-            <div style={boxTitle()}>
-              <span>Trade <span style={hint()}>· from the first ticked routing</span></span>
-              <button type="button" onClick={() => setLaneOverride(o => !o)}
-                style={{ background: "none", border: `1px solid ${T.border}`, borderRadius: 5, color: T.textMuted, cursor: "pointer",
-                  padding: "4px 10px", fontFamily: T.body, fontSize: 11, textTransform: "none", letterSpacing: 0 }}>
-                {laneOverride ? "Done" : "Override"}
-              </button>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-              {laneOverride ? (<>
-                {laneSelect(firstPol, originLane, setOriginLane, "Origin Trade")}
-                {laneSelect(firstPod, destLane, setDestLane, "Destination Trade")}
-              </>) : (<>
-                <TradeCard testId="trade-origin" label="Origin Trade" code={originLane} name={laneName(originLane)} from={firstPol ? `from POL · ${firstPol}` : ""} />
-                <TradeCard testId="trade-destination" label="Destination Trade" code={destLane} name={laneName(destLane)} from={firstPod ? `from POD · ${firstPod}` : ""} />
-              </>)}
-            </div>
-          </div>
-        )}
-
-        {locked ? (
-          <div style={box(T.success)}>
-            <div style={boxTitle()}><span>Customer</span><span style={hint()}>Set by the contract reference</span></div>
-            <div style={{ fontFamily: T.body, fontSize: 13, color: T.text }}><strong>{contract.namedAccount}</strong> <span style={{ fontFamily: T.mono, fontSize: 11.5, color: T.textMuted }}>{contract.namedAccountId}</span></div>
-            <p style={note()}>{contract.contractRef || "This reference"} is reserved for this named account, so the configuration is too. It is offered only on shipments where this customer is the principal.</p>
-          </div>
-        ) : (
-          <div style={box(customer.id ? T.success : null)}>
-            <div style={boxTitle()}><span>Customer (optional)</span><span style={hint()}>Empty = all customers</span></div>
-            <CustomerCombobox value={customer} onChange={v => setCustomer({ id: v.id || "", name: v.name || "" })} />
-            <p style={note()}>{customer.id ? `Offered only on shipments where ${customer.name} is the principal.` : "Offered on shipments for any customer."}</p>
-          </div>
-        )}
-
-        <Field label="Commodity" required>
-          <select value={commodity} onChange={e => setCommodity(e.target.value)} disabled={commodities.length === 1} aria-label="Commodity"
-            style={{ ...inputBase, fontSize: 13, width: "100%" }}>
-            {commodities.length > 1 && <option value="">Pick a commodity type…</option>}
-            {commodities.map(c => <option key={c} value={c}>{c === FAK_CODE ? "9999 · FAK, all commodities" : `${c} · ${commodityNames[c] || "…"}`}</option>)}
-          </select>
-        </Field>
-
-        <div style={box(periodBad ? T.danger : dates ? T.success : null)}>
-          <div style={boxTitle()}><span>Effective period <span style={{ color: T.danger }}>*</span></span><span style={hint()}>Contract valid {range(contract.validFrom, contract.validTo)}</span></div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <DatePicker id="scf-from" label="Effective From" value={effectiveDate} placeholder="Start date…"
-              minDate={isEdit ? undefined : todayIso()} maxDate={contract.validTo || undefined}
-              onChange={v => { setEffectiveDate(v); setServerErr(""); if (endDate && v && endDate < v) setEndDate(v); }} />
-            <DatePicker id="scf-to" label="Effective To" value={endDate} placeholder="End date…" disabled={!effectiveDate}
-              minDate={effectiveDate || undefined} maxDate={contract.validTo || undefined}
-              onChange={v => { setEndDate(v); setServerErr(""); }} />
-          </div>
-          {contract.validFrom && contract.validTo && (
-            <Timeline from={contract.validFrom} to={contract.validTo}
-              others={ownConfigs.map(c => ({ id: c.id, from: c.effectiveDate, to: c.endDate, title: `${c.id} · ${range(c.effectiveDate, c.endDate)}`,
-                label: `${c.id} · ${c.loopCode || "any loop"} · ${c.customerName || "all"}` }))}
-              current={dates ? { from: effectiveDate, to: endDate, label: `${isEdit ? "editing" : "new"} · ${loopCode || "any loop"} · ${customerName || "all"}` } : null}
-              bad={periodBad} clashIds={clashes.map(c => c.config.id)} />
-          )}
-          <p style={note()}>Upper rows: this reference's other configurations. Bottom row: {isEdit ? "the one you are editing" : "this new one"}.{dates ? ` ${periodDays(effectiveDate, endDate)} day period.` : ""}</p>
-          {overlapping.length > 0 && (
-            <div style={{ overflowX: "auto" }}>
-              <table data-testid="scf-overlapping" style={{ width: "100%", borderCollapse: "collapse", fontFamily: T.body, fontSize: 12 }}>
-                <thead><tr>{["Also in this period", "Loop", "Customer", "Commodity", "Routings", "Verdict"].map(h => (
-                  <th key={h} style={{ textAlign: "left", fontSize: 9.5, fontWeight: 700, color: T.textMuted, textTransform: "uppercase", letterSpacing: ".07em", padding: "5px 6px", borderBottom: `1px solid ${T.border}` }}>{h}</th>
-                ))}</tr></thead>
-                <tbody>{overlapping.map(c => {
-                  const shared = (c.routingIds || []).filter(r => routingIds.includes(r));
-                  const diff = [(c.loopCode || "") !== loopCode && "loop", (c.customerId || "") !== (customerId || "") && "customer", (c.commodityCode || "") !== commodity && "commodity", !shared.length && "routings"].filter(Boolean);
-                  return (
-                    <tr key={c.id}>
-                      <td style={{ padding: 6, fontFamily: T.mono, fontWeight: 600 }}>{c.id}</td>
-                      <td style={{ padding: 6, fontFamily: T.mono }}>{c.loopCode || "—"}</td>
-                      <td style={{ padding: 6 }}>{c.customerName || "All customers"}</td>
-                      <td style={{ padding: 6, fontFamily: T.mono }}>{c.commodityCode || "—"}</td>
-                      <td style={{ padding: 6, fontFamily: T.mono }}>{(c.routingIds || []).map(lineLabel).join(", ")}</td>
-                      <td style={{ padding: 6, fontWeight: 700, color: diff.length ? T.success : T.danger }}>{diff.length ? `Fine, other ${diff.join(" + ")}` : "Duplicate"}</td>
-                    </tr>
-                  );
-                })}</tbody>
-              </table>
-            </div>
-          )}
-          <div aria-live="polite" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {problems.map(p => <div key={p} style={msg("bad")}>{p}</div>)}
-            {clashes.length > 0 && (
-              <div style={{ ...msg("bad"), display: "flex", flexDirection: "column", gap: 6 }}>
-                <span>{[...new Set(clashes.map(c => lineLabel(c.routingId)))].join(", ")} already {clashes.length === 1 ? "has" : "have"} space in {[...new Set(clashes.map(c => `${c.config.id} (${range(c.config.effectiveDate, c.config.endDate)})`))].join(", ")} for the same loop, customer and commodity. Untick {clashes.length === 1 ? "that line" : "those lines"}, pick another period, or change the loop, customer or commodity.</span>
-                {nextFree && (
-                  <span><button type="button" onClick={() => { setEffectiveDate(nextFree.from); setEndDate(nextFree.to); }}
-                    style={{ background: "none", border: `1px solid ${T.border}`, borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontFamily: T.body, fontSize: 12, color: T.text }}>
-                    Use the next free period ({range(nextFree.from, nextFree.to)})</button></span>
-                )}
-              </div>
-            )}
-            {dates && !problems.length && !clashes.length && (
-              <div style={msg("info")}>Fits: inside the contract's validity{overlapping.length ? `, and different from the ${overlapping.length} other configuration${overlapping.length === 1 ? "" : "s"} in this period` : ", with no other configuration in this period"}.</div>
-            )}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <span id="scf-basis" style={{ fontFamily: T.body, fontSize: 12, fontWeight: 600, color: T.textMuted }}>Space is held</span>
-            <div role="radiogroup" aria-labelledby="scf-basis" style={{ display: "flex", gap: 6 }}>
-              {[["period", "Per period"], ["week", "Per week"]].map(([v, l]) => (
-                <button key={v} type="button" role="radio" aria-checked={spaceBasis === v} data-testid={`scf-basis-${v}`}
-                  onClick={() => setSpaceBasis(v)}
-                  style={{ padding: "6px 12px", borderRadius: 999, cursor: "pointer", fontFamily: T.body, fontSize: 12, fontWeight: 600,
-                    border: `1px solid ${spaceBasis === v ? T.accent : T.border}`, background: spaceBasis === v ? T.accentBg : T.surface,
-                    color: spaceBasis === v ? T.accent : T.text }}>{l}</button>
-              ))}
-            </div>
-          </div>
-          <Inp id="scf-teu" label={weekly ? "Allocated space (TEU per week)" : "Allocated space (TEU)"} type="number" value={teuStr} onChange={setTeuStr} required
-            hint={routingIds.length > 1 ? `One pool shared by the ${routingIds.length} ticked routings.` : weekly ? "TEU awarded by this carrier for each week." : "Total TEU awarded by this carrier for the period."} />
-          {weekly && (
-            <p data-testid="scf-weekly-note" style={note()}>
-              This TEU every ISO week (Monday to Sunday) of the period, nothing carried over. A shipment counts in the week of its ETD,
-              or of its cargo-ready date until it has one.{weeksInPeriod ? ` ${weeksInPeriod} week${weeksInPeriod === 1 ? "" : "s"}, ${periodTeu} TEU in all.` : ""}
-            </p>
-          )}
-          {ed && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <ConsumptionBar allocated={teu || ed.allocatedTEU} confirmed={ed.confirmedTEU} pending={ed.pendingTEU} rejected={ed.rejectedTEU} height={6} width="100%" />
-              <span style={note()}>{ed.spaceBasis === "week" ? `Week ${ed.weekNumber}: ` : ""}{ed.confirmedTEU} confirmed + {ed.pendingTEU} pending of {teu || ed.allocatedTEU} TEU. Ticking another routing doesn't move existing bookings; new bookings on it draw from the same pool.</span>
-            </div>
-          )}
-        </div>
-
-        <div style={box()}>
-          <div style={boxTitle()}><span>Utilisation alert threshold</span></div>
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <input type="range" min={10} max={100} step={5} value={thresh} aria-label="Utilisation alert threshold"
-              onChange={e => setAlertThreshold(Number(e.target.value))} style={{ flex: 1, accentColor: threshColour, cursor: "pointer" }} />
-            <div style={{ minWidth: 52, textAlign: "center", fontFamily: T.mono, fontSize: 18, fontWeight: 700, color: threshColour }}>{thresh}%</div>
-          </div>
-        </div>
-
-        <div style={box()}>
-          <div style={boxTitle()}><span>Minimum quantity commitment (optional)</span></div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <input type="number" min={0} max={periodTeu || undefined} value={minTeuStr} onChange={e => setMinTeuStr(e.target.value)}
-              placeholder="No minimum set" aria-label="Minimum quantity commitment"
-              style={{ ...inputBase, width: 180, fontFamily: T.mono, fontSize: 13 }} />
-            <span style={note()}>TEU by end of period</span>
-          </div>
-          {minTeu !== null && minTeu > periodTeu && <div style={{ fontFamily: T.body, fontSize: 11.5, color: T.danger }}>Can't exceed the {periodTeu} TEU allocated {weekly ? "over the period" : "above"}.</div>}
-        </div>
-
-        <div style={box()} data-testid="scf-holds">
-          <div style={boxTitle()}><span>Holds</span></div>
-          <p style={note()}>
-            A shipment holds its space for <b style={{ color: T.text }}>{HOLD_DAYS} days</b> after taking it, and never later than <b style={{ color: T.text }}>{CUTOFF_DAYS} days before its departure</b>,
-            unless its booking request goes to the carrier first. Then the space goes back to the pool.
-          </p>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, justifyContent: "space-between" }}>
-            <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <b style={{ fontFamily: T.body, fontSize: 13, color: T.text }}>Own rule</b>
-              <span style={note()}>{holdOwn
-                ? "This configuration's own rule replaces the fixed days."
-                : `${HOLD_DAYS} and ${CUTOFF_DAYS} days are fixed in CargoDesk. A booking already sent to the carrier never loses its space.`}</span>
-            </span>
-            <button type="button" role="switch" aria-checked={holdOwn} aria-label="This configuration's own hold rule" data-testid="scf-hold-own"
-              onClick={() => setHoldOwn(v => !v)}
-              style={{ flexShrink: 0, width: 42, height: 24, borderRadius: 999, border: "none", cursor: "pointer", position: "relative",
-                background: holdOwn ? T.accent : T.border, transition: "background .15s" }}>
-              <span style={{ position: "absolute", top: 3, left: holdOwn ? 21 : 3, width: 18, height: 18, borderRadius: "50%", background: "#fff", transition: "left .15s" }} />
-            </button>
-          </div>
-          {holdOwn && (<>
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontFamily: T.body, fontSize: 12.5, color: T.text }}>
-              <span>Hold for</span>
-              <input type="number" min={0} max={90} value={holdDaysStr} onChange={e => setHoldDaysStr(e.target.value)} aria-label="Hold for (days)" data-testid="scf-hold-days"
-                style={{ ...inputBase, width: 70, fontFamily: T.mono, fontSize: 13, borderColor: holdDaysOk ? undefined : T.danger }} />
-              <span>days after taking the space, and end</span>
-              <input type="number" min={0} max={90} value={holdCutStr} onChange={e => setHoldCutStr(e.target.value)} aria-label="End before departure (days)" data-testid="scf-hold-cutoff"
-                style={{ ...inputBase, width: 70, fontFamily: T.mono, fontSize: 13, borderColor: holdCutOk ? undefined : T.danger }} />
-              <span>days before departure at the latest.</span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span id="scf-hold-action" style={{ fontFamily: T.body, fontSize: 12, fontWeight: 600, color: T.textMuted }}>When a hold ends</span>
-              <div role="radiogroup" aria-labelledby="scf-hold-action" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {[["release", "Release the space"], ["flag", "Flag only: keep counting, flag the shipment"]].map(([v, l]) => (
-                  <button key={v} type="button" role="radio" aria-checked={holdAction === v} data-testid={`scf-hold-action-${v}`}
-                    onClick={() => setHoldAction(v)}
-                    style={{ padding: "6px 12px", borderRadius: 999, cursor: "pointer", fontFamily: T.body, fontSize: 12, fontWeight: 600,
-                      border: `1px solid ${holdAction === v ? T.accent : T.border}`, background: holdAction === v ? T.accentBg : T.surface,
-                      color: holdAction === v ? T.accent : T.text }}>{l}</button>
-                ))}
-              </div>
-            </div>
-          </>)}
-        </div>
-
-        <Textarea label="Notes" value={notes} onChange={setNotes} rows={3} placeholder="Contract caveats, rollover terms, special conditions…" />
-      </>)}
-
-      {serverErr && <div style={msg("bad")}>{serverErr}</div>}
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", alignItems: "center", paddingTop: 4 }}>
-        {why && <span data-testid="scf-why" style={{ marginRight: "auto", fontFamily: T.body, fontSize: 12, color: T.textMuted }}>{why}</span>}
-        <Btn variant="secondary" onClick={onCancel}>Cancel</Btn>
-        <Btn onClick={handleSave} disabled={!!why || isSaving} data-testid="scf-save">
-          <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            {isSaving && <Spinner size="sm" color="currentColor" />}
-            {isSaving ? "Saving…" : (isEdit ? "Save Changes" : "Add Configuration")}
-          </span>
-        </Btn>
+    <div data-testid="scf-timeline" role="img" aria-label={`The contract's space configurations from ${fmtDayY(lo)} to ${fmtDayY(hi)}`}
+      style={{ position: "relative", border: `1px solid ${HZ.border}`, borderRadius: 10, background: HZ.tint, padding: "8px 10px 22px" }}>
+      {others.map(x => bar(x.id, x.effectiveDate, x.endDate, `${x.allocatedTEU} TEU · ${fmtDay(x.effectiveDate)}–${fmtDay(x.endDate)}${x.customerName ? ` · ${x.customerName}` : ""}`, x.clash ? "bad" : ""))}
+      {!others.length && <div style={noteStyle()}>No space on this contract yet.</div>}
+      {current && bar("new", current.from, current.to, current.label, bad ? "bad" : "new")}
+      <div style={{ position: "absolute", left: 10, right: 10, bottom: 4, display: "flex", justifyContent: "space-between", fontFamily: HZ_MONO, fontSize: 10, color: HZ.textMuted }}>
+        <span>{fmtDayY(lo)}</span><span>{fmtDayY(hi)}</span>
       </div>
     </div>
   );
-};
+}
 
-export default SpaceConfigurationForm;
+export default function SpaceConfigurationForm({ init = {}, carriers = [], mode = init.id ? "edit" : "new", onSave, onCancel }) {
+  useHorizonFonts();
+  const isEdit = !!init.id;
+  const [contract, setContract] = useState(null);
+  const [loadingContract, setLoadingContract] = useState(!!init.contractId);
+  const [contractText, setContractText] = useState(init.contractNumber || "");
+  const [carrier, setCarrier] = useState(init.carrierCode || "");
+  const [carrierFrom, setCarrierFrom] = useState(init.contractId ? "contract" : "");
+  const [cleared, setCleared] = useState("");
+  const [routingIds, setRoutingIds] = useState(init.routingIds || []);
+  const [own, setOwn] = useState((init.ownRoutings || []).map(o => ({ id: o.id, pol: o.pol, pod: o.pod })));
+  const [polText, setPolText] = useState(init.pol || "");
+  const [podText, setPodText] = useState(init.pod || "");
+  const [loopCode, setLoopCode] = useState(init.loopCode || "");
+  const [customer, setCustomer] = useState(init.customerId ? { id: init.customerId, name: init.customerName || "" } : null);
+  const [customerText, setCustomerText] = useState(init.customerName || "");
+  const [custFrom, setCustFrom] = useState("");
+  const [commodity, setCommodity] = useState(init.commodityCode || "");
+  const [from, setFrom] = useState(init.effectiveDate || "");
+  const [to, setTo] = useState(init.endDate || "");
+  const [teuStr, setTeuStr] = useState(init.allocatedTEU ? String(init.allocatedTEU) : "");
+  const [spaceBasis, setSpaceBasis] = useState(init.spaceBasis === "week" ? "week" : "period");
+  const [weekReading, setWeekReading] = useState(init.weekReading === "week" ? "week" : "period");
+  const [weeks, setWeeks] = useState(() => Object.fromEntries(Object.entries(init.plannedWeeks || {}).map(([k, v]) => [k, String(v)])));
+  const [obOn, setObOn] = useState(!!init.overbookMode);
+  const [obMode, setObMode] = useState(init.overbookMode || "pct");
+  const [obPct, setObPct] = useState(init.overbookMode === "pct" ? String(init.overbookValue) : "10");
+  const [obTeu, setObTeu] = useState(init.overbookMode === "teu" ? String(init.overbookValue) : "6");
+  // Alerts, minimum and holds (folded, closed to start with).
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [alertThreshold, setAlertThreshold] = useState(String(init.alertThreshold ?? 80));
+  const [minTeuStr, setMinTeuStr] = useState(init.minimumTEU != null ? String(init.minimumTEU) : "");
+  const [holdOwn, setHoldOwn] = useState(!!init.holdOwnRule);
+  const [holdDaysStr, setHoldDaysStr] = useState(String(init.holdDays ?? HOLD_DAYS));
+  const [holdCutStr, setHoldCutStr] = useState(String(init.holdCutoffDays ?? CUTOFF_DAYS));
+  const [holdAction, setHoldAction] = useState(init.holdAction === "flag" ? "flag" : "release");
+  const [notes, setNotes] = useState(init.notes || "");
+  const [finder, setFinder] = useState(false);
+  const [routingDlg, setRoutingDlg] = useState(null); // { index } (-1 = new)
+  const [lanes, setLanes] = useState({});
+  const [serverErr, setServerErr] = useState("");
+  const [isSaving, withSaving] = useSaving();
+  const rootRef = useRef(null);
+  const startRef = useRef(null);
+
+  // An edited (or renewed) configuration's contract, with its lines and the configurations already on it.
+  useEffect(() => {
+    if (!init.contractId) return;
+    api.allocations.contracts({ include: init.contractId, q: "~~", limit: "1" })
+      .then(r => setContract((r.results || []).find(c => c.id === init.contractId) || null))
+      .catch(() => setContract(null)).finally(() => setLoadingContract(false));
+  }, [init.contractId]);
+
+  const lines = useMemo(() => contractLines(contract), [contract]);
+  const services = loopsOf(lines);
+  const effLoop = services.length === 1 ? services[0] : loopCode;
+  const commodities = contract ? commodityCodesOf(contract) : [];
+  const effCommodity = commodities.length === 1 ? commodities[0] : commodity;
+  const account = accountOf(contract);
+  const ticked = lines.filter(l => routingIds.includes(l.id));
+  const scopeLines = [...ticked, ...own.map(o => ({ pol: up(o.pol), pod: up(o.pod) }))];
+  const fixedOf = k => (scopeLines.length && scopeLines.every(l => l[k]) ? [...new Set(scopeLines.map(l => l[k]))] : null);
+  const polFix = fixedOf("pol"), podFix = fixedOf("pod");
+  const pol = polFix ? polFix[0] : up(polText), pod = podFix ? podFix[0] : up(podText);
+  const teu = Math.max(0, parseInt(teuStr, 10) || 0);
+  const obValueStr = obMode === "pct" ? obPct : obTeu;
+  const obValue = parseInt(obValueStr, 10);
+  const obBad = obOn && !(Number.isInteger(obValue) && obValue > 0);
+  const okDates = !!from && !!to && from <= to;
+  const plan = weekPlan({ from, to, teu, reading: weekReading, overbookMode: obOn ? obMode : "", overbookValue: obOn ? obValue || 0 : 0, weeks: spaceBasis === "week" ? weeks : {} });
+  const obRoom = spaceBasis === "week" ? plan.overbook : overbookTeu({ mode: obOn ? obMode : "", value: obValue || 0, confirmed: teu });
+  const outsideMsg = contract && okDates ? periodProblems({ from, to, validFrom: contract.validFrom, validTo: contract.validTo })[0] : "";
+  const configs = useMemo(() => (contract?.configs || []).map(a => ({ ...a, contractId: contract.id })), [contract]);
+  const others = configs.filter(a => a.id !== init.id);
+  const clashes = contract && okDates ? findClashes(others, { contractId: contract.id, routingIds: ticked.map(l => l.id), ownRoutings: own,
+    pol: !ticked.length && !own.length ? pol : "", pod: !ticked.length && !own.length ? pod : "", loopCode: effLoop,
+    customerId: customer?.id || "", commodityCode: effCommodity, from, to }) : [];
+  const otherCust = notNamedAccount(customer, contract);
+  const portBad = code => code && !UNLOCODE.test(code);
+  const needPorts = !!contract && (!pol || !pod);
+  const minimumTEU = minTeuStr.trim() === "" ? null : Math.max(0, parseInt(minTeuStr, 10) || 0);
+  const periodTeu = spaceBasis === "week" ? plan.confirmed : teu;
+  const thresh = Math.min(100, Math.max(10, parseInt(alertThreshold, 10) || 80));
+  const dayCount = v => (/^\d+$/.test(String(v).trim()) && Number(v) <= 90 ? Number(v) : null);
+  const holdBad = holdOwn && (dayCount(holdDaysStr) === null || dayCount(holdCutStr) === null);
+  const minBad = minimumTEU != null && minimumTEU > periodTeu;
+  const extrasBad = minBad || holdBad;
+
+  const why = !contract ? "Pick the contract"
+    : lines.length && !ticked.length && !own.length ? "Tick a routing line, or add a routing"
+    : needPorts ? "Enter the POL and POD"
+    : portBad(pol) || portBad(pod) ? `${portBad(pol) ? pol : pod} isn't a UN/LOCODE`
+    : pol === pod ? "POL and POD are the same port"
+    : !effCommodity ? "Pick the commodity"
+    : !okDates ? "Set Valid from and Valid to"
+    : outsideMsg ? outsideMsg
+    : teu <= 0 ? "Enter the Confirmed TEU"
+    : obBad ? "Enter the overbooking, a whole number above 0"
+    : spaceBasis === "week" && plan.over ? `The weeks add up to ${plan.total - plan.cap} TEU too many`
+    : clashes.length ? `Overlaps ${clashes[0].config.id}`
+    : minBad ? `The minimum commitment (${minimumTEU} TEU) is above the ${periodTeu} confirmed TEU`
+    : holdBad ? "Hold days are whole days from 0 to 90"
+    : "";
+
+  // Trade lanes from the POL/POD (stored for the list's Origin / Destination Trade); a configuration keeps the lanes it was
+  // saved with while its ports stay the same.
+  useEffect(() => {
+    for (const p of [pol, pod]) if (UNLOCODE.test(p) && !(p in lanes))
+      api.portLanes(p).then(d => setLanes(x => ({ ...x, [p]: d.primary || "" }))).catch(() => setLanes(x => ({ ...x, [p]: "" })));
+  }, [pol, pod]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keepLanes = isEdit && pol === up(init.pol) && pod === up(init.pod);
+  const originLane = keepLanes ? init.originLane || "" : lanes[pol] || "";
+  const destLane = keepLanes ? init.destLane || "" : lanes[pod] || "";
+
+  const dropContract = msg => {
+    setCleared(msg || ""); setContract(null); setRoutingIds([]); setOwn([]); setPolText(""); setPodText(""); setLoopCode("");
+    if (custFrom === "id" || custFrom === "noid" || custFrom === "none") { setCustomer(null); setCustomerText(""); setCustFrom(""); }
+    if (carrierFrom === "contract") { setCarrier(""); setCarrierFrom(""); }
+  };
+  const pickContract = (c, lineId = null) => {
+    setContract(c); setContractText(c.contractNumber); setCarrier(c.carrierCode); setCarrierFrom("contract"); setCleared(""); setServerErr("");
+    const ls = contractLines(c);
+    setRoutingIds(lineId ? [lineId] : ls.map(l => l.id)); setOwn([]); setPolText(""); setPodText(""); setLoopCode("");
+    const a = accountOf(c);
+    if (a.kind === "id") { setCustomer({ id: a.id, name: a.name }); setCustomerText(a.name); } else { setCustomer(null); setCustomerText(""); }
+    setCustFrom(a.kind);
+    const cc = commodityCodesOf(c); setCommodity(cc.length === 1 ? cc[0] : "");
+    if (!isEdit) { const d = defaultsFor(c, c.configs || []); setFrom(d.from); setTo(d.to); setTeuStr(d.teu); }
+    setWeeks({});
+  };
+
+  const save = async () => {
+    if (why) return { ok: false, error: why };
+    try {
+      await onSave({
+        contractId: contract.id, contractNumber: contract.contractNumber, carrierCode: contract.carrierCode,
+        routingIds: ticked.map(l => l.id), ownRoutings: own.map(o => ({ ...(o.id ? { id: o.id } : {}), pol: up(o.pol), pod: up(o.pod) })),
+        pol, pod, loopCode: effLoop, customerId: customer?.id || "", customerName: customer?.name || "", commodityCode: effCommodity,
+        allocatedTEU: teu, effectiveDate: from, endDate: to, spaceBasis, weekReading,
+        plannedWeeks: spaceBasis === "week" ? plan.planned : undefined,
+        overbookMode: obOn ? obMode : "", overbookValue: obOn ? obValue : 0,
+        alertThreshold: thresh, minimumTEU, notes,
+        holdOwnRule: holdOwn, ...(holdOwn && { holdDays: dayCount(holdDaysStr), holdCutoffDays: dayCount(holdCutStr), holdAction }),
+        originLane, destLane, tradeLane: `${originLane}_${destLane}`,
+      });
+      startRef.current = null;
+      return { ok: true };
+    } catch (e) {
+      const msg = e.message || "Could not save the space configuration";
+      setServerErr(msg);
+      return { ok: false, error: msg };
+    }
+  };
+  const handleSave = () => { if (!why) withSaving(save); };
+
+  // Unsaved changes are known to every way out of the page (src/navigationGuard.js, validation phase 3).
+  const snapshot = JSON.stringify({ c: contract?.id || "", routingIds, own, polText, podText, loopCode, customer, commodity, from, to, teuStr, spaceBasis, weekReading, weeks, obOn, obMode, obPct, obTeu,
+    alertThreshold, minTeuStr, holdOwn, holdDaysStr, holdCutStr, holdAction, notes });
+  if (startRef.current === null && !loadingContract) startRef.current = snapshot;
+  useUnsavedChanges({ id: "space-configuration", label: "the space configuration", isDirty: () => startRef.current !== null && startRef.current !== snapshot,
+    save, reveal: () => revealElement(rootRef.current) });
+
+  if (loadingContract) return <div style={{ display: "flex", justifyContent: "center", padding: 40 }}><Spinner /></div>;
+
+  const title = mode === "renew" ? "Renew space configuration" : isEdit ? `Edit space configuration ${init.id}` : "New space configuration";
+  const custNote = !contract ? "Defaults to the contract's named account."
+    : !customer && customerText ? "Pick a customer from the list, or clear the field for any customer."
+    : !customer && account.kind === "noid" ? `The contract names "${account.name}" but keeps no customer ID: pick a customer, or leave it empty for any customer.`
+    : !customer ? "Any customer."
+    : otherCust ? `The contract is named for ${account.name}.`
+    : account.kind === "none" ? "The contract is open to any customer." : "The contract's named account.";
+  const svcNote = !contract ? "" : services.length > 1 ? `All: schedules on every one of the contract's services (${services.join(", ")}); one service narrows it and ticks its lines`
+    : services.length === 1 ? "The contract's only service" : "None on the contract: any, or type one";
+  const validToday = c => { const d = new Date().toISOString().slice(0, 10); return !c.validFrom || !c.validTo || (c.validFrom <= d && c.validTo >= d); };
+
+  return (
+    <div ref={rootRef} data-testid="space-config-form" style={{ position: "relative", display: "flex", flexDirection: "column", gap: 14 }}>
+      <GroundWash />
+      <div style={{ position: "relative", display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
+        <h1 style={pageTitleStyle()}>{title}</h1>
+        <span style={noteStyle()}>Space Configurations → {mode === "renew" ? "Renew" : isEdit ? "Edit" : "New"}</span>
+        <button type="button" onClick={onCancel} style={{ ...pillBtnStyle(), marginLeft: "auto" }}>Back to the list</button>
+      </div>
+
+      <NextFrame testId="scf-box-contract" label="Contract" glow>
+        <div style={rowStyle()}>
+          <Field label="Contract" width={410} tags={contract && <Tag color={HZ.good}>picked</Tag>}>
+            <ContractField text={contractText} carrier={carrier} picked={!!contract} onOpenFinder={() => setFinder(true)}
+              onText={v => { setContractText(v); if (contract) dropContract(""); }} onPick={c => pickContract(c)} />
+            {cleared && <span style={noteStyle("warn")}>{cleared}</span>}
+          </Field>
+          <Field label="Carrier" width={210} tags={carrierFrom === "contract" && contract && <Tag color={HZ.cyan}>from the contract</Tag>}>
+            <input data-testid="scf-carrier" list="scf-carriers" value={carrier} placeholder="Any" autoComplete="off" aria-label="Carrier"
+              onChange={e => {
+                const v = up(e.target.value); setCarrier(v); setCarrierFrom(v ? "typed" : "");
+                if (contract && v && contract.carrierCode !== v) { const n = contract.contractNumber, cr = contract.carrierCode; dropContract(`${n} is a ${cr} contract: cleared`); setContractText(""); setCarrier(v); setCarrierFrom("typed"); }
+              }} style={inputStyle({ mono: true })} />
+            <datalist id="scf-carriers">{carriers.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</datalist>
+          </Field>
+          <Field label="Reference" width={300} tags={contract && <Tag color={HZ.cyan}>{contract.contractRef ? "only reference, selected" : "none"}</Tag>}>
+            <input readOnly data-testid="scf-reference" value={contract ? contract.contractRef || "(no reference)" : ""} placeholder="Pick the contract first" style={inputStyle({ mono: true, readOnly: true })} />
+          </Field>
+          <Field label="POL" width={160} tags={contract && (polFix ? <Tag color={HZ.cyan}>fixed</Tag> : <Tag color={HZ.warn}>enter it</Tag>)}>
+            <input data-testid="scf-pol" value={polFix ? polFix.join(", ") : polText} readOnly={!contract || !!polFix} disabled={!contract} maxLength={5}
+              placeholder={contract ? "The port it loads at" : "Pick the contract first"} onChange={e => setPolText(up(e.target.value))}
+              style={inputStyle({ mono: true, readOnly: !!polFix, bad: !polFix && portBad(up(polText)) })} />
+          </Field>
+          <Field label="POD" width={160} tags={contract && (podFix ? <Tag color={HZ.cyan}>fixed</Tag> : <Tag color={HZ.warn}>enter it</Tag>)}>
+            <input data-testid="scf-pod" value={podFix ? podFix.join(", ") : podText} readOnly={!contract || !!podFix} disabled={!contract} maxLength={5}
+              placeholder={contract ? "The port it discharges at" : "Pick the contract first"} onChange={e => setPodText(up(e.target.value))}
+              style={inputStyle({ mono: true, readOnly: !!podFix, bad: !podFix && portBad(up(podText)) })} />
+          </Field>
+          <Field label="Service code" width={300} tags={services.length === 1 && <Tag color={HZ.cyan}>fixed</Tag>}>
+            {services.length > 1 ? (
+              <select data-testid="scf-service" value={loopCode} aria-label="Service code"
+                onChange={e => { const v = e.target.value; setLoopCode(v); setRoutingIds(lines.filter(l => !v || l.loops.includes(v)).map(l => l.id)); }} style={inputStyle({ mono: true })}>
+                <option value="">All ({services.join(", ")})</option>
+                {services.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            ) : (
+              <input data-testid="scf-service" value={effLoop} readOnly={!contract || services.length === 1} disabled={!contract} aria-label="Service code"
+                placeholder={contract ? "Any service" : "Pick the contract first"} onChange={e => setLoopCode(up(e.target.value))} style={inputStyle({ mono: true, readOnly: services.length === 1 })} />
+            )}
+            {svcNote && <span style={noteStyle()}>{svcNote}</span>}
+          </Field>
+          <Field label="Customer (principal)" width={470} tags={<>
+            {customer && custFrom === "id" && !otherCust && <Tag color={HZ.cyan}>from the contract</Tag>}
+            {otherCust && <Tag color={HZ.warn} testId="scf-not-named">not the named account</Tag>}</>}>
+            <CustomerField text={customerText} disabled={!contract} accountId={account.kind === "id" ? account.id : ""}
+              onText={v => { setCustomerText(v); setCustomer(null); setCustFrom("typed"); }}
+              onPick={c => { setCustomer(c); setCustomerText(c.name); setCustFrom(account.kind === "id" && c.id === account.id ? "id" : "typed"); }} />
+            <span style={{ ...noteStyle(otherCust ? "warn" : ""), display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>{custNote}
+              {otherCust && account.kind === "id" && <button type="button" data-testid="scf-use-named" onClick={() => { setCustomer({ id: account.id, name: account.name }); setCustomerText(account.name); setCustFrom("id"); }}
+                style={{ ...pillBtnStyle(), padding: "2px 9px", fontSize: 11 }}>Use the contract's</button>}</span>
+          </Field>
+        </div>
+        <div style={rowStyle()}>
+          <Field label="Valid from" width={160}>
+            <input type="date" data-testid="scf-from" value={from} disabled={!contract} onChange={e => { setFrom(e.target.value); setWeeks({}); setServerErr(""); }} style={inputStyle()} />
+            <span style={noteStyle(outsideMsg ? "bad" : "")}>{!contract ? "Pick the contract first" : outsideMsg ? "Outside the contract's validity" : contract.validFrom ? "Within the contract's validity" : "The contract has no validity dates"}</span>
+          </Field>
+          <Field label="Valid to" width={160}>
+            <input type="date" data-testid="scf-to" value={to} disabled={!contract} onChange={e => { setTo(e.target.value); setWeeks({}); setServerErr(""); }} style={inputStyle()} />
+            {contract?.validFrom && <span style={noteStyle()}>Contract: {fmtDayY(contract.validFrom)} – {fmtDayY(contract.validTo)}</span>}
+          </Field>
+          <Field label="Confirmed TEU" width={300}>
+            <input type="number" min={1} data-testid="scf-teu" value={teuStr} disabled={!contract} onChange={e => { setTeuStr(e.target.value); setWeeks({}); }} style={inputStyle({ mono: true })} />
+            <span style={noteStyle()}>What the carrier confirmed to you{spaceBasis === "week" && weekReading === "week" ? ", each week" : ""}</span>
+          </Field>
+        </div>
+        {contract ? (
+          <div data-testid="scf-summary" style={cardStyle()}>
+            <span style={carrierChipStyle()}>{contract.carrierCode}</span>
+            <span><b style={monoStyle(13, 700)}>{contract.contractNumber}</b>{contract.contractRef && <span style={{ ...monoStyle(11, 500), color: HZ.textMuted }}> {contract.contractRef}</span>}
+              <span style={{ ...noteStyle(), fontSize: 12 }}> · {contract.validFrom ? `${fmtDayY(contract.validFrom)} – ${fmtDayY(contract.validTo)}` : "no validity"} · {lines.length ? `${lines.length} routing line${lines.length === 1 ? "" : "s"}` : "no routing lines, POL and POD open"}
+                {contract.namedAccount ? ` · named for ${contract.namedAccount}` : " · open to any customer"}</span></span>
+            <DotPill color={validToday(contract) ? HZ.good : HZ.warn}>{validToday(contract) ? "Valid today" : "Not valid today"}</DotPill>
+          </div>
+        ) : <span style={noteStyle()}>Type a contract, or open the magnifier's lookup. The carrier, reference, customer and lines fill in from it.</span>}
+      </NextFrame>
+
+      <NextFrame testId="scf-box-lines" label="Customer and lines">
+        {contract ? (<>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {!lines.length && <div style={{ ...lineRowStyle(), color: HZ.textMuted }}>No routing lines on this contract yet</div>}
+            {lines.map(l => (
+              <label key={l.id} data-testid={`scf-line-${l.id}`} style={{ ...lineRowStyle(routingIds.includes(l.id)), cursor: lines.length === 1 ? "default" : "pointer" }}>
+                <input type="checkbox" checked={routingIds.includes(l.id)} disabled={lines.length === 1} style={{ margin: 0, accentColor: HZ.cyan }}
+                  onChange={e => setRoutingIds(ids => (e.target.checked ? [...ids, l.id] : ids.filter(x => x !== l.id)))} />
+                <span style={monoStyle(12, 600)}>{l.label}</span>
+                {l.loops.map(x => <Tag key={x} color={HZ.cyan}>{x}</Tag>)}
+              </label>
+            ))}
+            {own.map((o, i) => (
+              <div key={o.id || `new-${i}`} data-testid={`scf-own-${i}`} style={lineRowStyle(true)}>
+                <input type="checkbox" checked disabled style={{ margin: 0, accentColor: HZ.cyan }} aria-label="Added routing, part of this configuration" />
+                <span style={monoStyle(12, 600)}>{up(o.pol)} → {up(o.pod)}</span>
+                <Tag color={HZ.violet}>this configuration only</Tag>
+                <span style={{ marginLeft: "auto", display: "inline-flex", gap: 4 }}>
+                  <button type="button" onClick={() => setRoutingDlg({ index: i })} style={{ ...pillBtnStyle(), padding: "2px 9px", fontSize: 11 }}>Edit</button>
+                  <button type="button" aria-label="Take this routing off" title="Take this routing off" onClick={() => setOwn(list => list.filter((_, j) => j !== i))}
+                    style={{ ...pillBtnStyle(), padding: "2px 9px", fontSize: 11 }}>×</button>
+                </span>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" data-testid="scf-add-routing-open" onClick={() => setRoutingDlg({ index: -1 })} style={{ ...pillBtnStyle(), padding: "4px 11px", fontSize: 11.5 }}>＋ Add a routing</button>
+            {commodities.length > 1 && (
+              <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+                <span style={labelRowStyle()}>Commodity</span>
+                <select data-testid="scf-commodity" value={commodity} onChange={e => setCommodity(e.target.value)} style={{ ...inputStyle(), width: 220 }}>
+                  <option value="">Pick a commodity type…</option>
+                  {commodities.map(c => <option key={c} value={c}>{c === FAK_CODE ? "9999 · FAK, all commodities" : c}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          <span style={noteStyle()}>
+            {!lines.length && !own.length ? "Add a routing, or enter the POL and POD above." : lines.length === 1 && !own.length ? "The only line, ticked for you." : "Ticked lines share the TEU; untick one to leave it out."}
+            {commodities.length === 1 ? ` Commodity ${effCommodity === FAK_CODE ? "FAK 9999" : effCommodity}.` : ""}
+          </span>
+        </>) : <span style={noteStyle()}>The contract's routing lines show here once it is picked.</span>}
+      </NextFrame>
+
+      <NextFrame testId="scf-box-space" label="Space on this contract">
+        {contract ? (<>
+          <div style={rowStyle()}>
+            <Field label="Allocation by" width={250}>
+              <div role="group" aria-label="Allocation by" style={segStyle()}>
+                <button type="button" aria-pressed={spaceBasis === "period"} data-testid="scf-basis-period" onClick={() => setSpaceBasis("period")} style={segBtnStyle(spaceBasis === "period")}>Period</button>
+                <button type="button" aria-pressed={spaceBasis === "week"} data-testid="scf-basis-week" onClick={() => setSpaceBasis("week")} style={segBtnStyle(spaceBasis === "week")}>ISO week</button>
+              </div>
+              <span style={noteStyle()}>{spaceBasis !== "week" ? "The TEU are for the whole period" : weekReading === "period" ? "The Confirmed TEU spread over the ISO weeks below" : "The Confirmed TEU every ISO week: the weeks below"}</span>
+            </Field>
+            <Field label="Overbooking" width={640} tags={obOn && <Tag color={HZ.warn}>on</Tag>}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <div role="group" aria-label="Overbooking" style={segStyle()}>
+                  <button type="button" aria-pressed={!obOn} data-testid="scf-ob-off" onClick={() => setObOn(false)} style={segBtnStyle(!obOn)}>Off</button>
+                  <button type="button" aria-pressed={obOn} data-testid="scf-ob-on" onClick={() => setObOn(true)} style={segBtnStyle(obOn)}>On</button>
+                </div>
+                {obOn && (<>
+                  <div role="group" aria-label="Overbooking as" style={segStyle()}>
+                    <button type="button" aria-pressed={obMode === "pct"} data-testid="scf-ob-pct" onClick={() => setObMode("pct")} style={segBtnStyle(obMode === "pct")}>% of Confirmed TEU</button>
+                    <button type="button" aria-pressed={obMode === "teu"} data-testid="scf-ob-teu" onClick={() => setObMode("teu")} style={segBtnStyle(obMode === "teu")}>TEU on top</button>
+                  </div>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, ...noteStyle() }}>
+                    <input type="number" min={1} step={1} data-testid="scf-ob-value" value={obValueStr} aria-label={obMode === "pct" ? "Overbooking, percent of the Confirmed TEU" : "Overbooking, TEU on top of the Confirmed TEU"}
+                      onChange={e => (obMode === "pct" ? setObPct : setObTeu)(e.target.value)} style={{ ...inputStyle({ mono: true, bad: obBad }), width: 84 }} />
+                    <span>{obMode === "pct" ? "%" : "TEU"}</span>
+                  </span>
+                </>)}
+              </div>
+              <span data-testid="scf-ob-note" style={noteStyle(obBad ? "bad" : "")}>{!obOn ? "Off: a booking past the space is still taken; whoever books it is warned that the carrier may reject it."
+                : obBad ? "Enter a whole number above 0."
+                : !teu ? "Enter the Confirmed TEU first."
+                : spaceBasis === "week" ? `The weeks below may add up to ${plan.cap} TEU: ${plan.confirmed} confirmed + ${plan.overbook} overbooking. Plan them as you need; a booking past its week's TEU only gets the warning.`
+                : `Up to ${obRoom} TEU more: ${teu} + ${obRoom} = ${teu + obRoom} TEU may be booked, the last ${obRoom} marked as overbooking; past that, a warning only.`}</span>
+            </Field>
+          </div>
+          {spaceBasis === "week" && (okDates
+            ? <WeekPlanner from={from} to={to} reading={weekReading} onReading={r => { setWeekReading(r); setWeeks({}); }} plan={plan} weeks={weeks} onWeeks={setWeeks} />
+            : <span style={noteStyle()}>Set Valid from and Valid to first.</span>)}
+          <SpaceTimeline contract={contract} others={others.map(x => ({ ...x, clash: clashes.some(c => c.config.id === x.id) }))}
+            current={okDates ? { from, to, label: `${isEdit ? "This one" : "New"} · ${spaceBasis === "week" ? plan.confirmed : teu || "?"} confirmed TEU${obRoom ? ` + ${obRoom} overbooking` : ""}${spaceBasis === "week" ? ", planned by ISO week" : ""}` } : null}
+            bad={!!clashes.length || !!outsideMsg} />
+          {!outsideMsg && okDates && (clashes.length ? (
+            <div data-testid="scf-verdict" style={verdictStyle("bad")}>
+              Overlaps {clashes.map(c => `${c.config.id} (${fmtDay(c.config.effectiveDate)}–${fmtDayY(c.config.endDate)}, ${c.config.allocatedTEU} TEU)`).join(", ")}: same {[...new Set(clashes.map(c => clashLabel(c.key, lines)))].join(", ")}, service and customer.
+            </div>
+          ) : (ticked.length || own.length || (pol && pod)) ? (
+            <div data-testid="scf-verdict" style={verdictStyle("good")}>
+              Nothing else holds {ticked.length + own.length > 1 ? "these lines" : ticked.length || own.length ? "this line" : `${pol} → ${pod}`} for {customer?.name || "any customer"}
+              {effLoop ? `, service ${effLoop}` : services.length > 1 ? ", every service" : ""}, from {fmtDay(from)} to {fmtDayY(to)}.
+            </div>
+          ) : null)}
+        </>) : <span style={noteStyle()}>The space shows here once the contract is picked.</span>}
+      </NextFrame>
+
+      {contract && (
+        <FoldSection id="scf-extras" testId="scf-holds" label="Alerts, minimum and holds" open={extrasOpen} onToggle={() => setExtrasOpen(o => !o)}
+          status={extrasBad ? <Tag color={HZ.crit}>check</Tag> : holdOwn ? <Tag color={HZ.warn}>own hold rule</Tag> : null}
+          summary={<FactsPills testId="scf-holds-facts" items={[
+            { label: "Alert at", value: `${thresh} %` },
+            { label: "Minimum", value: minimumTEU == null ? "none" : `${minimumTEU} TEU`, warn: minBad },
+            { label: "Holds", value: holdOwn ? `own: ${holdDaysStr} days, ${holdCutStr} before ETD, ${holdAction === "flag" ? "flag" : "release"}` : `CargoDesk's: ${HOLD_DAYS} days, ${CUTOFF_DAYS} before ETD`, warn: holdBad },
+            { label: "Notes", value: notes.trim() ? "yes" : "none" },
+          ]} />}>
+          <div style={rowStyle()}>
+            <Field label="Utilisation alert" width={300}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <input type="range" min={10} max={100} step={5} value={thresh} aria-label="Utilisation alert threshold" data-testid="scf-alert"
+                  onChange={e => setAlertThreshold(e.target.value)} style={{ flex: 1, accentColor: HZ.cyan }} />
+                <b style={{ ...monoStyle(13, 700), minWidth: 48, textAlign: "right", color: HZ.text }}>{thresh} %</b>
+              </div>
+              <span style={noteStyle()}>An alert when the confirmed TEU reach this share of the space</span>
+            </Field>
+            <Field label="Minimum commitment" width={300}>
+              <input type="number" min={0} data-testid="scf-minimum" value={minTeuStr} placeholder="No minimum set" aria-label="Minimum quantity commitment"
+                onChange={e => setMinTeuStr(e.target.value)} style={inputStyle({ mono: true, bad: minBad })} />
+              <span style={noteStyle(minBad ? "bad" : "")}>{minBad ? `Can't be above the ${periodTeu} TEU of the period` : "TEU you promised the carrier by the end of the period (optional)"}</span>
+            </Field>
+          </div>
+          <Field label="Holds" width={760} tags={holdOwn && <Tag color={HZ.warn}>own rule</Tag>}>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <div role="group" aria-label="Hold rule" style={segStyle()}>
+                <button type="button" aria-pressed={!holdOwn} data-testid="scf-hold-cargodesk" onClick={() => setHoldOwn(false)} style={segBtnStyle(!holdOwn)}>CargoDesk's</button>
+                <button type="button" aria-pressed={holdOwn} data-testid="scf-hold-own" onClick={() => setHoldOwn(true)} style={segBtnStyle(holdOwn)}>Own rule</button>
+              </div>
+              {holdOwn && (<>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, ...noteStyle() }}>
+                  <input type="number" min={0} max={90} data-testid="scf-hold-days" value={holdDaysStr} aria-label="Hold for, days" onChange={e => setHoldDaysStr(e.target.value)}
+                    style={{ ...inputStyle({ mono: true, bad: dayCount(holdDaysStr) === null }), width: 84 }} /><span>days held</span></span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, ...noteStyle() }}>
+                  <input type="number" min={0} max={90} data-testid="scf-hold-cutoff" value={holdCutStr} aria-label="End before departure, days" onChange={e => setHoldCutStr(e.target.value)}
+                    style={{ ...inputStyle({ mono: true, bad: dayCount(holdCutStr) === null }), width: 84 }} /><span>days before ETD at the latest</span></span>
+                <div role="group" aria-label="When a hold ends" style={segStyle()}>
+                  <button type="button" aria-pressed={holdAction === "release"} data-testid="scf-hold-action-release" onClick={() => setHoldAction("release")} style={segBtnStyle(holdAction === "release")}>Release the space</button>
+                  <button type="button" aria-pressed={holdAction === "flag"} data-testid="scf-hold-action-flag" onClick={() => setHoldAction("flag")} style={segBtnStyle(holdAction === "flag")}>Flag only</button>
+                </div>
+              </>)}
+            </div>
+            <span style={noteStyle(holdBad ? "bad" : "")}>{holdBad ? "Hold days are whole days from 0 to 90"
+              : holdOwn ? `A shipment holds its space for ${holdDaysStr} days after taking it and never later than ${holdCutStr} days before its departure, unless its booking request reaches the carrier first; then ${holdAction === "flag" ? "the space keeps counting and the shipment is flagged" : "the space goes back to the pool"}.`
+              : `CargoDesk's rule: a shipment holds its space for ${HOLD_DAYS} days after taking it, never later than ${CUTOFF_DAYS} days before its departure, unless its booking request reaches the carrier first.`}</span>
+          </Field>
+          <Field label="Notes" width="full">
+            <textarea data-testid="scf-notes" rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Contract caveats, rollover terms, special conditions…" style={textareaStyle()} />
+          </Field>
+        </FoldSection>
+      )}
+
+      {serverErr && <div data-testid="scf-server-error" style={verdictStyle("bad")}>{serverErr}</div>}
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" data-testid="scf-save" disabled={!!why || isSaving} onClick={handleSave} style={ctaStyle({ disabled: !!why || isSaving })}>
+          {isSaving && <Spinner size="sm" color="currentColor" />}
+          {isSaving ? "Saving…" : isEdit ? "Save changes" : "Create space configuration"}
+        </button>
+        <button type="button" onClick={onCancel} style={pillBtnStyle()}>Cancel</button>
+        {why && <span data-testid="scf-why" style={noteStyle()}>{why}</span>}
+      </div>
+
+      {finder && <ContractFinder carrier={carrierFrom === "typed" ? carrier : ""} onClose={() => setFinder(false)} onUse={(c, lineId) => { setFinder(false); pickContract(c, lineId); }} />}
+      {routingDlg && (
+        <AddRoutingModal initial={routingDlg.index >= 0 ? own[routingDlg.index] : null} lines={lines} own={own} editing={routingDlg.index}
+          onClose={() => setRoutingDlg(null)}
+          onSave={r => { setOwn(list => (routingDlg.index >= 0 ? list.map((o, i) => (i === routingDlg.index ? { ...o, ...r } : o)) : [...list, r])); setRoutingDlg(null); }} />
+      )}
+    </div>
+  );
+}

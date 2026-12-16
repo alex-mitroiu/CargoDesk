@@ -81,7 +81,7 @@ const ProblemsDialog = ({ title, lead, items, onClose, testId, children }) => (
 );
 
 // check: the shipment's re-check on open (validation phase 4, src/hooks/useShipmentCheck.js): its problems marked here.
-const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onBack, onUpdate, onRefresh, onGoToBooking, check = null }) => {
+const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onBack, onUpdate, onRefresh, onGoToBooking, onOpenHistory = null, check = null }) => {
   const auth = useAuth();
   const { canEditShipments: canEdit, activeOffice, allOffices, isAdmin, activeRoles } = auth;
   // Change Contract's own carrier-changed cascade (below) is the one remaining multi-step async
@@ -796,7 +796,8 @@ const ShipmentSchedulesPage = ({ shipment, shipmentTEU = 0, containers = [], onB
               mismatch={!!contractMismatch} pol={pol} pod={pod} canEdit={canEditExportSide} isDirty={isDirty}
               onChange={() => setContractModalOpen(true)} steeringChip={steeringRow}
               space={hasSpaceConfig ? linkedAlloc : null} spaceMissing={!!hasSpaceConfig && !linkedAlloc} steering={steering} shipmentTeu={shipmentTEU}
-              hold={spaceHold} onGoToBooking={onGoToBooking} />
+              hold={spaceHold} onGoToBooking={onGoToBooking} onOpenHistory={onOpenHistory}
+              onWhereToBook={() => { setContractModalStart({ type: "Central", step: "contract" }); setContractModalOpen(true); }} />
             </CheckMark>
           </div>
 

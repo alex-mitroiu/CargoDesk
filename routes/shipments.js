@@ -10,6 +10,7 @@ const { PACKAGE_CODES, TO_ORDER_MODES } = require("../lib/house-bl");
 const dangerousGoods = require("../lib/dangerous-goods");
 const reeferSettings = require("../lib/reefer-settings");
 const { seaRouteFor } = require("../lib/sea-route");
+const isoWeekLib = require("../lib/iso-week");
 const { buildVgmDeclaration, retraction: vgmRetraction, vgmProblems } = require("../lib/carrier-integrations/dcsa-vgm-v1");
 const { CONTAINER_EVENT_DCSA, ISO_CODE_PATTERN, isoLengthFt, isoEquipmentCode, sizeTypeOfIso, SEAL_SOURCE, containerSeals } = require("../lib/dcsa/codes");
 // Consignee on the House B/L (TKT-C7EBU3 gap G11): "" named, CONSIGNEE "to order of", SHIPPER "to order".
@@ -659,18 +660,30 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (masterBlReleaseType && !BL_RELEASE_TYPES.includes(masterBlReleaseType)) return err(res, `masterBlReleaseType must be one of: ${BL_RELEASE_TYPES.join(", ")}`);
     const blToOrder = String(req.body.blToOrder || "").toUpperCase();
     if (toOrderError(blToOrder)) return err(res, toOrderError(blToOrder));
+    // A booking through Where to book or the contract search (§8.72, lib/steering-booking.js), checked before the insert with
+    // the form's containers: the price, the reason, the overbooking; unsteered, no space configuration (D1).
+    const steer = req.body.bookedFrom && contractId && ctx.steeringBooking
+      ? await ctx.steeringBooking.check({ principal_id: principalId, pol, pod, etd, cargo_ready_date: cargoReadyDate, commodity_code: commodityCode, allocation_id: null },
+        { ...req.body, contractId, allocationId, contractRoutingId })
+      : null;
+    if (steer?.fail) return res.status(steer.fail.status).json(steer.fail.body);
+    const effAllocationId = steer ? steer.allocationId : allocationId;
     const id = `SHP-${uid()}`;
     const polU = pol.toUpperCase(), podU = pod.toUpperCase();
     const createdAt = new Date().toISOString();
     try {
       await query(`INSERT INTO shipments (id,pol,pod,carrier_code,contract_type,contract_notes,status,created_at,etd,eta,booking_ref,bl_number,bl_release_type,master_bl_number,master_bl_release_type,coload_tariff_reference,vessel,voyage,incoterm,vessel_imo,contract_id,contract_ref,commodity_code,shipper_id,shipper_name,consignee_id,consignee_name,principal_id,principal_name,allocation_id,space_skip_reason,space_overage_reason,freight_terms,movement_type,service_type,place_of_receipt,place_of_delivery,cargo_ready_date,notify_id,notify_name,declared_value,declared_value_currency,emo_office_id,imo_office_id,controlling_office_id,contract_routing_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46)`,
-        [id, polU, podU, carrierCode, contractType, contractNotes, status, createdAt, etd, eta, bookingRef, blNumber, blReleaseType, masterBlNumber, masterBlReleaseType, coloadTariffReference, vessel, voyage, incoterm, vesselImo, contractId, contractRef, commodityCode, shipperId, shipperName, consigneeId, consigneeName, principalId, principalName, allocationId || null, spaceSkipReason, spaceOverageReason, freightTerms, movementType, serviceType, placeOfReceipt, placeOfDelivery, cargoReadyDate || null, notifyId, notifyName, (declaredValue !== null && declaredValue !== undefined && String(declaredValue).trim() !== '') ? Number(declaredValue) : null, declaredValueCurrency || "USD", emoOfficeId || null, imoOfficeId || null, effControllingOfficeId, contractRoutingId || ""]);
+        [id, polU, podU, carrierCode, contractType, contractNotes, status, createdAt, etd, eta, bookingRef, blNumber, blReleaseType, masterBlNumber, masterBlReleaseType, coloadTariffReference, vessel, voyage, incoterm, vesselImo, contractId, contractRef, commodityCode, shipperId, shipperName, consigneeId, consigneeName, principalId, principalName, effAllocationId || null, spaceSkipReason, spaceOverageReason, freightTerms, movementType, serviceType, placeOfReceipt, placeOfDelivery, cargoReadyDate || null, notifyId, notifyName, (declaredValue !== null && declaredValue !== undefined && String(declaredValue).trim() !== '') ? Number(declaredValue) : null, declaredValueCurrency || "USD", emoOfficeId || null, imoOfficeId || null, effControllingOfficeId, contractRoutingId || ""]);
     } catch (e) {
       // Gap #3 (2026-09 Space Configuration spec): allocation_id now carries a real FK.
       if (isForeignKeyViolation(e)) return err(res, "allocationId does not match any existing space configuration", 400);
       throw e;
     }
-    if (spaceSelection && allocationId) await query("UPDATE shipments SET space_selection=$1 WHERE id=$2", [spaceSelection, id]);
+    if (spaceSelection && effAllocationId) await query("UPDATE shipments SET space_selection=$1 WHERE id=$2", [spaceSelection, id]);
+    if (steer) {
+      await query("UPDATE shipments SET steering_mode=$1, steering_reason_code=$2 WHERE id=$3", [steer.mode, steer.reasonCode, id]);
+      req.body.steeringReason = steer.reasonText;
+    }
     if (blToOrder || blNumber) await query("UPDATE shipments SET bl_to_order=$1, bl_number_source=$2 WHERE id=$3", [blToOrder, blNumber ? "TYPED" : "", id]);
     // The billing office (the office split, §8.52): its export office's, when that office names one.
     {
@@ -684,6 +697,7 @@ module.exports = function shipmentsRoutes(app, ctx) {
     if (contractType === 'Central' && contractId) await importContractRates(id);
     // The steering verdict for the contract it was created on (Epic TKT-KFGL81, Story 3).
     await recordSteering(id, req);
+    if (steer?.events?.length) await ctx.steeringBooking.logEvents(id, steer.events, req.user?.name || req.user?.email || "");
     const silentScreening = sanctionsMap.size > 0 ? await screenShipmentById(id) : null;
 
     // Earlier credit-check trigger point (TKT-Q00WHF, Credit Control Depth) — soft and
@@ -986,6 +1000,15 @@ module.exports = function shipmentsRoutes(app, ctx) {
       effStatus = 'Active';
     }
 
+    // A booking through Where to book or the contract search (phase 2, §8.72, lib/steering-booking.js): the price, the reason
+    // and the overbooking checked before anything is written. Unsteered, it holds no space configuration (D1).
+    const steer = reqBody.bookedFrom && effContractId && ctx.steeringBooking
+      ? await ctx.steeringBooking.check({ ...existing, principal_id: principalId, pol, pod, etd, cargo_ready_date: cargoReadyDate, commodity_code: commodityCode },
+        { ...reqBody, contractId: effContractId, allocationId: effAllocationId, contractRoutingId: effContractRoutingId })
+      : null;
+    if (steer?.fail) return res.status(steer.fail.status).json(steer.fail.body);
+    if (steer) effAllocationId = steer.allocationId;
+
     let updatedRows;
     try {
       updatedRows = await query(`
@@ -1006,6 +1029,14 @@ module.exports = function shipmentsRoutes(app, ctx) {
       throw e;
     }
     if (updatedRows.length === 0) return err(res, "Not found", 404);
+    // How it was booked (§8.72): from the search without the steering = 'unsteered' (kept through later saves, judged as such),
+    // from Where to book = steered again; a contract change any other way ends an unsteered booking. The reason the check
+    // accepted becomes the steering reason the verdict saves; the events it asked for are written after the verdict.
+    if (steer) {
+      await query("UPDATE shipments SET steering_mode=$1, steering_reason_code=$2 WHERE id=$3", [steer.mode, steer.reasonCode, req.params.id]);
+      req.body.steeringReason = steer.reasonText;
+    } else if ((existing.contract_id || "") !== (effContractId || "") && existing.steering_mode)
+      await query("UPDATE shipments SET steering_mode='', steering_reason_code='' WHERE id=$1", [req.params.id]);
     // The contract came off, or a contract or a type settled it (validation phase 2b, lib/contract-removed.js): the banner on
     // Contracts & Schedules. Why comes from the screen (contractRemovedWhy { reason, detail }: Save route sends "route"), or
     // from the cargo-date guard above.
@@ -1084,12 +1115,15 @@ module.exports = function shipmentsRoutes(app, ctx) {
         JSON.stringify({ reason: `contract type changed to ${contractType}` }), req.user?.name || req.user?.email || "");
     }
     if (!existing.space_skip_reason && spaceSkipReason) {
-      await logEvent(req.params.id, 'SPACE_SKIPPED', 'space_skip_reason', null, spaceSkipReason,
+      // A space-skip reason is a reason code (space_skip, §8.72): its words go in the History and the message, the note after Other.
+      const skip = ctx.reasonCodes ? await ctx.reasonCodes.check('space_skip', spaceSkipReason, reqBody.spaceSkipNote) : null;
+      const skipText = skip && !skip.error ? skip.text : spaceSkipReason;
+      await logEvent(req.params.id, 'SPACE_SKIPPED', 'space_skip_reason', null, skipText,
         JSON.stringify({ contractId, contractNumber: contractRef }), req.user?.name || req.user?.email || "");
       // Auto-post message (server-side) — the smart-contract-picker.md design doc specified this
       // and it was never implemented (2026-09 Space Configuration spec, gap #6). Same
       // shipment_messages insert shape POST /api/shipments/:id/messages uses, just server-driven.
-      const skipBody = `ℹ Space configuration skipped — ${spaceSkipReason}. Contract ${contractRef || effContractRef || '—'} (${carrierCode}) selected instead.`;
+      const skipBody = `ℹ Space configuration skipped — ${skipText}. Contract ${contractRef || effContractRef || '—'} (${carrierCode}) selected instead.`;
       const skipMsgId = `MSG-${uid()}`, skipMsgAt = new Date().toISOString();
       await query("INSERT INTO shipment_messages (id,shipment_id,body,author,role,created_at) VALUES ($1,$2,$3,$4,$5,$6)",
         [skipMsgId, req.params.id, skipBody.slice(0, 500), "System", "", skipMsgAt]);
@@ -1105,10 +1139,17 @@ module.exports = function shipmentsRoutes(app, ctx) {
         if (alloc) {
           const [{ shipment_teu }] = await query(
             `SELECT COALESCE(SUM(${TEU_EXPR()}),0) AS shipment_teu FROM containers WHERE shipment_id=$1`, [req.params.id]);
-          const [{ other_teu }] = await query(
-            `SELECT COALESCE(SUM(${TEU_EXPR("c")}),0) AS other_teu FROM containers c JOIN shipments s ON s.id=c.shipment_id WHERE s.allocation_id=$1 AND s.id!=$2`,
+          // By ISO week (TKT-PH7H6Y): the planner's TEU for this shipment's week, against the other shipments in that week.
+          const [own] = await query("SELECT etd, cargo_ready_date FROM shipments WHERE id=$1", [req.params.id]);
+          const { week, space } = ctx.spaceForDate ? await ctx.spaceForDate(alloc, isoWeekLib.spaceDateOf(own?.etd, own?.cargo_ready_date))
+            : { week: "", space: Number(alloc.allocated_teu) || 0 };
+          const others = await query(
+            `SELECT s.etd, s.cargo_ready_date, COALESCE(SUM(${TEU_EXPR("c")}),0) AS teu FROM containers c JOIN shipments s ON s.id=c.shipment_id
+             WHERE s.allocation_id=$1 AND s.id!=$2 GROUP BY s.id, s.etd, s.cargo_ready_date`,
             [allocationId, req.params.id]);
-          const remaining = Math.max(0, alloc.allocated_teu - Number(other_teu));
+          const other_teu = others.filter(o => !week || isoWeekLib.mondayOf(isoWeekLib.spaceDateOf(o.etd, o.cargo_ready_date)) === week)
+            .reduce((n, o) => n + Number(o.teu), 0);
+          const remaining = Math.max(0, space - Number(other_teu));
           const delta = Math.max(0, Number(shipment_teu) - remaining);
           const overageBody = `⚠ Space overage on allocation ${allocationId} — ${spaceOverageReason}. Shipment TEU: ${shipment_teu} | Config remaining: ${remaining} | Delta: +${delta} TEU`;
           const overageMsgId = `MSG-${uid()}`, overageMsgAt = new Date().toISOString();
@@ -1133,8 +1174,10 @@ module.exports = function shipmentsRoutes(app, ctx) {
     // the incoterm.
     if ((existing.contract_id || '') !== (effContractId || '') || (existing.allocation_id || '') !== (effAllocationId || '')
         || (existing.contract_type || '') !== (effContractType || '') || (existing.carrier_code || '') !== (carrierCode || '')
-        || (existing.principal_id || '') !== (principalId || '')) await recordSteering(req.params.id, req);
+        || (existing.principal_id || '') !== (principalId || '') || !!steer) await recordSteering(req.params.id, req);
     else if (reqBody.steeringReason !== undefined) await recordSteering(req.params.id, req, { reasonOnly: true });
+    // The overbooking events of a booking through Where to book (Booked into the overbooking, Space overage; §8.72).
+    if (steer?.events?.length) await ctx.steeringBooking.logEvents(req.params.id, steer.events, req.user?.name || req.user?.email || '');
     if ((existing.allocation_id || '') !== (effAllocationId || '')) {
       if (existing.allocation_id) await recomputeSpaceBadgesForAllocation(existing.allocation_id);
       if (effAllocationId) await recomputeSpaceBadgesForAllocation(effAllocationId);

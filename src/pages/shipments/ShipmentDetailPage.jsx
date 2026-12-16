@@ -818,6 +818,10 @@ export const EVENT_CONFIG = {
   SPOT_PENALTY_ACCRUED: { icon: IconWarning, label: "Spot offer fee accrued", color: () => HZ.warn },
   BOOKED_OUT_OF_ORDER: { icon: IconWarning, label: "Booked out of order", color: () => HZ.warn },
   BOOKED_OFF_STEERING: { icon: IconWarning, label: "Booked off the steering", color: () => HZ.warn },
+  // Phase 2 of the space configuration rework (§8.72): from the contract search after "Don't use the steering" (S8, the user's
+  // words), and a booking that went into a configuration's overbooking (no warning, S4).
+  BOOKED_WITHOUT_STEERING: { icon: IconWarning, label: "Booked without steering", color: () => HZ.warn },
+  BOOKED_INTO_OVERBOOKING: { icon: IconWarning, label: "Booked into the overbooking", color: () => HZ.warn },
   // Space holds (TKT-K1RODK): the space taken, the hold ending unsent, and the booking request taking it again.
   SPACE_HOLD_SET:      { icon: IconTime,    label: "Space held",            color: () => HZ.info },
   SPACE_HOLD_ENDED:    { icon: IconWarning, label: "Space hold ended",      color: () => HZ.warn },
@@ -862,10 +866,15 @@ const lineOfficeSummary = ev => {
 const withReason = (s, ev) => ev.meta?.reason ? `${s}  ·  ${ev.meta.reason}` : s;
 
 // Booked against the Lane Steering (Epic TKT-KFGL81, Story 3): what it was, what it would have been, why.
-const steeringSummary = m => {
-  const b = m.better ? `would have been #${m.better.rank} ${m.better.carrierCode} ${m.better.contractNumber}` : "";
+const steeringSummary = (m, type = "") => {
+  const b = !m.better ? "" : type === "BOOKED_WITHOUT_STEERING" ? `the steering's pick was #${m.better.rank} ${m.better.carrierCode} ${m.better.contractNumber}`
+    : `would have been #${m.better.rank} ${m.better.carrierCode} ${m.better.contractNumber}`;
   return [m.contract, m.bookedRank ? `option #${m.bookedRank}` : "", b, m.reason ? `reason: ${m.reason}` : "no reason given"].filter(Boolean).join("  ·  ");
 };
+
+const STEERING_EVENTS = ["BOOKED_OUT_OF_ORDER", "BOOKED_OFF_STEERING", "BOOKED_WITHOUT_STEERING"];
+const spaceFactsSummary = m => [m.text, m.allocationId, m.shipmentTEU != null ? `${m.shipmentTEU} TEU, ${m.freeTEU ?? 0} free${m.overbookTEU ? `, +${m.overbookTEU} overbooking` : ", overbooking off"}` : "",
+  m.weekNumber ? `week ${m.weekNumber}` : ""].filter(Boolean).join("  ·  ");
 
 const EventRow = ({ ev }) => {
   const cfg   = EVENT_CONFIG[ev.eventType] ?? { icon: "·", label: ev.eventType, color: () => T.textMuted };
@@ -909,8 +918,10 @@ const EventRow = ({ ev }) => {
   } else if (ev.eventType === "SERVICE_ORDERED" || ev.eventType === "SERVICE_REMOVED") {
     const m = ev.meta || {};
     summary = [m.side, m.serviceType, m.vendorName].filter(Boolean).join("  ·  ");
-  } else if (ev.eventType === "BOOKED_OUT_OF_ORDER" || ev.eventType === "BOOKED_OFF_STEERING") {
-    summary = steeringSummary(ev.meta || {});
+  } else if (STEERING_EVENTS.includes(ev.eventType)) {
+    summary = steeringSummary(ev.meta || {}, ev.eventType);
+  } else if ((ev.eventType === "BOOKED_INTO_OVERBOOKING" || ev.eventType === "SPACE_OVERAGE") && ev.meta?.text) {
+    summary = spaceFactsSummary(ev.meta);
   } else if (ev.eventType.startsWith("SPACE_HOLD_")) {
     summary = ev.meta?.note || "";
   } else if (ev.eventType === "COST_LINE_OFFICE_CHANGED") {
@@ -1028,7 +1039,8 @@ export const getEventSummary = ev => {
     if (m.pol || m.pod) s += `  ·  ${[m.pol, m.pod].filter(Boolean).join(" → ")}`;
     return s;
   }
-  if (ev.eventType === "BOOKED_OUT_OF_ORDER" || ev.eventType === "BOOKED_OFF_STEERING") return steeringSummary(ev.meta || {});
+  if (STEERING_EVENTS.includes(ev.eventType)) return steeringSummary(ev.meta || {}, ev.eventType);
+  if ((ev.eventType === "BOOKED_INTO_OVERBOOKING" || ev.eventType === "SPACE_OVERAGE") && ev.meta?.text) return spaceFactsSummary(ev.meta);
   if (ev.eventType.startsWith("SPACE_HOLD_")) return ev.meta?.note || "";
   if (ev.eventType === "COST_LINE_OFFICE_CHANGED") return lineOfficeSummary(ev);
   if (ev.eventType === "SERVICE_ORDERED" || ev.eventType === "SERVICE_REMOVED") {
