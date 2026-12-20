@@ -6,7 +6,7 @@ Full-stack freight management app. React 18 + Vite frontend, Express + dual-back
 `lib/db.js`) backend.
 - Path: `C:\Users\alexm\Desktop\Git-CargoDesk\CargoDesk\`
 - GitHub: github.com/alex-mitroiu/CargoDesk (public)
-- Version: **v0.91.23 "Allotment"**
+- Version: **v0.91.24 "Soundings"**
 - First-time setup: none (2026-11-22, ARCHITECTURE.md §8.57). The server's first start creates the schema and
   loads the reference data from `data/` itself (`lib/reference-data.js`: ports, carriers, countries + lanes,
   regions, commodities, HS codes, and the mock vessels outside production), then downloads the SMDG terminal
@@ -171,9 +171,14 @@ routes/
   arrival-notices.js The Arrival Notice page's routes (§8.43): GET …/arrival-notice, POST …/refresh, …/free-time, …/accruals
   where-to-book.js   GET /api/where-to-book (?shipmentId= or typed values, ?containers=40HC,20DC-DG,40RF-NOR for the price), GET
                      /api/shipments/:id/space-check (S7: over its space and overbooking now? Send warns) and GET /api/reports/steering
-                     — Where to book (§8.39, §8.72). Routes only: the rules are lib/where-to-book.js
+                     — Where to book (§8.39, §8.72). Routes only: the rules are lib/where-to-book.js. Also Dashboard → Steering's
+                     views (§8.73): GET /api/reports/steering/unsteered, /customers, /carriers (the report's params) and PUT
+                     /api/reports/steering/thresholds (admin + trade_manager); rules in lib/steering-dashboard.js
   reason-codes.js    /api/reason-codes (?function=steer_against|steer_without|space_skip, ?all=1), /functions; admin + trade_manager
                      write — Master Data → Reason Codes (TKT-JD3KC8, §8.72). Rules in lib/reason-codes.js
+  validation-issues.js GET /api/validation-issues/mine (the bell's "Needs a fix"), GET /api/shipments/:id/validation-issues, POST
+                     /api/validation-issues/sweep (admins: the hourly re-check now) — dependants, validation phase 5 (§8.74).
+                     Routes only: the rules are lib/validation/issues.js
   spot-offers.js     /api/spot-offers (CRUD), /api/quotes/:id/spot-offer and /api/shipments/:id/spot-offer
                      (read, attach { offerId }, remove, …/cancellation-fee), /api/spot-offers/from-carrier
                      (GET the carrier's live offers, POST take one) — SPOT rates (§8.38). Routes only: the
@@ -320,7 +325,16 @@ lib/
   validation/schedule.js  A saved sailing's dates (phase 2c, L4): scheduleProblems({ etd, eta, legs }), refusal; the three
                         schedule save routes (a shipment's sailing, its edit, the Schedule Generator's template)
   validation/check.js    Re-check on open (phase 4): shipmentCheck({ shipment, offices, legs, sailing }) → the save rules over the saved
-                        shipment, its route and its current sailing, each problem with field and page (GET /api/shipments/:id/check)
+                        shipment, its route and its current sailing, each problem with field and page (GET /api/shipments/:id/check).
+                        Its loader is ctx.shipmentProblems(id) (routes/shipment-ops.js), shared with phase 5
+  validation/issues.js   Dependants (phase 5, TKT-YQA22N, §8.74), built once as ctx.validationIssues: a shipment's problems kept in
+                        validation_issues with their cause (sync raises/clears), recheck, one background queue (recheckLater,
+                        syncLater, dependantsChanged(kind, key, cause), afterSave: a server.js middleware on every successful write
+                        under /api/shipments/:id), the hourly sweep (its first run and the first after RULES_VERSION changes = the
+                        baseline, kept out of the bell; sweepNow = the admins' run, on the queue), stop + drain (gracefulShutdown
+                        waits for it before the database closes), openFor, forUser (the bell: SQL on cause_kind)
+  validation/dependencies.js  What a shipment relies on, one map: office, charge_code, carrier_times, contract, customer → the rules
+                        each can break and the open shipments relying on it (dependantsOf)
   validation/cost-lines.js  Charges off the Charge Codes list (K1, §8.70): costLineProblems(lines, idx) → one problem per page,
                         rule charge-off-list: buy lines on Cost Entry (field costLines), sell lines on Invoice Entry (invoiceLines)
   validation/documents.js What a document needs before it is generated (phase 2e, D1): missingDocRequirements = the Documents
@@ -394,7 +408,16 @@ lib/
                      behind it, its price for the shipment's containers and its routingId, the pick (S6: real space first, then
                      an overbooking, never unpriced) and bestRank; recordVerdict(shipmentId) works out and saves shipments.steering_*
                      (verdict "unsteered" when steering_mode is; called from shipment create/update, quote conversion, the
-                     escalation rebook, the loop check)
+                     escalation rebook, the loop check); priceForShipment(row, contractId, routingId) = a contract's price for a
+                     saved shipment's containers (Dashboard → Unsteered bookings' buy against the pick)
+  steering-dashboard.js Dashboard → Steering's views (phase 3 of TKT-DSWSBQ, §8.73), built once as ctx.steeringDashboard: unsteered (D4,
+                     by contract, beside its configuration, the reasons listed, buy vs the pick), customers (D5/D6: space held vs used,
+                     bookings, followed, unsteered, cancelled, rejected, weekly plan, the split, a 6-week trend; amber thresholds =
+                     app settings dashboard_low_use_pct / dashboard_cancel_pct), carriers (D2: steered / unsteered / spot / own, and
+                     one row per contract of what the carrier counts: its configurations' steered figures + the unsteered and the
+                     Central bookings on none of them, "outside your space", in their dates; audit of 0.91.24 A1), saveThresholds.
+                     Space from ctx.spaceConfigsIn (routes/allocations.js: the Contract Consumption rule over a date range, per-week
+                     figures for a trend). Pure: unsteeredView, customerView, carrierView, kindOf, trendMondaysOf, thresholdsOf
   steering-booking.js A booking through Where to book or the contract search (§8.72), built once as ctx.steeringBooking: check(row, body)
                      when the save carries bookedFrom (the price: 400 CONTRACT_UNPRICED; a reason code: 400 REASON_REQUIRED; past
                      the space and overbooking: 409 OVERAGE unless overageAcknowledged; unsteered: no space configuration) and
@@ -676,7 +699,10 @@ src/
     GenericServicePage.jsx         Generic dedicated page for every other ordered service type
                                    (Fumigation, Storage, CY Storage, Warehousing, Customs Clearance)
                                    — notes + generic "OT" doc.
-    DashboardPage.jsx              Overview + Contract Consumption + Margin (XLSX export) tabs
+    DashboardPage.jsx              Overview + Contract Consumption + Margin (XLSX export) tabs; Steering = src/components/dashboard/
+                                   SteeringViews.jsx (§8.73): pills over SteeringReport, UnsteeredBookings, CustomerPerformance
+                                   (bars, 6-week trend, hover card, the D6 thresholds), CarrierCount; one lane picker;
+                                   steeringViewParts.jsx (styles from the Dashboard's HZ, useSteeringView, tags, reason chips)
     SpaceConfigurationsPage.jsx    Standalone Space Configs page with Linked Shipments modal. The list
                                    is on the shared table system, CLIENT-side over the App-level
                                    `allocations` prop (no endpoint; the server's confirmed/pending/
@@ -1051,7 +1077,7 @@ The original inline routes remain in server.js as **dead code** (route files reg
 Express uses first-match). They act as a fallback and can be deleted once the extracted routes
 are fully validated.
 
-## Database — 87 tables listed below (151 total, remeasured 2026-12-13 after reason_codes; 150 after allocation_weeks and allocation_own_routings; 148 after charge_codes; 147 after shipment_notify_recipients and booking_notices; 145 after shipment_put_backs; 144 on 2026-12-02 after carrier_call_errors and carrier_connection_health via `grep -c "CREATE TABLE IF NOT EXISTS" lib/schema.js`; plus the archive database's archived_records, lib/archive.js — see the About page's Architectural Details tab, or `ARCHITECTURE.md` §6, for the full domain-grouped list)
+## Database — 88 tables listed below (152 total, remeasured 2026-12-19 after validation_issues; 151 on 2026-12-13 after reason_codes; 150 after allocation_weeks and allocation_own_routings; 148 after charge_codes; 147 after shipment_notify_recipients and booking_notices; 145 after shipment_put_backs; 144 on 2026-12-02 after carrier_call_errors and carrier_connection_health via `grep -c "CREATE TABLE IF NOT EXISTS" lib/schema.js`; plus the archive database's archived_records, lib/archive.js — see the About page's Architectural Details tab, or `ARCHITECTURE.md` §6, for the full domain-grouped list)
 | Table | Purpose |
 |---|---|
 | shipments | Core shipment records (+ `imported_from`/`imported_meta`: imported from another system's QA export, §8.50 — such a shipment sends nothing; + `steering_line_id`/`steering_verdict`/`steering_rank`/`steering_pick`/`steering_reason`/`steering_checked_at`: whether its contract followed the Lane Steering, §8.39); `bl_number_source` (SERIES or TYPED) and `bl_to_order` for the House B/L, §8.40); `booking_request_options` (JSON: the transport document and loading stated for the DCSA booking, NULL = nothing stated, §8.58); `carrier_extensions` (JSON by extension name, a carrier's own booking fields beside the DCSA booking, §8.60); `split_from` / `split_part` (a part of a split order: the order's first shipment, the part's number, §8.67); `contract_removed` (JSON: why its contract came off while it is Pending, the Contracts & Schedules banner, §8.64 phase 2b, lib/contract-removed.js); `steering_reason_code` (the reason code given against or without the steering, §8.72) and `steering_mode` ('' | 'unsteered': booked from the contract search after "Don't use the steering", holds no space configuration) |
@@ -1086,6 +1112,7 @@ are fully validated.
 | charge_default_setups | Charge Defaults (v0.91.8) — a predefined BUY/SELL charge-line bundle scoped by optional `principal_id`/`movement_type` + a location dimension (`location_global` boolean, or exactly one of origin/dest region/country/location, enforced on save) |
 | charge_default_lines | The setup's own charge/cost lines (type, charge_code from the fixed vocabulary, description, currency, amount, sort_order) — copied into `shipment_cost_lines` (`source='principal_default'`) on first match, never referenced live afterward |
 | shipment_charge_defaults_applied | One row per shipment (`shipment_id` PRIMARY KEY, FK'd, ON DELETE CASCADE) — idempotency marker so a shipment's defaults are computed and applied at most once, even from concurrent requests (claimed atomically via `INSERT ... ON CONFLICT DO NOTHING`, see `lib/charge-defaults.js`) |
+| validation_issues | A shipment's problems under today's rules (validation phase 5, 2026-12-19, §8.74): record_type, record_id, issue_key (field:rule:leg), field, rule, page, message, cause (JSON { kind, key, label, text, by, at }), cause_kind (indexed, what the bell filters on), raised_at, cleared_at, cleared_cause. One open row per problem (partial unique index); cleared rows stay. Written only by lib/validation/issues.js; not in the committed sample data |
 | reason_codes | Reason codes (TKT-JD3KC8, 2026-12-13, §8.72): code (PK), label, functions (JSON: steer_against, steer_without, space_skip), needs_note (Other), sort, retired_at. `shipments.steering_reason_code` / `space_skip_reason` carry a code; one in use is retired, not removed |
 | charge_codes | The Charge Codes list (K1, 2026-12-09, §8.70): code (PK), name (unique, any case), sides both / BUY / SELL, grp, aliases (JSON: carriers' codes and other names), retired_at. A cost line stores the NAME in `shipment_cost_lines.charge_code`; a line whose name isn't on the list is flagged (worked out, no column) and can't be posted, invoiced, adjusted, put on a statement or sent to the GL until corrected on the line |
 | gl_account_mappings | GL Export (v0.91.9) — Charge Code + Type (BUY/SELL) → GL Account, `UNIQUE(charge_code, type)`. The 3 standing control accounts (AR/AP/Unmapped) live on `app_settings` instead — 3 fixed keys don't earn a table |
@@ -1146,6 +1173,13 @@ are fully validated.
 | customs_filings | Simulated AES/EEI (export) + ISF/AMS (import) regulatory filings, UNIQUE(shipmentId, filingType) so both coexist independently — Epic TKT-XW6TQK. `carrier_code`/`vessel_name`/`voyage_number`/`export_date`/`cargo_snapshot` (v0.72.0) — a snapshot of routing + priced cargo captured at Submit time, compared against the shipment's live values to flag a Filed/Accepted filing as stale if either has since changed. `cancelled_at`/`cancelled_by`/`cancel_reason` (2026-10-09): a Filed or Accepted filing can be cancelled with a reason (`POST .../customs-filings/:filingId/cancel`, status `Cancelled`) and reset to Draft from there, like a Rejected one |
 
 ## Key patterns
+- **What a shipment relies on reports its changes (validation phase 5, 2026-12-19, ARCHITECTURE.md §8.74)**: `lib/validation/dependencies.js`
+  maps each dependency (office, charge code, a carrier's times, contract, customer) to the rules it can break and the shipments
+  relying on it; `ctx.validationIssues.dependantsChanged(kind, key, { label, text, by })` re-checks them in the background and
+  raises or clears their kept problems (`validation_issues`), which the bell's "Needs a fix" and the header's "N to fix" point at.
+  **A new path that deactivates an office, changes the Charge Codes list or writes a carrier's time calls it** (or goes through
+  PUT /api/offices/:id, lib/charge-codes.js, lib/track-trace.js setLegTime, which do); **a new rule bumps `RULES_VERSION`**
+  (lib/validation/issues.js) so the hourly re-check takes what it finds on old shipments as a new baseline, not news for the bell.
 - **The shipment's rules are one rule set, on every path (validation phase 2a, 2026-12-04, ARCHITECTURE.md §8.64, epic TKT-H2C02L)**: `lib/validation/shipment.js` `shipmentProblems` is what POST and PUT /api/shipments check; never add a shipment field rule to one path only. Required on every path (the user's answer A): ports, carrier, contract type, a Central shipment's contract, shipper, consignee, principal, Incoterm, commodity, an active SE export office and SI import office; refused (B): ETA before ETD, and cargo ready after ETD on create. **A fix always goes through** (the user, 2026-12-04): `saveVerdict` refuses an edit that adds a problem, or one on a broken shipment that fixes none; Cancelled is never refused. Refusal: 400 `{ code: "VALIDATION", error, problems: [{ field, rule, page, message, added }] }`. Exempt: the QA import (on purpose). Quote conversion runs the same rules since phase 2b (2026-12-06): `GET /api/quotes/:id/conversion` says what the quote gives and lacks, the conversion dialog (`src/components/shared/ConvertQuoteModal.jsx`) asks only for that, and `POST …/convert` takes the fills (they go on the shipment only, never the quote); tests that convert fill the offices the rule leaves empty with `officeFills` (tests/helpers/quotes.mjs). Phases 2c–2e (§8.64): every leg write (DELETE too) runs lib/route-rules.js with the same save rule (`routeVerdict`: legs meet, a SEA leg with a vessel names its carrier); saved sailings refuse ETA before ETD (lib/validation/schedule.js); the container import refuses a number already on the shipment; a service type must be in `SERVICE_TYPES`; document generation checks the Documents page's prerequisites (lib/validation/documents.js). Taking a contract off makes the shipment **Pending** (Contracts & Schedules' "Save and remove the contract", the cargo-date guard); BOOKING_WITH_CARRIER covers Pending too. Why it came off is kept in `shipments.contract_removed` (`lib/contract-removed.js` nextContractRemoved: reasons route / dates / carrier / edit; Save route sends `contractRemovedWhy`) and shown on Contracts & Schedules as a banner (`ContractRemovedBanner`) until a contract is picked or the type is SPOT or Customer Own; **a new path that takes a contract off or settles it calls nextContractRemoved** (the PUT, the escalation rebook, attaching a spot offer do). **Tests: every shipment a test creates is complete** (parties, Incoterm, commodity; a Central one gets a real contract from `ensureContract`, tests/helpers/contracts.mjs / cypress/support/contracts.js).
 - **A split part copies the shipment row column by column (C1, 2026-12-08, ARCHITECTURE.md §8.67)**: `lib/shipment-split.js` copies every `shipments` column except `NOT_COPIED`, so **a new column is copied to a split part unless you add it there** (add it when it is a number, a state or a hold that belongs to one booking). A copy (C3, §8.69, lib/shipment-copy.js) skips NOT_COPIED plus its own COPY_SKIP (dates, sailing, space, steering verdict, quote, declared value): a new column is copied by a copy too unless listed in one of them. The part's sailing is saved through `ctx.saveSailingFor` (the body of POST …/schedules) and its sea legs through the escalation's `replaceSeaLegs`; a new path that saves a sailing uses them. Putting a part back sends the first shipment's booking through `ctx.sendBookingUpdate` (the body of Send update) and waits for the carrier in `ctx.shipmentSplit.onCarrierState`, called last in `applyCarrierState`: **a new path that sends a booking update uses `ctx.sendBookingUpdate`**, and Send update refuses while a put-back is open on the shipment (409 `PUT_BACK_OPEN`). `ctx.carrierSailings({ …, all: true })` merges the catalog with the carrier's or demo sailings; without `all` the catalog alone answers when it has any.
 - **A booking through Where to book or the contract search says so (phase 2 of TKT-DSWSBQ, 2026-12-13, ARCHITECTURE.md §8.72)**:
@@ -1161,7 +1195,7 @@ are fully validated.
   the planner's TEU per week (`allocation_weeks`, read 'period' = spread evenly, or 'week' = the same every week), and an
   overbooking is planned into the weeks; by Period an overbooking is room on top (`overbookTEU`). **A new place that reads how
   much space a configuration has uses `spaceTEU` (the API's figure for the week shown) or the space-plan helpers**, never
-  `allocatedTEU` alone and never `allocatedTEU × weeks`; the server's own SQL paths use `ctx.spaceForDate`. Totals over a date
+  `allocatedTEU` alone and never `allocatedTEU × weeks`; the server's own SQL paths use `ctx.spaceForDate`, and a report over a date range `ctx.spaceConfigsIn` (§8.73). Totals over a date
   range use `teuOverRange` / `periodTeuOf` (src/utils/isoWeek.js, which read the planned weeks). The form's rules mirror the
   server's: `src/utils/spaceConfigRules.js` findClashes = routes/allocations.js resolveConfig (All overlaps every service;
   scope = a ticked line, an added pair, or an open contract's POL/POD).
@@ -1326,6 +1360,29 @@ are fully validated.
 - **Document system**: `DOC_TYPES` in App.jsx (~line 56: BL01/MB01/CI01/CI02/FR01/FR02/PL01/CO01/CD01/IC01/DG01/OT) — `MB01` (Master Bill of Lading, v0.71.0) is the vessel-operator-to-NVOCC document, a genuinely separate build from `BL01` (NVOCC-to-shipper House B/L), not a mode flag on it — a full document-tracking system with draft/confirmed status per doc type, opened via the "📄 Documents" sidebar button (App.jsx:1484/2382) → `docsOpen` modal, generates HTML docs server-uploaded through `api.documents.upload` (base64 JSON, `shipment_documents` table). (The earlier client-side-jsPDF `DocumentsMenu` component this note used to distinguish from was removed as dead code — it had zero references anywhere in the app.)
 - **Lifecycle-stage stepper precedent**: no dedicated stepper component exists yet; `MilestonePanel` (ShipmentDetailPage.jsx 1593-~1870) is the closest analog — linear progress bar (1734-1738, `width: ${progress}%`) plus per-step state coloring via `milestoneState()`/`stateColor()` (1666-1676: completed/overdue/current/upcoming) driven by `shipment_milestones` rows (`id, label, estimatedDate, note, completedAt, completedBy`, fixed step keys `booking_confirmed, si_submitted, cargo_gated_in, vessel_departed, bl_issued, vessel_arrived, customs_cleared, cargo_released, delivered`). Any new per-container lifecycle/stage UI should reuse this state-coloring pattern rather than inventing a new visual language
 - **Drawer pattern** (MessagesDrawer/EdiMessagesDrawer, ShipmentDetailPage.jsx 954-1578): fixed backdrop + fixed right panel (width 420) with header/close/list/composer; WS-subscribe-while-open with 10s polling fallback (`ws.onerror` → `setInterval(loadRef.current, 10_000)`, cleared on `ws.onclose`/unmount); trigger buttons are adjacent icon buttons in the page header (✉️/📩 messages, 📡 EDI). Reuse this exact shape for any new slide-out panel (e.g. a Tickets drawer)
+
+## Recent changes (v0.91.24 "Soundings")
+Everything built since v0.91.23, uncommitted until this release: phase 3 of the space configuration epic TKT-DSWSBQ (the Dashboard
+views, TKT-9EH01S, ARCHITECTURE.md §8.73), validation phase 5 (dependants, TKT-YQA22N, §8.74) and the pre-release audit TKT-YDVK9J
+(five findings fixed, §11). Every phase of TKT-DSWSBQ is now built; open in TKT-H2C02L: phases 6 and 7.
+- **Phase 3, the Dashboard views (TKT-9EH01S, §8.73)** — Dashboard → Steering is `src/components/dashboard/SteeringViews.jsx`: pills
+  over SteeringReport (now counting "Without steering"), UnsteeredBookings, CustomerPerformance (bars, 6-week trend, hover card, the D6
+  thresholds as app settings `dashboard_low_use_pct` / `dashboard_cancel_pct`) and CarrierCount (one row per contract); one lane
+  picker. Rules: `lib/steering-dashboard.js` (GET /api/reports/steering/unsteered|customers|carriers, PUT …/thresholds); space through
+  `ctx.spaceConfigsIn` (routes/allocations.js, the Contract Consumption rule over a date range); `ctx.whereToBook.priceForShipment`.
+- **Phase 5, dependants (TKT-YQA22N, §8.74)** — `validation_issues` (152 tables) kept by `lib/validation/issues.js` (one background
+  queue, `dependantsChanged`, the after-save middleware in server.js, the hourly re-check with its baseline and `RULES_VERSION`, stop +
+  drain on shutdown) from `ctx.shipmentProblems` (the check on open's loader, shared); `lib/validation/dependencies.js` (office, charge
+  code, a carrier's times; contract and customer kept for phase 6); routes/validation-issues.js; hooks in PUT /api/offices/:id,
+  lib/charge-codes.js create/update, lib/track-trace.js setLegTime. Screens: the header's "! N TO FIX" (`CheckCountPill`) and the
+  bell's Needs a fix, both pointing at the field (`goToCheckProblem`, `requestCheckFocus`).
+- **Audit TKT-YDVK9J** — A1 the carrier count one row per contract (the unsteered TEU once, bookings outside the space counted); A2 the
+  shutdown waits for the background re-check, the admins' run goes through the queue; A3 an opened problem takes a dependency's cause;
+  A4 `cause_kind` for the bell; A5 the contract entry, the sample-data export, the views' pure parts tested.
+  `tests/release-audit-0924.test.js`.
+- **Tests** — new tests/steering-dashboard (33), validation-dependants (23), release-audit-0924 (20); Vitest SteeringViews (9),
+  ShipmentCheck +3; Cypress steering-dashboard (5), validation-dependants (3).
+- Verified: backend 163/163 files on the CI replica (Node 22, TZ=UTC, in three starts), Vitest 868/868 in 87 files, Cypress all 50 specs 352/352 in Edge before the audit and the four specs it touched 17/17 after it, vite build; the released v0.91.23's own chain also green on Linux (docker node:22, 160/160), CI #149's red not reproducible.
 
 ## Recent changes (v0.91.23 "Allotment")
 Everything built since v0.91.22, uncommitted until this release: the space configuration epic TKT-DSWSBQ's phases 1 and 2

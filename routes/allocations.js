@@ -171,6 +171,39 @@ module.exports = function allocationsRoutes(app, ctx) {
     return row ? (await rowsFor([row], { onDate: date, buckets: await loadTeuBuckets({ allocationId, exceptShipmentId }) }))[0] : null;
   };
 
+  // Every configuration active over a date range, counted by the Dashboard's Contract Consumption rule (src/utils/
+  // contractConsumption.js buildContractRows, TKT-8RC5E2): space held per period counts whole (its Confirmed TEU and every
+  // booking on it, whatever its ETD); weekly space counts the range's weeks inside its period and the bookings sailing in them.
+  // `trendMondays` (earlier weeks, a trend) widens the configurations read and adds each one's figures for those weeks:
+  // weeks[monday] = { space, confirmedTEU, pendingTEU } (period space spread evenly over its weeks). inRange = active in from–to.
+  // Dashboard → Steering's views read it (lib/steering-dashboard.js, phase 3 of TKT-DSWSBQ).
+  ctx.spaceConfigsIn = async (from, to, { trendMondays = [] } = {}) => {
+    const lo = [from, ...trendMondays].filter(Boolean).sort()[0] || from;
+    const raw = await query("SELECT * FROM allocations WHERE COALESCE(effective_date, '') <= $1 AND COALESCE(end_date, '') >= $2 ORDER BY effective_date, id", [to, lo]);
+    if (!raw.length) return [];
+    const plans = await plansByAllocation(raw.map(r => r.id));
+    const buckets = await loadTeuBuckets();
+    return raw.map(r => {
+      const base = { ...mapAllocation(r), ...plans.get(r.id) }, entry = buckets.get(r.id);
+      const inRange = base.effectiveDate <= to && base.endDate >= from;
+      const weekly = base.spaceBasis === "week";
+      const lo2 = from > base.effectiveDate ? from : base.effectiveDate, hi2 = to < base.endDate ? to : base.endDate;
+      const rangeWeeks = weekly && inRange && lo2 <= hi2 ? mondaysBetween(lo2, hi2) : [];
+      let confirmedTEU = 0, pendingTEU = 0;
+      if (inRange && !weekly) ({ confirmedTEU, pendingTEU } = entry?.total || emptyBuckets);
+      for (const m of rangeWeeks) { const b = entry?.weeks.get(m); if (b) { confirmedTEU += b.confirmedTEU; pendingTEU += b.pendingTEU; } }
+      const periodWeeks = base.effectiveDate && base.endDate && base.effectiveDate <= base.endDate ? mondaysBetween(base.effectiveDate, base.endDate) : [];
+      const shares = weekly ? null : spacePlan.evenShares(spacePlan.periodSpaceOf(base), periodWeeks.length);
+      const weeks = {};
+      for (const m of trendMondays) {
+        const i = periodWeeks.indexOf(m), b = entry?.weeks.get(m) || emptyBuckets;
+        weeks[m] = { space: i < 0 ? 0 : weekly ? spacePlan.spaceOf(base, m) : shares[i], confirmedTEU: b.confirmedTEU, pendingTEU: b.pendingTEU };
+      }
+      return { ...base, inRange, rangeWeeks, space: inRange ? spacePlan.spaceOverRange(base, from, to) : 0, overbookTEU: spacePlan.overbookRoomOf(base),
+        confirmedTEU, pendingTEU, weeks };
+    });
+  };
+
   // Space configurations are full-CRUD for trade_manager alongside admin/operator —
   // previously these write routes had no role gate at all.
   const write = requireRole(["admin", "operator", "trade_manager"]);

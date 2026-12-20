@@ -109,4 +109,27 @@ module.exports = function whereToBookRoutes(app, ctx) {
         .sort((a, b) => b.etd.localeCompare(a.etd)),
     });
   });
+
+  // Dashboard → Steering's other views (phase 3 of TKT-DSWSBQ, story TKT-9EH01S, §8.73; the rules are lib/steering-dashboard.js):
+  // the same dates, carrier, lane and office as the report, scoped like the Shipments list. Read by every signed-in user.
+  const datesOk = (req, res) => {
+    const r = ctx.steeringDashboard.rangeOf(req.query);
+    if (r.to < r.from) { err(res, "to must be on or after from"); return false; }
+    return true;
+  };
+  app.get("/api/reports/steering/unsteered", auth(), async (req, res) => {
+    if (datesOk(req, res)) ok(res, await ctx.steeringDashboard.unsteered(req.query, req.user, req));
+  });
+  app.get("/api/reports/steering/customers", auth(), async (req, res) => {
+    if (datesOk(req, res)) ok(res, await ctx.steeringDashboard.customers(req.query, req.user, req));
+  });
+  app.get("/api/reports/steering/carriers", auth(), async (req, res) => {
+    if (datesOk(req, res)) ok(res, await ctx.steeringDashboard.carriers(req.query, req.user, req));
+  });
+  // D6: the Customer performance thresholds (under X % of the space held used, over Y % of the shipments cancelled), kept as app
+  // settings; admins and trade managers change them.
+  app.put("/api/reports/steering/thresholds", auth(), ctx.requireRole(["admin", "trade_manager"]), async (req, res) => {
+    const r = await ctx.steeringDashboard.saveThresholds(req.body || {});
+    return r.error ? err(res, r.error) : ok(res, r);
+  });
 };

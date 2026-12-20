@@ -331,6 +331,13 @@ const UserManualPage = () => {
             "Also on other pages" opens the page that fixes the rest. Once you fix the last one, the box says so. If a save
             is refused because the shipment has problems elsewhere, the box lists them all, each with a link to fix it
             there: a save that fixes one of them always goes through.</P>
+          <P>You don't have to open a shipment to hear about it. When something it relies on changes, such as its export
+            office being deactivated, the Charge Codes list changing, or the carrier sending a time that no longer fits
+            the route, CargoDesk checks it again in the background. The bell's <strong>Needs a fix</strong> then lists
+            the shipments you can see that need it, with what happened, who did it and when; click one to open the page
+            at the field. The shipment header shows <Tag>! 1 TO FIX</Tag> (or how many there are); click it to go to the
+            first one. Both go as soon as the shipment passes again. Problems an old shipment already had show when you
+            open it, not in the bell.</P>
           <P>When CargoDesk signs you out after a while without activity, it saves what can be saved first.
             Anything that can't be saved (a form with a field still wrong) is discarded: nothing is kept on the
             computer. The sign-in page says what was discarded, so you know what to enter again.</P>
@@ -1092,12 +1099,33 @@ const UserManualPage = () => {
           configuration, and the bell lists the holds of the export offices you handle.</P>
         <Screenshot src={imgDashboard} alt="The Consumption Dashboard Overview tab" caption="The Consumption Dashboard's Overview tab — allocated/confirmed/remaining TEU, an on-time health bar, and the shipments falling inside the selected week." />
         <H3>Steering</H3>
-        <P>The <Tag>Steering</Tag> tab shows how many shipments sailing in the chosen dates followed
+        <P>The <Tag>Steering</Tag> tab has four views, picked with the pills at its top; the trade lane picker
+          beside them applies to all four, on the Dashboard's dates and carrier filter.</P>
+        <P><Tag>Steering</Tag> shows how many shipments sailing in the chosen dates followed
           the Lane Steering: the <strong>steering rate</strong>, each verdict (steered, rebooked down
-          the line, out of order, other contract, other carrier, SPOT, other loop), a table by trade
+          the line, out of order, other contract, other carrier, SPOT, without steering, other loop), a table by trade
           lane and by carrier, and the shipments that didn't follow, with the option they skipped and
           the reason given (each opens in a new tab). Lanes with no steering or no space, and
           shipments assigned before this existed, are counted outside the rate.</P>
+        <H3>Unsteered bookings</H3>
+        <P><Tag>Unsteered bookings</Tag> lists the shipments booked from the contract search after{" "}
+          <em>Don't use the steering</em>, by contract: whether the contract is on the steering, its space
+          configuration's own use with the unsteered TEU shown beside it (they never count against it), the
+          shipments and TEU, the reasons given, and what the contract cost for the shipments' own containers
+          against the steering's pick (green when it was cheaper).</P>
+        <H3>Customer performance</H3>
+        <P><Tag>Customer performance</Tag> shows, per customer (the principal), the space held for them on
+          their own space configurations against what they used, as bars with a 6-week trend below; hover or
+          tab to a customer for the contracts their TEU went on. The table adds their shipments, how many
+          followed the steering, their unsteered bookings and reasons, cancellations, bookings the carrier
+          rejected, and the weekly plan against what was booked. A customer turns amber under 70 % of their
+          space used or over 10 % of shipments cancelled; admins and Trade Managers change these thresholds
+          with <Tag>Change</Tag>.</P>
+        <H3>Carrier count</H3>
+        <P><Tag>Carrier count</Tag> splits each carrier's booked TEU into steered, unsteered, spot and
+          customer-own, and shows per space configuration what the carrier counts against your allocation:
+          the steered bookings in your space plus the unsteered ones on the same contract. When that passes
+          the Confirmed TEU, the carrier may reject a booking although your space still shows room.</P>
         <H3>Sales Pipeline</H3>
         <P>Below the shipment health bar, a <Tag>Sales Pipeline</Tag> tile rolls up what's ahead of
           a real shipment: open Opportunities, Draft and Sent Quotes, and the total USD value

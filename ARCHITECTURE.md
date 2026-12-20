@@ -1,10 +1,15 @@
 # CargoDesk — Architecture Reference
-**Version:** 0.91.23 "Allotment" · **Date:** 2026-12-16
+**Version:** 0.91.24 "Soundings" · **Date:** 2026-12-20
 **Audience:** Software architects, senior engineers, technical reviewers
 **See also:** [`DFS.md`](DFS.md) — the Design & Functional Specification (data flow diagrams,
 per-domain functional scope, roles) covers *what* the system does and *how data moves through it*;
 this document covers *how it's built*.
 
+> **2026-12-20 (v0.91.24 "Soundings") — release.** §8.73 (Dashboard → Steering's views: unsteered bookings, customer performance,
+> carrier count) and §8.74 (dependants, validation phase 5: problems kept with their cause, re-checked when an office, the Charge
+> Codes list or a carrier's times change, the bell's Needs a fix and the header's count) are new; the pre-release audit TKT-YDVK9J
+> (five findings, all fixed) is logged in §11.
+>
 > **2026-12-16 (v0.91.23 "Allotment") — release.** §8.71 (the space configuration form, contract first: the ISO-week planner, overbooking,
 > routings added to one configuration with their port look-up, open contracts) and §8.72 (steering on the shipment: Where to book's
 > pop-up, the price for the shipment's own containers, reason codes, the overbooking warning, booking without the steering) are new;
@@ -666,12 +671,16 @@ and 25 indexes now exist beyond primary keys (§11 — this resolves the old "no
 
 ## 6. Data Model
 
-**151 tables** in the monolith's own database (remeasured 2026-12-13 with `grep -c "CREATE TABLE IF NOT EXISTS"
+**152 tables** in the monolith's own database (remeasured 2026-12-19 after validation_issues; 151 on 2026-12-13 with `grep -c "CREATE TABLE IF NOT EXISTS"
 lib/schema.js`, after `reason_codes`; 150 after `allocation_weeks` and `allocation_own_routings`; 148 after `charge_codes`; 147 after `shipment_notify_recipients` and `booking_notices`; 145 after `shipment_put_backs`; 144 after the carrier connection errors' two; the count above this line had stayed at 132 through the carrier office tables of 2026-11-16), plus the
 archive database's one (`archived_records`, §8.62), plus the
 Contract Management service's own 4-table copy (`contracts`/`contract_legs`/`contract_rates`/`contract_routings`) when
 `contract_source='remote'` (§8.1) — never both populated as the live source at once.
 
+- **2026-12-19 (validation phase 5, dependants, §8.74):** +1 — `validation_issues` (id VI-…, record_type 'shipment', record_id,
+  issue_key field:rule:leg, field, rule, page, message, cause JSON { kind, key, label, text, by, at }, cause_kind (the kind again,
+  indexed for the bell, added by the audit of 0.91.24), raised_at, cleared_at, cleared_cause; one open row per problem by a partial
+  unique index, cleared rows kept as the record; left out of the committed sample data).
 - **2026-12-13 (steering on the shipment, §8.72):** +1 — `reason_codes` (code PK, label, functions JSON of steer_against |
   steer_without | space_skip, needs_note, sort, retired_at, created_at, updated_at, updated_by; ten seeded once on an empty
   table). New columns `shipments.steering_reason_code` (the code given against or without the steering; `steering_reason` keeps
@@ -924,6 +933,12 @@ OFFICE-SIDE PERMISSIONS (added v0.91.7 — see §8.26)
 charge_code_sides                       (charge_code → 'Export'|'Import'; backs both the cost-line
                                           read filter and, since v0.91.8, its write gate — a code
                                           with no row is "shared," never gated)
+
+VALIDATION ISSUES (added 2026-12-19 — see §8.74)
+────────────────────────────────────────────────
+validation_issues                       (a shipment's problems under today's rules, kept with
+                                          what caused them: raised and cleared in the
+                                          background when something it relies on changes)
 
 REASON CODES (added 2026-12-13 — see §8.72)
 ───────────────────────────────────────────
@@ -3866,6 +3881,8 @@ of space (the Steering & Allocation app replaced them; CargoDesk deliberately do
     in a new tab).
   - The Contract Consumption tab's *Steered here* columns still answer the narrower picker
     question (§8.31).
+  - Since 2026-12-19 (§8.73) the report is the first of four views on the tab (with Unsteered
+    bookings, Customer performance and Carrier count), and counts "Without steering" (`unsteered`).
 - **Tests.**
   - Backend: `weekly-space` (30), `where-to-book` (23), `steering-verdict` (21, including the report).
   - Vitest: `isoWeek`, `contractConsumption`, `spaceConfigTable`, the Space Configurations form,
@@ -6117,7 +6134,7 @@ server, in one place.
     checks", each problem a link that scrolls to its field and focuses it (`focusCheckField`, by `data-check-field`),
     and "Also on other pages: Conditions (1 check)…", each a link that opens that page at the field. Once the page's
     last problem is fixed: "✓ Saved. … passes every check again" (or "nothing left to fix on this page"). A page with
-    none of the problems shows nothing (the header count and the bell are phase 5).
+    none of the problems shows nothing (the header count and the bell came with phase 5, §8.74).
   - **The fields:** `CheckMark` (a red ring and the reason under it) on Parties & Offices' shipper, consignee,
     principal tiles and the EMO / IMO cards; Conditions' contract, Incoterm and commodity facts; Contracts & Schedules' route card (ports, carrier, ETA, the legs), contract card
     (a Central shipment's contract) and sailing card. `FieldProblem` says it under the field in the Edit Parties and
@@ -6598,6 +6615,105 @@ Shipment form. Epic TKT-DSWSBQ; reason codes were TKT-JD3KC8. Phase 3 (the Dashb
   `MdmReasonCodesPage.test.jsx` (5), two steering-block cases in `SchedulesParts.test.jsx`. Cypress `where-to-book.cy.js` (the
   pop-up and a reason code) and `where-to-book-dialog.cy.js` (full + the warning, unpriced, unsteered).
 
+### 8.73 Dashboard → Steering's views: unsteered bookings, customer performance, carrier count (2026-12-19, TKT-9EH01S, phase 3 of 3)
+
+Mockup "Space configuration, contract first", https://claude.ai/artifact/5HKaMydVHNEYuwn7ULqEJK, the Dashboard views (D1, D2,
+D4–D6 and S9, all decided 2026-12-11). Epic TKT-DSWSBQ. The user asked for phase 3 on 2026-12-19 ("do the CI, phase 3 and 5").
+
+- **Where**: Dashboard → Steering, a pill nav over four views on the Dashboard's dates and carrier filter, one lane picker for all
+  (`src/components/dashboard/SteeringViews.jsx`; the view picked is kept for the session in `cd_dashboard_steering_view`):
+  **Steering** (the report, Story 4: `SteeringReport.jsx`), **Unsteered bookings** (D4, `UnsteeredBookings.jsx`), **Customer
+  performance** (D5, D6, `CustomerPerformance.jsx`), **Carrier count** (D2, `CarrierCount.jsx`); shared styles, the data hook,
+  tags, reason chips and the four kinds' colours in `steeringViewParts.jsx`. Styled with the Dashboard's own Trade Horizon tokens
+  (HZ), like the report; the Dashboard's other tabs wait for the "Dashboard in Next" mockup (CMBB7saJ…, questions open).
+- **The report** gained the phase 2 verdict it never showed: **Without steering** (`unsteered`, counted in the rate as not
+  followed, but missing from the bar, the legend and the label). Each shipment's reason is listed, not counted (S9). With the tab's
+  picker its own lane select is hidden (`onLane`, `onLanes`).
+- **Rules**: `lib/steering-dashboard.js` (`ctx.steeringDashboard`); routes in `routes/where-to-book.js`:
+  GET `/api/reports/steering/unsteered`, `/customers`, `/carriers` (the report's params: from, to, carrier, lane, office; scoped
+  like the Shipments list; each answer carries `lanes`, the lanes in the dates before the lane is applied) and PUT
+  `/api/reports/steering/thresholds` (admin + trade_manager). The shipments: ETD, else cargo-ready date, in the dates.
+  - **Space** comes from `ctx.spaceConfigsIn(from, to, { trendMondays })` (`routes/allocations.js`), the Contract Consumption rule
+    (TKT-8RC5E2): space held per period counts whole (its Confirmed TEU and every booking on it, whatever its ETD), weekly space the
+    range's weeks and the bookings sailing in them; with `trendMondays` each configuration's figures per week too (period space
+    spread evenly over its weeks, `spacePlan.evenShares`).
+  - **Unsteered bookings** (D4): the shipments with `steering_mode = 'unsteered'`, by contract (SPOT per carrier): the rank on the
+    steering (`steering_rank`) or "not on it", the configurations on that contract with their steered use, "+N unsteered beside
+    it" (D1), shipments, TEU, the reasons (listed), and **buy vs the pick**: `ctx.whereToBook.priceForShipment(row, contractId,
+    routingId)` (new: a contract's price for a saved shipment's containers, lib/contract-price.js) for the booked contract and
+    for the steering's pick when it was booked (`steering_line_id` + `steering_pick.rank` → `lane_steering_options.contract_id`);
+    only when both are complete. Figures: shipments, TEU and their share of the dates' TEU, the buy difference in USD.
+  - **Customer performance** (D5, D6): one row per principal (`principal_id`, else the name) and per customer holding space of
+    their own (a configuration with `customer_id`): space held (`space` over the dates), used (confirmed), pending, use %,
+    shipments · TEU (a cancelled one counts as a shipment, its TEU not), followed of those in the steering rate, unsteered (count,
+    TEU, reasons), cancelled (count, %), rejected by the carrier (booking Rejected), the weekly plan (weekly configurations:
+    planned against booked). Amber (D6): use under `dashboard_low_use_pct` (70) or cancelled over `dashboard_cancel_pct` (10),
+    app settings, defaults when unset. The split per customer (the hover card): TEU per contract and kind, "in their space".
+    The trend: the 6 ISO weeks ending with the first week of the dates (`trendMondaysOf`), the Contract Consumption trend's
+    anchor (the Dashboard mockup's question 3 would move both).
+  - **Carrier count** (D2): every booked shipment (not cancelled, not rejected, not a hold that went back unsent) by carrier, TEU
+    split **steered** (Central the usual way) / **unsteered** / **spot** / **customer own**. By contract, **one row per contract**
+    (since the audit of 0.91.24, A1: it was one per configuration): its configurations in the dates added up (space, overbooking
+    room, steered = their confirmed + pending), and once for the contract, within the configurations' own dates (weekly: the
+    range's weeks) whatever the dashboard's dates, the unsteered bookings and the Central ones on none of its configurations
+    ("+N outside your space", a skipped space): what the carrier counts against the allocation. The state: % used and TEU left /
+    into the overbooking / past it ("the carrier may reject"). Central contracts booked in the dates with no configuration: "no
+    space configuration to compare".
+  - Pure exports for tests: `unsteeredView`, `customerView`, `carrierView`, `kindOf`, `trendMondaysOf`, `thresholdsOf`.
+- **Screens**: KPIs and a by-contract table (Unsteered); vertical bars of held against used + pending with the 70 % line, a 6-week
+  trend per customer on one scale (the 8 customers holding the most space; the table lists everyone), the hover/focus card, the
+  table, the thresholds with Change for admins and trade managers (Customer performance); the split table with a stacked bar and
+  the by-contract table (Carrier count).
+- **Tests**: backend `tests/steering-dashboard.test.js` (33; shipments sailing 250 days out, so no other file's data falls in
+  its dates). Vitest `SteeringViews.test.jsx` (9). Cypress `steering-dashboard.cy.js` (5, Edge; shipments sailing today, inside
+  the Dashboard's opening week).
+
+### 8.74 Dependants: problems kept, re-checked when what a shipment relies on changes (2026-12-19, TKT-YQA22N, validation phase 5)
+
+Epic TKT-H2C02L ("validation must be constant", the user, 2026-11-05), plan `~/.claude/plans/cargodesk-validation-constant.md`
+design 5; its screens are the approved phase 0 mockup "Fix It Where It's Wrong" (https://claude.ai/code/artifact/59f82671-bcbb-4cf2-b5b3-5e1e3ac76acb,
+screen 2: an export office deactivated, "1 to fix" in the header, the bell's link). The user asked for it on 2026-12-19 ("do the CI,
+phase 3 and 5"). Re-check on open (phase 4, §8.64) only finds a problem when someone opens the shipment; phase 5 finds it when the
+cause happens, so a shipment nobody opens isn't left broken unseen. The fix still happens on screen, at the field (design 3).
+
+- **The problems kept** (`validation_issues`, `lib/validation/issues.js`, `ctx.validationIssues`): a shipment's problems under
+  today's rules (`ctx.shipmentProblems(id)`, routes/shipment-ops.js: the check on open's loader, now shared) synced into one open row
+  per problem (`issue_key` = field:rule:leg): new ones raised with their cause, gone ones cleared (the row stays, with what cleared
+  it). A Completed, Cancelled or deleted shipment keeps none.
+- **What a shipment relies on** (`lib/validation/dependencies.js`, one map): an **office** (deactivated or reactivated: its
+  shipments on either side; the office rules), the **Charge Codes list** (a code added or edited: the shipments with lines under
+  its old or new names; a line is off the list only when no code, retired ones included, has its name, so the change that matters
+  is a name the list gains), a **carrier's times** (Track & Trace, vessel schedules, port calls, arrival notices through
+  `setLegTime`, lib/track-trace.js: a carrier's message is never refused, so a date that breaks the route shows here), a
+  **contract** and a **customer** (kept in the map for the next rules; no rule reads a customer yet). Each entry names the rules it
+  can break.
+- **When it runs**, always in the background on one queue (one job at a time, a shipment queued twice checked once; the answer
+  never waits; a shutdown stops it and waits for the running job before the database closes, `stop` + `drain` in
+  gracefulShutdown, audit of 0.91.24 A2): the hooks call `dependantsChanged(kind, key, cause)` (PUT /api/offices/:id when `is_active` changes,
+  lib/charge-codes.js create/update, lib/track-trace.js setLegTime); opening a shipment syncs what its check found (`syncLater`,
+  GET …/check); any successful write under /api/shipments/:id re-checks a shipment that has open problems (`afterSave`, a
+  server.js middleware: a save can't add a problem, so only those can change); and an **hourly re-check** of every open shipment
+  catches what no hook reported (`sweep`; not under NODE_ENV=test; admins can run it now, on the queue: `sweepNow`).
+- **The baseline**: the first hourly run, and the first after `RULES_VERSION` changes (bump it when a rule is added or changed),
+  records what is already there with cause `baseline` (app setting `validation_issues_rules`), so the problems old shipments had
+  before (455 of 492 on the user's database when rule A came in) don't flood the bell; they show when the shipment is opened.
+- **Causes**: { kind: office | charge_code | carrier_times | contract | sweep | baseline | open | save, key, label, text ("Dependants
+  A was deactivated"), by, at }, its kind also in `cause_kind` (indexed: the bell reads only the kinds it shows, audit A4). The
+  bell shows a change elsewhere and the hourly re-check; not the baseline, nor a person opening or saving the shipment (they are on
+  its page). A problem kept as opened or saved takes a dependency's cause when that dependency's re-check reaches it and its rules
+  explain it (audit A3: opening the shipment before the re-check got there kept it out of the bell).
+- **Routes** (routes/validation-issues.js): GET /api/validation-issues/mine (the bell: shipments the user can see, newest first,
+  `?limit`), GET /api/shipments/:id/validation-issues (its open problems with causes), POST /api/validation-issues/sweep (admins).
+- **Screens**: the shipment header's **"! N TO FIX"** (`CheckCountPill`, src/components/shared/ShipmentCheck.jsx, after the
+  movement type) counts the live check and opens the first problem's field; no green chip when it passes (the header's compliance
+  chip already reads CLEAR, unlike the mockup). The bell's **Needs a fix** (App.jsx): each shipment with its first problem, the
+  cause, who and when, "Opens <page> at the field"; dismissed until tomorrow like the bell's other items. Both only point: the link
+  sets `requestCheckFocus(page, field)` and opens the page, and the summary there focuses the field (`goToCheckProblem`).
+- **Tests**: backend `tests/validation-dependants.test.js` (23: an office deactivated raises its shipments' problem with the cause,
+  the bell, the check, a fix clears it, a retired charge code keeps its lines valid, a cancelled shipment keeps none, the re-check
+  and its baseline, 401/404). Vitest `ShipmentCheck.test.jsx` (+3: the count, the link to another page, the same page). Cypress
+  `validation-dependants.cy.js` (3, Edge: the bell, the header's count, the fix).
+
 ## 9. Data Flow Diagrams
 
 The four diagrams in this section (shipment creation with auto-screening; contract recalculation;
@@ -6882,6 +6998,7 @@ continues; don't rewrite history once an item's checked.
 | 2026-12-04 | **Pre-release audit of 0.91.20 (TKT-90NLYC)** (the user: "perform the audit automatically"): everything since v0.91.19 (the session check, the PDF signature read by its DER length, the stale-dated tests TKT-WZ9QM1, validation phases 2a and 2c–2e of TKT-H2C02L, §8.64), read path by path against every other writer of the same data: every INSERT/UPDATE/DELETE of shipment_legs, shipment_services and containers; every screen that calls POST …/documents/generate and the data it passes to the prerequisite check; the order of each new check against the writes after it. | **One finding, fixed (In Testing).** Verified on the CI replica: backend 152/152 files, Vitest 708/708, Cypress 44/44 (325/325) in Edge. | **A1 TKT-OXFS22**: PUT `/api/shipments/:id/schedules/:scheduleId` wrote the sea legs' vessel, voyage, dates and carrier directly, so a sailing moved to leave before the pick-up arrived saved; it now runs the leg routes' save rule (400 `ROUTE_RULES`), and a call that moves no leg isn't judged (Contracts & Schedules saves the legs first). Noted, by design: the carrier's facts write legs without the rules (its version, the escalation rebook, AIS, Track & Trace); quote conversion is exempt until 2b; the template resolve route sits behind the global `/api` sign-in. Found while verifying: `vite build` failed every time from a lower-case `c:` working directory (taken for an intermittent failure, TKT-BW4XON); `vite.config.js` sets `root` with the drive letter in capitals. |
 | 2026-12-04 | **Pre-release audit of 0.91.21 (TKT-T9YOX9)** (the user: "run an audit, fix the findings, create the commit, and push it to main with a version bump"): everything since v0.91.20 (validation phase 3's rest TKT-A5T5YD, phase 4 TKT-80GV6C, Parties & Offices and Conditions in Trade Horizon Next §8.65), read path by path: the check route's scope and lock; every problem the rules report against a marked field on its page; App.jsx's address guard and idle sign-out; each editor's leave-time save against "leaving never does anything final"; the transport document card's single send; the restyle's ids and its new reads. | **One finding, fixed (In Testing).** Verified before the release run: ShipmentCheck.test.jsx 10/10, PartiesConditionsNext.test.jsx 7/7. | **A1**: a save refused for a problem it ADDS (clearing the Incoterm in Edit conditions) also turned the summary under the header into "This change can't be saved yet: fix one of these first", over an empty list when the saved shipment passes, or over its older problems, which wouldn't let that save through. Only the server's "has problems to fix first" refusal (no problem `added`) shows the list now (`refusalFrom`, ShipmentCheck.jsx; App.jsx); the toast names what the change adds. |
 | 2026-12-11 | **Pre-release audit of 0.91.22 (TKT-T391WX)** (the user: "audit before creating the commit, fix any findings, run the tests locally, then create the commit and push with a version bump"): everything since v0.91.21 (validation phase 2b TKT-VP6HMB §8.64, Test Tools by scope R6 TKT-58E1KT and R7, splitting and putting back C1 §8.67, carrier-answer e-mails C2 §8.68, copying C3 §8.69, carrier notifications one at a time per booking TKT-OM8V4W, the Charge Codes list K1 §8.70), read path by path: the four new route files' roles and sides; every new `/api/shipments/:id/…` route against the scope, lock and imported guards; split and copy against the shipment's rules, their transaction and the imported flag; the put-back's send through `ctx.sendBookingUpdate`; the notice's once-per-message claim; every K1 path that posts, bills, adjusts, reverses, puts on a statement or exports; quote conversion's fills; the webhook lane. | **Six findings, all fixed (In Testing).** tests/release-audit-0922.test.js (in the npm chain). | **A1** (low): putting a split part back on an imported shipment answered "No active booking integration" (nothing was sent: the request runs in `importedShipmentContext`); `/put-back` is on `IMPORTED_SENDING_PATHS` now → 409 IMPORTED_SHIPMENT. **A2** (medium): a BC01 that couldn't be rendered stopped the carrier-answer e-mail; it now goes without it, saying why. **A3** (low): GL Export's held-back record lived on the module, so two runs at once reported each other's; it is each run's own. **A4** (low): a charge name only a Charge Default line or a GL mapping used could be renamed, orphaning them; refused now, naming what uses it. **A5** (low): `PUT …/booking-notices` without `enabled` switched the e-mails off; it keeps the switch. **A6** (low): a recipient's name went into the To header with < > or line breaks; cleaned on save. |
+| 2026-12-20 | **Pre-release audit of 0.91.24 (TKT-YDVK9J)** (the user: "run the audit, fix any problems, then create the commit and push the new version"): everything since v0.91.23 (Dashboard → Steering's views TKT-9EH01S §8.73, the dependants TKT-YQA22N §8.74), read path by path: the new routes' roles and scoping (the views through the Shipments list's access filter; space configurations are visible to every signed-in user already); every figure against the Contract Consumption and bucket rules; the carrier count against what a carrier counts; the background queue against the shutdown and the admins' re-check; the causes against the bell; the dependency map against its hooks; the sample-data export; dead code. | **Five findings, all fixed (In Testing).** tests/release-audit-0924.test.js (in the npm chain). Found on the way: two SQL lists written by a script lost their `$` placeholders (the bell's and the carrier count's), caught by the tests and fixed before the run. | **A1** (medium, TKT-8XB2IH): Carrier count was one row per space configuration, so a contract with two configurations showed its unsteered TEU twice, and its Central bookings on none of them were counted nowhere; now one row per contract, the skipped ones shown as "outside your space". **A2** (medium, TKT-NMJ6IX): a shutdown could close the database under the background re-check, and the admins' re-check ran beside the queue; now stop + drain before the database closes, and sweepNow on the queue. **A3** (low, TKT-QQ007R): a problem first kept because someone opened the shipment kept that cause and never reached the bell; now a dependency whose rules explain it takes it over. **A4** (low, TKT-LSHG0H): the bell read every kept problem each minute; now `cause_kind`, indexed. **A5** (low, TKT-3RLD1R): the contract entry listed a rule nothing reports; validation_issues would have gone into the committed sample data; the views' pure parts were untested. |
 | 2026-12-16 | **Pre-release audit of 0.91.23 (TKT-OUGJ89)** (the user: "when done, start the audit, then create the commit and push with a version bump"): everything since v0.91.22 (the space configuration form contract first TKT-9BG2J9 §8.71, steering on the shipment TKT-H1RG0U §8.72, reason codes TKT-JD3KC8, the routing pop-up's port look-up), read path by path: the new and changed routes' roles and every shipment id through the access filter (the space check, the contract match with prices, Where to book); the configuration save (the planner, overbooking, added routings, routings in use); the booking checks on POST/PUT /api/shipments; every reader of a configuration's figures against the bucket rules (Confirmed / Pending / Rejected, ended holds, partial confirmations, the week); the new `shipments` columns against split and copy; every path that changes a contract against `steering_mode`; the contract service's `applies_to`; the pegged currencies. The user found a fifth while the tests waited: stale dev instances. | **Five findings, all fixed (In Testing).** tests/release-audit-0923.test.js and tests/dev-stack.test.js (in the npm chain); A5 checked live on the replica. | **A1** (medium, TKT-XNXB4T): a shipment's own TEU was counted against it. The space check at Send and a booking's overage check took its whole TEU off the figures, which hold it only while its booking counts (a rejected booking sent again after another took the space got no warning); Where to book showed a saved shipment's own configuration full for itself. Now `allocationFigures(…, { exceptShipmentId })` gives everyone else's figures, `matchAllocations` reports `ownConfirmedTEU`/`ownPendingTEU`, and the statuses, the pick and the browser's `bookingFacts`/`configFor`/`factsFromSpaceCheck` add back only that. **A2** (low, TKT-HV8YA3): changing the overbooking didn't re-check the badges; it does. **A3** (low, TKT-SPJO1A): a copy came out "unsteered" with the first one's reason code; `steering_mode`/`steering_reason_code` are in COPY_SKIP. **A4** (low, TKT-31WYEA): booking as instructed after an escalation left the booking "unsteered"; the rebook clears it. **A5** (medium, TKT-S9K84X, found by the user: "we are ending up with stale instances again"): Shutdown Dev Server stopped the monolith only, and `concurrently` kept the seven services and Vite running (ports held, the services' pglite open); the services had no clean stop at all. Now each service closes its HTTP server and database on Ctrl+C, SIGTERM or a loopback-only `POST /internal/dev/shutdown` (`lib/db.js close()`), Vite answers `/__cargodesk/dev-shutdown`, and `lib/dev-stack.js` stops them all before the monolith (the button, `?stack=1`); the plain route still stops the monolith alone. |
 | 2026-11-24 | **Pre-release audit of 0.91.18 (TKT-T3QZ6Z)**: everything since v0.91.17 (§8.58: the booking request's six points TKT-JV1SF2 with the transport document and loading, D1 TKT-ML3GRC, the House B/L panel's screens 1–4, the SMDG leading-zeros warning). Method: the diff read path by path against every reader of the same data (each `termsOf` caller, each Freight Terms reader, the booking send and update, remote customer mode, the House B/L statement, the facilities import); live checks on the CI replica (an untouched FOB booked, a refused DG send, a Completed shipment, an off-list Freight Terms); the user's database read for the Freight Terms in use. | **5 findings (1 medium, 4 low); all fixed the same day** | A TKT-TY4AOH Freight Terms defaulted to Prepaid, so with D1 an untouched FOB booked freight Prepaid → follows the Incoterm until picked (the user: "Follow the Incoterm"); B TKT-FXZUWR a refused send saved the payment terms (pre-existing since v0.91.15) → saved only after every check; C TKT-W29BNX a locked shipment's cards offered a save → read-only; D TKT-UKAFDT any Freight Terms text accepted, readers disagreed → three values, one reader; E TKT-EYDOU0 the transport document said "sent with the booking" after it went → "goes with the next update". **Sound:** party details in remote customer mode; no key collisions in the booking body; clauses cleared when none are sent; the new route scope-, side- and lock-guarded, validated, logged. Tests: tests/release-audit-0918.test.js, paymentTerms.parity.test.js, TransportDocumentCard.test.jsx. |
 | 2026-11-22 | **Pre-release audit of the first-start reference data (TKT-QXISZ8)**, before 0.91.17: everything since v0.91.16 (§8.57: lib/reference-data.js, the SMDG first-start download, GET /api/reference-data, npm run seed / setup, CI without a seed step, the Dockerfile, the MDM Service's seed file). Method: the new code read against everything touching the same tables (Reset Demo Data, mdm_source=remote, the startup chain and port caches, Docker, the documents and page that show facility data); live checks on the CI replica (a real reset, restarts, production mode, a tampered database) and on a copy of the user's database. | **4 findings (1 medium, 2 low, 1 kept and documented) + the Excel-dates bug; all fixed the same day** | R1 TKT-N0KINO Reset Demo Data wiped facilities, hs_codes and reference_data_loads (SMDG gone for good, deleted rows back on the next start) → preserved; R2 TKT-LR6UIL one failing dataset stopped the rest → each on its own; R3 TKT-39M0YA a failed History line read as a failed download → separate; R4 TKT-E4KE62 an upgraded install adds every missing file row once → documented; TKT-5OGR56 a spreadsheet re-save of the SMDG list lost its dates → read by the file's own order. **Sound:** /api/reference-data admin-only; the download URL fixed; facility data escaped in PU01/DL01, websites never links; concurrent starts on one Postgres safe; the uploaded CSV kept out of Docker builds. Pre-existing: a reset also wipes 20 Master Data-like tables; the user, 2026-11-23: "count them as demo, predefined data" (wiped by design). Tests: tests/reference-data.test.js, tests/admin-reset.test.js, tests/haulage-stops.test.js. |

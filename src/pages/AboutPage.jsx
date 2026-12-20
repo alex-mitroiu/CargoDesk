@@ -408,7 +408,7 @@ const BACKEND_DOMAINS = [
   { name: "kanban.js / testcases.js", items: "tickets, test items" },
   { name: "edi.js", items: "carrier EDI log" },
   { name: "booking-escalations.js / lane-steering.js", items: "booking escalations, carrier order per trade lane" },
-  { name: "where-to-book.js / reason-codes.js", items: "where to book (steering with space and prices), space check, steering report, reason codes" },
+  { name: "where-to-book.js / reason-codes.js", items: "where to book (steering with space and prices), space check, steering report and its views (unsteered bookings, customer performance, carrier count, thresholds), reason codes" },
   { name: "spot-offers.js / margin-rules.js", items: "carrier spot offers, margin rules" },
   { name: "auth.js / offices.js / organization.js", items: "users, offices, branches" },
   { name: "system.js", items: "health, settings, schedule search" },
@@ -427,7 +427,7 @@ const DB_DOMAINS = [
   { name: "EDI Messaging", color: "#4db3e8", tables: "edi_messages" },
   { name: "Booking & Spot Rates", color: "#4db3e8", tables: "carrier_bookings · booking_escalations · booking_escalation_steps · lane_steerings · lane_steering_options · spot_offers · spot_offer_lines · margin_rules · dcsa_sim_bookings · dcsa_sim_spot_offers · cma_sim_bookings · cma_sim_config · carrier_call_errors · carrier_connection_health · booking_notices · shipment_notify_recipients" },
   { name: "Auth & Organization", color: "#f5b84c", tables: "users · user_offices · user_scope_items · offices · branches · org_countries" },
-  { name: "System & Admin", color: "#f5b84c", tables: "app_settings · system_messages · admin_events" },
+  { name: "System & Admin", color: "#f5b84c", tables: "app_settings · system_messages · admin_events · validation_issues" },
 ];
 
 const ARCH_PATTERNS = [
@@ -438,7 +438,7 @@ const ARCH_PATTERNS = [
   { name: "Shared table system", desc: "A Shipments-style list is useTableQuery (state, debounced search, stale-response guard) + DataTable/TableToolbar (rendering) on the client and lib/tableQuery.js on the server: filters arrive as repeated params, an empty selection means show nothing, and the header checklists are built from the whole access-filtered set, not the current page. Quotes was the pilot; Opportunities, Contracts, Customers, Freight Audit, Credit Overrides, Schedule Search and Space Configurations now use it, the last three filtering in the browser (localTableQuery) because their data is small or already held by the app." },
   { name: "Trade Horizon dual theme", desc: "Dashboard, Command Center and Shipment Details use a page-scoped HZ token object with dark and light variants, swapped in place by applyHzTheme / applyDashboardHzTheme from the app's single isDark flag — the same mutable-object idiom as T / applyTheme. Style from HZ.* only; shared adapters use property getters so a toggle never leaves stale values." },
   { name: "Latest design patterns: Trade Horizon Next", desc: "Every new design and build uses the latest patterns (the rule since 2026-11-18). A shipment page built in Next is listed in src/utils/horizonNextPages.js, which turns on the route-strip header and the » pill for it (Contracts & Schedules, Carrier Booking, Pickup and Delivery, Parties & Offices, Conditions); its parts are the pill nav, glass frames with facts in a grid (NextFrame, Fact, RoleTag), one glowing action and foldable sections (FoldSection, open first, then remembered per user)." },
-  { name: "Validation is constant", desc: "One rule set on every path (lib/validation/*, lib/route-rules.js): a create and an edit run the same rules on the server, and a fix always goes through (a save is refused only if it adds a problem, or fixes none of the shipment's existing ones). Leaving a page saves every editor holding unsaved edits first, or stays with the reason (src/navigationGuard.js); opening a shipment page re-checks the saved shipment and marks what no longer passes at its field (GET /api/shipments/:id/check)." },
+  { name: "Validation is constant", desc: "One rule set on every path (lib/validation/*, lib/route-rules.js): a create and an edit run the same rules on the server, and a fix always goes through (a save is refused only if it adds a problem, or fixes none of the shipment's existing ones). Leaving a page saves every editor holding unsaved edits first, or stays with the reason (src/navigationGuard.js); opening a shipment page re-checks the saved shipment and marks what no longer passes at its field (GET /api/shipments/:id/check); and when something a shipment relies on changes (an office deactivated, the Charge Codes list, a carrier's times) its problems are raised in the background, kept in validation_issues, and pointed at by the header's \"N to fix\" and the bell's Needs a fix (lib/validation/issues.js, dependencies.js)." },
   { name: "WebSocket broadcast — shipmentSubs", desc: "A per-shipment subscriber map drives live updates. Drawers fall back to 10s polling if the socket errors, so the feature degrades instead of breaking." },
 ];
 

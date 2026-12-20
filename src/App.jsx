@@ -11,7 +11,7 @@ import { restoreSession } from "./utils/sessionRestore";
 import { AuthContext, useAuth } from "./AuthContext";
 import useIdleLogout from "./hooks/useIdleLogout";
 import useShipmentCheck from "./hooks/useShipmentCheck";
-import ShipmentCheckSummary, { refusalFrom } from "./components/shared/ShipmentCheck";
+import ShipmentCheckSummary, { refusalFrom, requestCheckFocus, pageKeyOf as checkPageKeyOf } from "./components/shared/ShipmentCheck";
 import {
   SHIPMENT_SECTIONS, SHIPMENT_SECTIONS_AFTER_ACCOUNTING, SHIPMENT_PROMOTED_ROUTES,
   SHIPMENT_SUBPAGES as SHARED_SHIPMENT_SUBPAGES, SHIPMENT_SUBPAGE_HASHES as SHARED_SHIPMENT_SUBPAGE_HASHES,
@@ -1097,6 +1097,15 @@ function App() {
     // own configured invoice-generation window with no confirmed invoice yet. Same shape as
     // expiring contracts above: a small dedicated endpoint (already scoped/bounded server-side),
     // purely informational — clicking navigates to Invoice Entry, never a block.
+    // Needs a fix (validation phase 5, §8.74): shipments you can see that a change elsewhere left with something to fix (an office
+    // deactivated, a carrier's time…), from the kept problems (lib/validation/issues.js). Each opens the page at the field.
+    const [needsFix, setNeedsFix] = useState({ total: 0, shipments: [] });
+    useEffect(() => {
+      const load = () => Promise.resolve().then(() => api.validationIssues.mine(20)).then(r => setNeedsFix(r || { total: 0, shipments: [] })).catch(() => {});
+      load();
+      const t = setInterval(load, 60000);
+      return () => clearInterval(t);
+    }, []);
     const [overdueInvoiceDeadlines, setOverdueInvoiceDeadlines] = useState([]);
     useEffect(() => {
       const load = () => api.invoiceDeadlinesOverdue().then(setOverdueInvoiceDeadlines).catch(() => {});
@@ -1231,12 +1240,14 @@ function App() {
     const visibleMilestoneAlerts = milestoneAlerts.filter(m => !dismissedBell[`${m.shipmentId}-${m.milestoneKey}`]);
     const visibleEscalations = myEscalations.filter(e => !dismissedBell[`esc-${e.id}`]);
     const visibleSpaceHolds = spaceHoldAlerts.filter(h => !dismissedBell[`hold-${h.shipmentId}-${h.state}`]);
+    const needsFixKey = n => `fix-${n.shipmentId}-${n.raisedAt}`;
+    const visibleNeedsFix = (needsFix.shipments || []).filter(n => !dismissedBell[needsFixKey(n)]);
 
     // A failing alert and its recovery are different items (dismissing one doesn't hide the other).
     const carrierAlertId = a => `carrier-${a.key}-${a.kind}-${a.kind === "failing" ? a.failingSince : a.recoveredAt}`;
     const visibleCarrierAlerts = carrierAlerts.filter(a => !dismissedBell[carrierAlertId(a)]);
 
-    const bellCount = visibleCarrierAlerts.length + visibleEscalations.length + visibleSpaceHolds.length + visibleBellItems.length + visibleBookingBellItems.length + visibleExpiringContracts.length + visibleExpiringQuotes.length + visibleOverdueInvoiceDeadlines.length + visibleMilestoneAlerts.length + activeSysMsgs.length;
+    const bellCount = visibleNeedsFix.length + visibleCarrierAlerts.length + visibleEscalations.length + visibleSpaceHolds.length + visibleBellItems.length + visibleBookingBellItems.length + visibleExpiringContracts.length + visibleExpiringQuotes.length + visibleOverdueInvoiceDeadlines.length + visibleMilestoneAlerts.length + activeSysMsgs.length;
 
     useEffect(() => {
       const h = e => {
@@ -1319,7 +1330,7 @@ function App() {
 
           {/* Notification bell */}
           <div ref={bellRef} style={{ position: "relative" }}>
-            <button type="button"
+            <button type="button" data-testid="topbar-bell" aria-label="Notifications"
               title={bellCount > 0 ? `${bellCount} notification${bellCount > 1 ? "s" : ""}` : "No active notifications"}
               onClick={() => { if (bellCount > 0) setBellOpen(o => !o); }}
               style={{ position: "relative", background: "none", border: "none",
@@ -1392,6 +1403,47 @@ function App() {
                     </>
                   );
                 })()}
+
+                {/* ── Needs a fix (validation phase 5, §8.74): only pointers, the fix happens at the field ── */}
+                {visibleNeedsFix.length > 0 && (
+                  <>
+                    <div style={{ padding: "10px 16px 8px", borderBottom: `1px solid ${T.border}`,
+                      display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span style={{ fontFamily: T.body, fontSize: 12, fontWeight: 700, color: T.danger }}>Needs a fix</span>
+                      <span style={{ fontFamily: T.mono, fontSize: 10, color: T.textMuted }}>
+                        {visibleNeedsFix.length} shipment{visibleNeedsFix.length > 1 ? "s" : ""}
+                      </span>
+                    </div>
+                    {visibleNeedsFix.slice(0, 5).map(n => {
+                      const first = n.problems[0] || {};
+                      const key = checkPageKeyOf(first.page);
+                      const when = n.raisedAt ? new Date(n.raisedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+                      return (
+                        <div key={needsFixKey(n)} data-testid={`bell-needs-fix-${n.shipmentId}`} style={{ display: "flex", alignItems: "center", borderBottom: `1px solid ${T.border}22` }}>
+                          <button type="button"
+                            onClick={() => { requestCheckFocus(key, first.field); navigate(key || "detail", n.shipmentId); setBellOpen(false); }}
+                            style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, padding: "10px 12px 10px 16px",
+                              background: "none", border: "none", cursor: "pointer", textAlign: "left" }}
+                            onMouseEnter={e => e.currentTarget.style.background = T.surfaceHover}
+                            onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                            <span style={{ fontFamily: T.body, fontSize: 12, fontWeight: 700, color: T.danger }}>
+                              <span style={{ fontFamily: T.mono, color: T.accent }}>{n.shipmentId}</span> · {first.message}{n.count > 1 ? ` (+${n.count - 1} more)` : ""}
+                            </span>
+                            <span style={{ fontFamily: T.body, fontSize: 11, color: T.textMuted }}>
+                              {[n.cause?.text, n.cause?.by, when].filter(Boolean).join(" · ")}. Opens {first.page || "the shipment"} at the field.
+                            </span>
+                          </button>
+                          <button type="button" onClick={() => dismissBellItem(needsFixKey(n))} title="Dismiss until tomorrow"
+                            style={{ background: "none", border: "none", cursor: "pointer", color: T.textMuted, fontSize: 14, padding: "10px 12px", lineHeight: 1, flexShrink: 0 }}
+                            onMouseEnter={e => e.currentTarget.style.color = T.text}
+                            onMouseLeave={e => e.currentTarget.style.color = T.textMuted}>
+                            ✕
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
 
                 {/* ── Space holds ending or ended (TKT-K1RODK) ── */}
                 {visibleSpaceHolds.length > 0 && (
@@ -2335,6 +2387,7 @@ function App() {
 
         {(page === "detail" || SHIPMENT_SUBPAGE_LABELS[page]) && selectedShipment && isEnabled(page) && (
           <ShipmentHeaderBar shipment={selectedShipment} containers={containers} horizonNext={isHorizonNextPage(page)}
+            check={shipmentCheck} page={page} onNavigate={key => navigate(key, selectedShipment.id)}
             onNavigateToSchedules={() => navigate("shipment-schedules", selectedShipment.id)}
             onNavigateToParties={() => navigate("shipment-parties", selectedShipment.id)}
             onCopied={handleCopied}

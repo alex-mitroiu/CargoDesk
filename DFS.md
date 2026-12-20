@@ -13,7 +13,9 @@ Booking's folds, the carrier's door in the booking and the trucker's stops (§5.
 all released in v0.91.16 "Gatehouse" on 2026-11-21); 2026-11-22 for the reference data a new installation loads by
 itself on its first start (§5.6), released in v0.91.17 "Gazetteer" on 2026-11-22; 2026-11-23 for the booking request's
 parties, references and transport document, the freight following Freight Terms until the payment terms are saved (§5.12),
-and the House B/L panel's audit controls (§5.9), released in v0.91.18 "Notation" on 2026-11-24. **Scope**:
+and the House B/L panel's audit controls (§5.9), released in v0.91.18 "Notation" on 2026-11-24; 2026-12-19 for the Dashboard's
+Steering views: unsteered bookings, customer performance and the carrier count (§5.3), and for the problems a change elsewhere leaves on
+a shipment, kept and pointed at from the bell and the header (§5.2). **Scope**:
 whole application, at the level of its major
 functional domains and system-to-system data flows — not an exhaustive per-route specification.
 **Companion documents**: [`ARCHITECTURE.md`](ARCHITECTURE.md) (technical architecture, module
@@ -283,7 +285,12 @@ touched never holds the page, and leaving never does anything final (posting, re
 the tab gets the browser's own warning. Signing out after inactivity saves what passes and discards the rest: nothing
 is kept on the computer, and the sign-in page names what was discarded. Opening a shipment page re-checks the saved
 shipment against today's rules (validation phase 4, §8.64): what no longer passes shows at the field that holds it,
-with links to the field and to the other pages that fix the rest; a refused save lists them all. Parties & Offices and
+with links to the field and to the other pages that fix the rest; a refused save lists them all. Since 2026-12-19 (validation
+phase 5, ARCHITECTURE.md §8.74) the problems are also kept, with their cause, and found when the cause happens: an office
+deactivated, a Charge Codes list change or a carrier's time re-checks the shipments that rely on it in the background, and an
+hourly re-check catches the rest. The bell's *Needs a fix* lists the shipments a user can see that a change left with something to
+fix (what changed, who, when); the shipment header shows "N to fix"; both open the page at the field. Problems old shipments
+already had (the first re-check's baseline) show on opening, not in the bell. Parties & Offices and
 Conditions are drawn in Trade Horizon Next (§8.65): framed sections with a section nav and one highlighted action (Edit
 parties, Edit conditions); Conditions in Terms, Transport document, and Cargo and places; the parties with where each
 is, the offices with Export and Import side by side.
@@ -429,7 +436,19 @@ is the first option with real space for the whole shipment; only when none has a
 A contract or SPOT picked any other way still asks why when a higher steered option has space, and is recorded as *off the
 steering*. Lane Steering's Check shows the same answer for a shipment typed in. The Dashboard's **Steering** tab counts, for its
 dates, how many shipments followed the steering (the steering rate), by trade lane and carrier, with the ones
-that didn't and why.
+that didn't and why. Since 2026-12-19 (ARCHITECTURE.md §8.73) it has three more views on the same dates, carriers and lane:
+
+- **Unsteered bookings**: the bookings made without the steering, by contract, beside the contract's space configuration (they
+  never count against it), with the reasons given (listed, not counted) and the buy against the steering's pick for the same
+  containers.
+- **Customer performance**: per principal, the space held on their own configurations against what they used, their bookings,
+  how they followed the steering, cancellations and carrier rejections, the weekly plan; bars, a 6-week trend and, per customer,
+  the contracts their TEU went on. Amber under a low-use threshold (70 %) or over a cancelled one (10 %), settings admins and
+  Trade Managers change.
+- **Carrier count**: each carrier's booked TEU split steered / unsteered / spot / customer own, and per space configuration what
+  the carrier counts against the allocation (its steered bookings plus the unsteered ones on the same contract) against its
+  Confirmed TEU and overbooking.
+
 **Space holds** (since 2026-11-26, ARCHITECTURE.md §8.63): a shipment booked on a space configuration only holds that space until
 its booking request reaches the carrier: at most 5 days from taking it, and never later than 7 days before its ETD (but always
 until the day after it was taken). An hourly check then gives the space back to the pool (the shipment keeps its link but no

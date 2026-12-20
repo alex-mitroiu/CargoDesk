@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.23";
-export const BUILD     = "2026-12-16";
-export const CODENAME  = "Allotment";
-export const BUILD_FINGERPRINT = "9b625c5e";
+export const VERSION   = "0.91.24";
+export const BUILD     = "2026-12-20";
+export const CODENAME  = "Soundings";
+export const BUILD_FINGERPRINT = "53c32fdf";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.24",
+    date:     "2026-12-20",
+    codename: "Soundings",
+    summary:  "Steering on the Dashboard, and shipments re-checked when what they rely on changes — Dashboard → Steering gets three views beside the steering report (which now counts the bookings made without steering): unsteered bookings by contract, beside the contract's space configuration, with the reasons given and the buy against the steering's pick for the same containers; customer performance (the space held for each customer against what they used, bars, a 6-week trend, the contracts their TEU went on, amber under 70 % used or over 10 % cancelled, thresholds admins and Trade Managers change); and a carrier count (each carrier's TEU split steered, unsteered, spot and customer own, and per contract what the carrier counts against the allocation). A shipment's problems under today's rules are now kept and found when the cause happens: an office deactivated, a Charge Codes list change or a carrier's new time re-checks the shipments that rely on it in the background, an hourly re-check catches the rest, the bell's Needs a fix lists the shipments with what happened, and the shipment header says how many things there are to fix; both open the page at the field. Plus the pre-release audit (five findings fixed: the carrier count one row per contract, a clean shutdown of the background re-check, and three smaller ones).",
+  },
   {
     version:  "0.91.23",
     date:     "2026-12-16",

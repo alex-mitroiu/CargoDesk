@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import ShipmentCheckSummary, { CheckMark, FieldProblem, pageKeyOf, focusCheckField, refusalFrom } from "./ShipmentCheck";
+import ShipmentCheckSummary, { CheckMark, FieldProblem, pageKeyOf, focusCheckField, refusalFrom, CheckCountPill, goToCheckProblem, requestCheckFocus } from "./ShipmentCheck";
 
 // Re-check on open (validation phase 4): what the summary under the shipment header says, and where it links, for a
 // shipment whose saved data no longer passes today's rules (GET /api/shipments/:id/check). Problems as the server answers.
@@ -102,5 +102,34 @@ describe("CheckMark and FieldProblem", () => {
     expect(screen.getByTestId("fp").textContent).toBe("The Incoterm is missing");
     rerender(<FieldProblem problem={P.incoterm} show={false} testId="fp" />);
     expect(screen.queryByTestId("fp")).toBeNull();
+  });
+});
+
+// Validation phase 5 (dependants, §8.74): the header's count and the links from outside the summary (the bell) only point at the field.
+describe("the header's count and the links to a field", () => {
+  afterEach(() => requestCheckFocus(null));
+
+  it("shows how many things to fix, nothing when the shipment passes or is locked", () => {
+    const { rerender } = render(<CheckCountPill check={check(P.emo, P.incoterm)} page="shipment-parties" onNavigate={vi.fn()} />);
+    expect(screen.getByTestId("shipment-header-to-fix").textContent).toBe("! 2 TO FIX");
+    rerender(<CheckCountPill check={check()} page="shipment-parties" onNavigate={vi.fn()} />);
+    expect(screen.queryByTestId("shipment-header-to-fix")).toBeNull();
+    rerender(<CheckCountPill check={{ ...check(P.emo), locked: true }} page="shipment-parties" onNavigate={vi.fn()} />);
+    expect(screen.queryByTestId("shipment-header-to-fix")).toBeNull();
+  });
+
+  it("opens the first problem's page, and the summary there takes the field", () => {
+    const onNavigate = vi.fn();
+    render(<CheckCountPill check={check(P.incoterm, P.emo)} page="shipment-parties" onNavigate={onNavigate} />);
+    fireEvent.click(screen.getByTestId("shipment-header-to-fix"));
+    expect(onNavigate).toHaveBeenCalledWith("shipment-conditions");
+  });
+
+  it("a problem on the page on screen is focused there, without opening a page", () => {
+    const onNavigate = vi.fn();
+    render(<CheckMark fields={["emoOfficeId"]} check={check(P.emo)} testId="emo-box"><input aria-label="EMO" /></CheckMark>);
+    goToCheckProblem(P.emo, "shipment-parties", onNavigate);
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("EMO");
   });
 });

@@ -309,6 +309,9 @@ async function gracefulShutdown(signal) {
     new Promise((resolve) => httpServer.close(resolve)),
     new Promise((resolve) => setTimeout(resolve, 3000)),
   ]);
+  // The background re-check of kept problems (validation phase 5) stops between two shipments and is waited for, so the
+  // database never closes under it (the pre-release audit of 0.91.24, A2). ctx doesn't exist yet during startup: then nothing runs.
+  try { ctx.validationIssues.stop(); await ctx.validationIssues.drain(5000); } catch { /* not started */ }
   try { await closeDb(); } catch (e) { console.error("Error closing database:", e.message); }
   // The archive database, when it was opened (lib/archive.js): its pglite needs the same clean close.
   try { await require("./lib/archive").close(); } catch (e) { console.error("Error closing the archive database:", e.message); }
@@ -4490,6 +4493,19 @@ ctx.spotOffers = require('./lib/spot-offers')(ctx);
 ctx.whereToBook = require('./lib/where-to-book')(ctx);
 // A booking through Where to book or the contract search (phase 2, §8.72): its checks before the shipment's save.
 ctx.steeringBooking = require('./lib/steering-booking')(ctx);
+// Dashboard → Steering's views (phase 3 of TKT-DSWSBQ, §8.73): unsteered bookings, customer performance, carrier count.
+ctx.steeringDashboard = require('./lib/steering-dashboard')(ctx);
+// Validation phase 5, dependants (TKT-YQA22N, §8.74): a shipment's problems kept with their cause, re-checked in the background
+// when something it relies on changes (lib/validation/dependencies.js), after a save, on open and hourly.
+ctx.validationIssues = require('./lib/validation/issues')(ctx);
+ctx.validationIssues.start();
+// Any successful write on a shipment (a PUT, a leg, a cost line, an office…) re-checks it when it has open problems: a fix clears
+// them in the bell and the header without anyone opening the check again. Never delays the answer.
+app.use("/api/shipments/:id", (req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS")
+    res.on("finish", () => { if (res.statusCode < 400) ctx.validationIssues.afterSave(req.params.id, req.user?.name || req.user?.email || ""); });
+  next();
+});
 // House B/L as a DCSA transport document (Epic TKT-C7EBU3, ARCHITECTURE.md §8.40): the record, readiness,
 // the release checks and the DCSA document, shared by the document routes and the House B/L routes.
 ctx.houseBl = require('./lib/house-bl')(ctx);
@@ -4577,6 +4593,7 @@ require('./routes/gl-export')(app, ctx);
 require('./routes/fx-revaluation')(app, ctx);
 require('./routes/customer-statements')(app, ctx);
 require('./routes/shipment-ops')(app, ctx);
+require('./routes/validation-issues')(app, ctx);
 require('./routes/haulage-stops')(app, ctx);
 require('./routes/facilities')(app, ctx);
 require('./routes/carrier-invoices')(app, ctx);

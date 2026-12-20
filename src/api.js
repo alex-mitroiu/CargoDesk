@@ -263,6 +263,8 @@ export const api = {
     get:    (id)      => req("GET",    `/shipments/${id}`),
     // Re-check on open (validation phase 4): today's rules over the saved shipment → { shipmentId, locked, checkedAt, problems }
     check:  (id)      => req("GET",    `/shipments/${id}/check`),
+    // Its open problems as kept, with what caused them (validation phase 5, §8.74).
+    validationIssues: (id) => req("GET", `/shipments/${id}/validation-issues`),
     // Splitting a shipment (C1, lib/shipment-split.js): what the dialog shows, the split ({ containerIds, sailing: same | next
     // | later }), and the parts of the order it belongs to.
     splitOptions: (id)       => req("GET",  `/shipments/${id}/split`),
@@ -875,6 +877,11 @@ export const api = {
   margin: {
     summary: (groupByParent = false) => req("GET", `/margin/summary${groupByParent ? "?groupByParent=true" : ""}`),
   },
+  // Dependants (validation phase 5, §8.74): the bell's "Needs a fix" { total, shipments }, and the admins' re-check now.
+  validationIssues: {
+    mine:  (limit = 20) => req("GET", `/validation-issues/mine?limit=${limit}`),
+    sweep: ()           => req("POST", "/validation-issues/sweep", {}),
+  },
   reports: {
     // No `value` -> browse list, shape { results, targetPct } — see routes/reports.js for how
     // targetPct (Application Settings -> Finance -> "Reports - GP Target") drives sort order.
@@ -940,6 +947,12 @@ export const api = {
     carrierResponses: (p = {}) => req("GET", `/reports/carrier-responses?${new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v)))}`),
     // Did shipments follow the Lane Steering? { from, to, carrier (comma list), lane, office } (Epic TKT-KFGL81, Story 4).
     steering: (p = {}) => req("GET", `/reports/steering?${new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v)))}`),
+    // Dashboard → Steering's other views, same params (phase 3 of TKT-DSWSBQ, §8.73): unsteered bookings by contract (D4),
+    // customer performance (D5, D6), carrier count (D2); the D6 thresholds { lowUsePct, cancelPct } (admins + trade managers).
+    steeringUnsteered: (p = {}) => req("GET", `/reports/steering/unsteered?${new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v)))}`),
+    steeringCustomers: (p = {}) => req("GET", `/reports/steering/customers?${new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v)))}`),
+    steeringCarriers: (p = {}) => req("GET", `/reports/steering/carriers?${new URLSearchParams(Object.fromEntries(Object.entries(p).filter(([, v]) => v)))}`),
+    saveSteeringThresholds: (body) => req("PUT", "/reports/steering/thresholds", body),
     runCollectionsSweep: () => req("POST", "/billing/run-collections-sweep"),
   },
   systemMessages: {

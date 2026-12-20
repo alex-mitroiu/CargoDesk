@@ -52,7 +52,9 @@ const SKIP_USERS_AND_USER_KEYED = new Set([
 
 // Transient runtime state — a "locked" edit-lock from whenever this snapshot was taken has no
 // meaning in a fresh install (and would just look like a permanently stuck lock).
-const SKIP_TRANSIENT = new Set(["shipment_edit_locks"]);
+// validation_issues: worked out from the shipments by lib/validation/issues.js on the next re-check (the pre-release audit of
+// 0.91.24, A5), so a snapshot of it would only go stale.
+const SKIP_TRANSIENT = new Set(["shipment_edit_locks", "validation_issues"]);
 
 // A live, publicly-sourced sync (OFAC/CSL) — meant to be refreshed via Settings, not frozen into
 // a demo snapshot; also 19,000+ rows, unnecessary bloat for a "try the app" dataset.

@@ -119,6 +119,11 @@ module.exports = function officesRoutes(app, ctx) {
     await query(`UPDATE offices SET name=$1, is_active=$2, branch_id=$3, manager_user_id=$4,
       invoice_alert_business_days=$5, invoice_escalation_business_days=$6, hbl_prefix=$7, bl_terms_default=$9, billing_office_id=$10 WHERE id=$8`,
       [name, active, bid, mgr, alertDays, escalationDays, hblPrefix, req.params.id, termsDefault, billingOfficeId]);
+    // Deactivated or reactivated: the shipments it manages are checked again in the background (validation phase 5, §8.74),
+    // so the ones left with an inactive office show in the bell and at the field.
+    if (active !== !!existing.is_active)
+      ctx.validationIssues?.dependantsChanged("office", existing.id, { key: existing.id, label: name,
+        text: `${name} was ${active ? "reactivated" : "deactivated"}`, by: req.user?.name || req.user?.email || "" });
     const [managerName] = mgr ? await query("SELECT name, email FROM users WHERE id=$1", [mgr]) : [null];
     const row = { ...existing, name, is_active: active, branch_id: bid, manager_user_id: mgr, hbl_prefix: hblPrefix, bl_terms_default: termsDefault, billing_office_id: billingOfficeId,
       manager_name: managerName ? (managerName.name || managerName.email) : null,

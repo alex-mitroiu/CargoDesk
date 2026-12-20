@@ -1619,6 +1619,92 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-149: The pre-release audit of 0.91.24 (2026-12-20, TKT-YDVK9J)
+**Feature:** lib/steering-dashboard.js carrierView (one row per contract), CarrierCount.jsx, lib/validation/issues.js (stop, drain,
+sweepNow, the cause taken over, cause_kind), server.js gracefulShutdown, lib/validation/dependencies.js, scripts/export-sample-data.js
+**Precondition:** an admin; a contract with two space configurations in the dates, an unsteered booking and a Central booking on none
+of them; an export office of its own on a shipment
+**Steps:**
+1. Dashboard → Steering → Carrier count
+2. Stop the server while the hourly re-check runs (POST /internal/dev/shutdown)
+3. Deactivate the office and open the shipment at once; then the bell
+4. Export the sample data
+
+**Expected Result:**
+- 1: one row for the contract: both configurations named, their space and steered figures added up, the unsteered TEU once, the other
+  booking under steered as "+N outside your space", all of it in what the carrier counts
+- 2: the re-check stops between two shipments and the database closes after it
+- 3: the problem is kept with the office's cause and listed in the bell's Needs a fix
+- 4: validation_issues isn't in the export
+
+**Status:** PASS (2026-12-20, automated: tests/release-audit-0924.test.js 20/20 on the CI replica; SteeringViews.test.jsx with the
+contract rows)
+
+---
+
+### TC-148: Dependants: a change elsewhere raises a shipment's problem, the bell and the header point at it (2026-12-19, TKT-YQA22N validation phase 5, ARCHITECTURE.md §8.74)
+**Feature:** lib/validation/issues.js, lib/validation/dependencies.js, routes/validation-issues.js, validation_issues, the hooks in
+PUT /api/offices/:id, lib/charge-codes.js and lib/track-trace.js, the after-save middleware (server.js); the header's CheckCountPill
+and the bell's Needs a fix (App.jsx)
+**Precondition:** an admin; two export offices A and B of its own (active); a complete shipment S (Customer Own) whose export office
+is A, with a buy cost line under a charge code C of its own; a second shipment T on A
+**Steps:**
+1. Open nothing; Organization → Offices: deactivate A
+2. Within a few seconds: the bell
+3. Click S's line in Needs a fix
+4. On Conditions of S: the header's count
+5. Edit parties → Offices: pick B; save
+6. Master Data → Finance → Charge Codes: retire C
+7. Cancel T
+8. (admin) POST /api/validation-issues/sweep twice
+
+**Expected Result:**
+- 2: Needs a fix lists S and T: "The export office (EMO) A is no longer active: pick an active one", "A was deactivated · <who> ·
+  <date>. Opens Parties & Offices at the field"
+- 3: Parties & Offices of S; the red box lists the problem; the header shows "! 1 TO FIX"
+- 4: "! 1 TO FIX" opens Parties & Offices at the export office
+- 5: saved; the box clears, the count goes, S leaves the bell (T stays)
+- 6: nothing raised: a retired code's lines stay valid (K1)
+- 7: T keeps no problem
+- 8: the first run reports whether it was the baseline; the second is not one
+
+**Status:** PASS (2026-12-19, automated: tests/validation-dependants.test.js 23/23 on the CI replica, ShipmentCheck.test.jsx 13/13,
+cypress validation-dependants.cy.js 3/3 in Edge)
+
+---
+
+### TC-147: Dashboard → Steering's views: unsteered bookings, customer performance, carrier count (2026-12-19, TKT-9EH01S phase 3, ARCHITECTURE.md §8.73)
+**Feature:** src/components/dashboard/SteeringViews.jsx (+ SteeringReport, UnsteeredBookings, CustomerPerformance, CarrierCount,
+steeringViewParts), lib/steering-dashboard.js, GET /api/reports/steering/unsteered|customers|carriers, PUT …/thresholds,
+ctx.spaceConfigsIn (routes/allocations.js), ctx.whereToBook.priceForShipment
+**Precondition:** an admin; customer Orient (shipper and principal) and a consignee; contracts MAEU-… (OF 40HC $1,250 + BAF $210),
+MSCU-… (OF 40HC $1,200), CMDU-… (OF 40HC $1,180); a 10 TEU space configuration for Orient on MAEU-…, by period, +2 TEU overbooking;
+Orient's own Lane Steering line EU-N → NAM: #1 MAEU, #2 MSCU. Shipments NLRTM → USNYC for Orient, all sailing the same week:
+s1 and s6 (2 × 40HC each) booked on #1 from Where to book; s2 (2 × 40HC) on MAEU-… from the contract search, reason Price; s3
+(1 × 40HC) on CMDU-… from the search, reason Transit time; s4 cancelled; s5 (1 × 20DC) on Orient's own contract
+**Steps:**
+1. Dashboard, the week the shipments sail → Steering; read the report
+2. The pill Unsteered bookings; pick the lane EU-N → NAM
+3. The pill Customer performance; hover (or tab to) Orient's column; Change the thresholds to 0 % and 20 %, Save
+4. The pill Carrier count
+5. Light theme: the same views
+
+**Expected Result:**
+- 1: Without steering counts s2 and s3, each listed with its reason; the tab's one lane picker, no second one in the report
+- 2: 2 shipments, 6 TEU (40 % of 15); MAEU-… #1 beside its configuration (8 of 10 used, +4 unsteered beside it), reason Price,
+  $0 against the pick; CMDU-… not on it, reason Transit time, −$280 (1 × 40HC at $1,180 against $1,250 + $210)
+- 3: Orient: held 10 TEU, used 0, +8 pending, use 0 % (amber), 6 shipments · 15 TEU, followed 2 of 4, unsteered 2 · 6 TEU with
+  both reasons, cancelled 1 (17 %, amber); the hover card: steered 8 TEU on MAEU-… in their space, unsteered 4 on MAEU-… and 2 on
+  CMDU-…, own 1; after the change neither figure is amber
+- 4: MAEU 13 TEU: 62 % steered, 31 % unsteered, 8 % customer own; the configuration: 10 TEU +2 overbooking, steered 8, unsteered
+  4, the carrier counts 12: 2 TEU into the overbooking; CMDU-…: no space configuration to compare
+- 5: every view reads in light, no page errors
+
+**Status:** PASS (2026-12-19, automated: tests/steering-dashboard.test.js 33/33 on the CI replica, SteeringViews.test.jsx 9/9,
+cypress steering-dashboard.cy.js 5/5 in Edge; an Edge pass on the replica, dark and light, no page or console errors)
+
+---
+
 ### TC-146: The pre-release audit of 0.91.23 (2026-12-16, TKT-OUGJ89)
 **Feature:** routes/allocations.js (allocationFigures, matchAllocations), lib/where-to-book.js, lib/steering-booking.js, GET …/space-check, lib/shipment-copy.js, lib/booking-escalations.js, lib/dev-stack.js, every service's clean stop
 **Precondition:** an admin; a customer's own steering line EU-N → NAM: #1 CMDU with a 4 TEU space configuration (+2 TEU overbooking), #2 MSCU (order only); the built-in DCSA carrier

@@ -25,6 +25,7 @@ import LoopRouteModal from "./LoopRouteModal";
 import { LegRoleChip, viaText } from "./LegRoles";
 import { ACTUAL_SOURCES } from "../../utils/legChain";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "../../pages/shipments/shipmentDetailTheme";
+import { CheckCountPill } from "./ShipmentCheck";
 
 // ─── Persistent Shipment Header ────────────────────────────────────────────
 // Mounted once in App.jsx above the page switch for "detail" + every promoted
@@ -339,7 +340,10 @@ export const PartsStrip = ({ shipment }) => {
   );
 };
 
-const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, onNavigateToParties, onUpdate, onRefresh, onEdit, onCopied, horizonNext = false }) => {
+// check / page / onNavigate (validation phase 5, §8.74): the shipment's check on open, the page on screen and how to open another
+// of its pages, for the "N to fix" count.
+const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, onNavigateToParties, onUpdate, onRefresh, onEdit, onCopied, horizonNext = false,
+  check = null, page = "", onNavigate = null }) => {
   // Minimized by default (direct request) — resets to minimized on every new shipment rather
   // than persisting a preference, so "minimized by default" holds for every shipment visited,
   // not just the first one. Stays whatever the operator leaves it at while navigating between
@@ -576,6 +580,7 @@ const ShipmentHeaderBar = ({ shipment, containers = [], onNavigateToSchedules, o
         <span id="shphdr-movement-type" data-testid="shipment-detail-header-movement-type" style={{ fontFamily: HZ_MONO, fontSize: 10.8, fontWeight: 700, letterSpacing: "0.03em",
           padding: "3px 9px", borderRadius: 6, background: HZ.cyanBg, color: HZ.cyan,
           border: `1px solid ${HZ.cyan}66` }}>{shipment.movementType || "FCL"}</span>
+        <CheckCountPill check={check} page={page} onNavigate={onNavigate} />
 
         {(() => {
           const r = screening?.result;

@@ -5,7 +5,9 @@ import { api } from "../../api";
 // https://claude.ai/artifact/KTkERe9u1qHg1yaESQaCEm). How many shipments followed the Lane Steering in
 // the Dashboard's dates: the verdict each one got when its contract was saved (lib/where-to-book.js),
 // counted by GET /api/reports/steering. Nothing is worked out here. hz: the Dashboard's Trade Horizon
-// tokens; carriers: the Dashboard's carrier filter (null = all).
+// tokens; carriers: the Dashboard's carrier filter (null = all). lane + onLane: the lane picked on the tab when the four steering
+// views share one picker (SteeringViews.jsx, phase 3); onLanes(list) hears the lanes these dates hold. Without onLane the
+// report keeps its own picker.
 
 // The verdicts in the rate, each with its colour and wording, in the bar's order.
 const IN_RATE = [
@@ -15,6 +17,8 @@ const IN_RATE = [
   { key: "other_contract", label: "Other contract",         color: () => "#d95926" },
   { key: "other_carrier",  label: "Other carrier",          color: hz => hz.critical },
   { key: "spot",           label: "SPOT",                   color: hz => hz.available },
+  // Booked from the contract search after "Don't use the steering" (phase 2, §8.72); History says "Booked without steering".
+  { key: "unsteered",      label: "Without steering",       color: hz => hz.chartCategorical?.[4] || "#d55181" },
   { key: "other_loop",     label: "Other loop",             color: hz => hz.inkMuted },
 ];
 const LABEL = Object.fromEntries(IN_RATE.map(v => [v.key, v.label]));
@@ -22,9 +26,11 @@ const pct = r => (r == null ? "—" : `${Number.isInteger(r) ? r : r.toFixed(1)}
 const shipmentsWord = n => `${n} shipment${n === 1 ? "" : "s"}`;
 const fmt = d => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "—";
 
-export default function SteeringReport({ hz, rangeStart, rangeEnd, carriers = null }) {
+export default function SteeringReport({ hz, rangeStart, rangeEnd, carriers = null, lane: sharedLane = "", onLane = null, onLanes = null }) {
   const [data, setData] = useState(null);
-  const [lane, setLane] = useState("");
+  const [ownLane, setOwnLane] = useState("");
+  const lane = onLane ? sharedLane : ownLane;
+  const setLane = onLane || setOwnLane;
   const [error, setError] = useState("");
   const carrierKey = carriers ? [...carriers].sort().join(",") : "";
 
@@ -32,7 +38,7 @@ export default function SteeringReport({ hz, rangeStart, rangeEnd, carriers = nu
     let live = true;
     setData(null); setError("");
     api.reports.steering({ from: rangeStart, to: rangeEnd, ...(carrierKey && { carrier: carrierKey }), ...(lane && { lane }) })
-      .then(d => { if (live) setData(d); })
+      .then(d => { if (live) { setData(d); onLanes?.(d.byLane.map(l => l.lane).filter(Boolean)); } })
       .catch(e => { if (live) setError(e.message || "The report couldn't be loaded"); });
     return () => { live = false; };
   }, [rangeStart, rangeEnd, carrierKey, lane]);
@@ -53,14 +59,14 @@ export default function SteeringReport({ hz, rangeStart, rangeEnd, carriers = nu
     <div data-testid="steering-report" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, fontFamily: hz.fontBody, fontSize: 12.5, color: hz.inkMuted }}>
         <span>Shipments sailing {fmt(data.from)} – {fmt(data.to)}, by the verdict saved when their contract was assigned.</span>
-        <label htmlFor="steering-report-lane" style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
+        {!onLane && <label htmlFor="steering-report-lane" style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
           Trade lane
           <select id="steering-report-lane" data-testid="steering-report-lane" value={lane} onChange={e => setLane(e.target.value)}
             style={{ background: hz.surfaceStrong, color: hz.ink, border: `1px solid ${hz.border}`, borderRadius: 7, padding: "6px 10px", fontFamily: hz.fontMono, fontSize: 12 }}>
             <option value="">All lanes</option>
             {[...new Set([...(lane ? [lane] : []), ...laneOptions])].map(l => <option key={l} value={l}>{l}</option>)}
           </select>
-        </label>
+        </label>}
       </div>
 
       {data.total === 0 ? (
@@ -82,7 +88,7 @@ export default function SteeringReport({ hz, rangeStart, rangeEnd, carriers = nu
           <div style={{ ...card, flex: "999 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: 12 }}>
             <span style={{ fontFamily: hz.fontBody, fontSize: 12.5, color: hz.inkMuted }}>{data.inRate === 1 ? "The shipment" : `The ${data.inRate} shipments`} in the rate</span>
             {data.inRate > 0 && (
-              <div role="img" aria-label={IN_RATE.map(v => `${v.label} ${data.counts[v.key]}`).join(", ")} style={{ display: "flex", gap: 2, height: 16 }}>
+              <div role="img" aria-label={IN_RATE.map(v => `${v.label} ${data.counts[v.key] ?? 0}`).join(", ")} style={{ display: "flex", gap: 2, height: 16 }}>
                 {IN_RATE.filter(v => data.counts[v.key] > 0).map((v, i, all) => (
                   <div key={v.key} title={`${v.label}: ${data.counts[v.key]}`}
                     style={{ flex: `${data.counts[v.key]} 1 0`, background: v.color(hz), borderRadius: `${i === 0 ? 4 : 0}px ${i === all.length - 1 ? 4 : 0}px ${i === all.length - 1 ? 4 : 0}px ${i === 0 ? 4 : 0}px` }} />
@@ -93,7 +99,7 @@ export default function SteeringReport({ hz, rangeStart, rangeEnd, carriers = nu
               {IN_RATE.map(v => (
                 <span key={v.key} data-testid={`steering-report-count-${v.key}`} style={{ fontFamily: hz.fontBody, fontSize: 12.5, color: hz.inkMuted, display: "flex", alignItems: "center", gap: 6 }}>
                   <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 2, background: v.color(hz) }} />
-                  {v.label} <b style={{ fontFamily: hz.fontMono, color: hz.ink }}>{data.counts[v.key]}</b>
+                  {v.label} <b style={{ fontFamily: hz.fontMono, color: hz.ink }}>{data.counts[v.key] ?? 0}</b>
                 </span>
               ))}
             </div>

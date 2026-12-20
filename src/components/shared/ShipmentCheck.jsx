@@ -58,6 +58,35 @@ export const FieldProblem = ({ problem, show = true, testId }) => (problem && sh
   <div role="note" data-testid={testId} style={{ fontFamily: HZ_BODY, fontSize: 12, color: HZ.crit, marginTop: 5, lineHeight: 1.45 }}>{problem.message}</div>
 ) : null);
 
+// A field to open once its page is on screen: set by a link to another page (the summary, the header's count, the bell's
+// "Needs a fix", validation phase 5 §8.74) and taken by the summary when that page opens. One at a time.
+const pendingFocus = { current: null };
+export const requestCheckFocus = (pageKey, field) => { pendingFocus.current = pageKey ? { page: pageKey, field } : null; };
+// Opens a problem's field: on this page at once, else its page (onNavigate(pageKey)) and then the field.
+export const goToCheckProblem = (p, page, onNavigate) => {
+  const key = pageKeyOf(p?.page);
+  if (!key) return;
+  if (key === page) { focusCheckField(p.field); return; }
+  requestCheckFocus(key, p.field);
+  onNavigate?.(key);
+};
+
+// The shipment header's count (the approved phase 0 mockup: "! 1 TO FIX"): only a pointer, it opens the first problem's field.
+// Nothing is shown when the shipment passes (the header's compliance chip already reads CLEAR).
+export function CheckCountPill({ check, page, onNavigate }) {
+  const problems = check && !check.locked ? check.problems : [];
+  if (!problems.length) return null;
+  const first = problems[0];
+  return (
+    <button type="button" data-testid="shipment-header-to-fix" onClick={() => goToCheckProblem(first, page, onNavigate)}
+      title={`${problems.length === 1 ? "1 thing" : `${problems.length} things`} to fix on this shipment. First: ${first.page} › ${first.message}`}
+      style={{ fontFamily: HZ_MONO, fontSize: 10.8, fontWeight: 700, letterSpacing: "0.03em", cursor: "pointer", whiteSpace: "nowrap", borderRadius: 6,
+        padding: "3px 9px", border: `1px solid ${HZ.crit}`, background: HZ.critBg, color: HZ.crit }}>
+      ! {problems.length} TO FIX
+    </button>
+  );
+}
+
 const linkBtn = () => ({ display: "flex", alignItems: "baseline", gap: 10, width: "100%", textAlign: "left", background: "none", border: 0, padding: "6px 0",
   cursor: "pointer", fontFamily: HZ_BODY, fontSize: 13.5, color: HZ.text, borderTop: `1px solid ${HZ.border}` });
 const goTag = () => ({ marginLeft: "auto", flexShrink: 0, fontFamily: HZ_MONO, fontSize: 10.5, fontWeight: 700, letterSpacing: ".04em", color: HZ.crit, whiteSpace: "nowrap" });
@@ -66,7 +95,6 @@ const goTag = () => ({ marginLeft: "auto", flexShrink: 0, fontFamily: HZ_MONO, f
 // null; onNavigate(pageKey): open another page of this shipment.
 export default function ShipmentCheckSummary({ check, shipment, page, refusal, onNavigate }) {
   useHorizonFonts();
-  const pendingFocus = useRef(null);
   const [cleared, setCleared] = useState(false);
   const before = useRef({ id: null, page: null, count: 0 });
   const problems = check && !check.locked ? check.problems : [];
@@ -104,12 +132,7 @@ export default function ShipmentCheckSummary({ check, shipment, page, refusal, o
       </div>
     ) : null;
   }
-  const go = p => {
-    const key = pageKeyOf(p.page);
-    if (key === page) { focusCheckField(p.field); return; }
-    pendingFocus.current = { page: key, field: p.field };
-    onNavigate?.(key);
-  };
+  const go = p => goToCheckProblem(p, page, onNavigate);
   const list = refused ? [...here, ...elsewhere] : here;
   const others = [...new Set(elsewhere.map(p => p.page))];
   const plural = n => (n === 1 ? "1 check" : `${n} checks`);

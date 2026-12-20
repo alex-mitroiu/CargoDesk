@@ -14,7 +14,8 @@ import { IconWarning, IconRefresh, IconArrowDown, IconDashboard, IconFileCertifi
 import { buildContractRows, buildWeeklyTrend } from "../utils/contractConsumption";
 import { teuOverRange, spaceTeuLabel } from "../utils/isoWeek";
 import { UnitSwitch, ChartCard, StatusLegend, ContractBarsChart, ContractTrendChart, ContractBreakdown } from "../components/dashboard/ContractConsumptionCharts";
-import SteeringReport from "../components/dashboard/SteeringReport";
+import SteeringViews from "../components/dashboard/SteeringViews";
+import { useAuth } from "../AuthContext";
 import InfoHint from "../components/primitives/InfoHint";
 import { inputBase } from "../components/primitives/Form";
 import ColumnFilter from "../components/shared/ColumnFilter";
@@ -1449,6 +1450,9 @@ const ComplianceReviewView = ({ compHits, custHits, loading, onRefresh }) => {
 
 
 const DashboardPage = ({ shipments, containers, carriers, allocations, containerTypeDefs = [], financeEnabled = true }) => {
+  // Steering → Customer performance's thresholds (D6): admins and trade managers change them (the server checks the same roles).
+  const { activeRoles = [] } = useAuth() || {};
+  const canEditSteeringThresholds = activeRoles.some(r => ["admin", "trade_manager"].includes(r));
   const [view, setView] = useState("overview"); // "overview" | "contracts" | "compliance"
   // Admin-configured TEU overrides (Master Data → Equipment) — same lookup the backend's
   // TEU_EXPR reads, so this page's client-side figures agree with the server (2026-09 Space
@@ -2143,10 +2147,12 @@ const DashboardPage = ({ shipments, containers, carriers, allocations, container
         <div data-testid="dashboard-panel-margin"><MarginView financeEnabled={financeEnabled} /></div>
       )}
 
-      {/* ── Steering tab (Epic TKT-KFGL81, Story 4): did shipments follow the Lane Steering? ── */}
+      {/* ── Steering tab (Epic TKT-KFGL81, Story 4; phase 3 of TKT-DSWSBQ, §8.73): the steering report, unsteered bookings,
+            customer performance and carrier count ── */}
       {view === "steering" && (
         <div data-testid="dashboard-panel-steering">
-          <SteeringReport hz={HZ} rangeStart={rangeStart} rangeEnd={rangeEnd} carriers={carrierFilterSet ? [...carrierFilterSet] : null} />
+          <SteeringViews hz={HZ} rangeStart={rangeStart} rangeEnd={rangeEnd} carriers={carrierFilterSet ? [...carrierFilterSet] : null}
+            canEditThresholds={canEditSteeringThresholds} />
         </div>
       )}
 

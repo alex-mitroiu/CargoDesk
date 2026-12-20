@@ -2081,11 +2081,12 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
   // Re-check on open (validation phase 4, lib/validation/check.js): today's rules over the saved shipment, its route and its
   // current sailing (the latest saved; older ones are history). Read-only. A Completed or Cancelled shipment is locked:
   // nothing on it can be fixed, so it answers no problems.
-  app.get("/api/shipments/:id/check", auth(), async (req, res) => {
-    const [row] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
-    if (!row) return err(res, "Shipment not found", 404);
-    const checkedAt = new Date().toISOString();
-    if (row.status === "Completed" || row.status === "Cancelled") return ok(res, { shipmentId: row.id, locked: true, checkedAt, problems: [] });
+  // A saved shipment under today's rules (phase 4), loaded once for the check on open and for the background re-check of its
+  // dependants (phase 5, lib/validation/issues.js): → null (no such shipment) | { row, locked, problems }.
+  async function shipmentProblems(shipmentId) {
+    const [row] = await query("SELECT * FROM shipments WHERE id=$1", [shipmentId]);
+    if (!row) return null;
+    if (row.status === "Completed" || row.status === "Cancelled") return { row, locked: true, problems: [] };
     const shipment = shipmentRules.fromRow(row);
     const offices = await shipmentRules.officesOf(query, shipment);
     const legs = (await query("SELECT * FROM shipment_legs WHERE shipment_id=$1 ORDER BY leg_order ASC, created_at ASC", [row.id])).map(r => ctx.mapShipmentLeg(r));
@@ -2094,7 +2095,17 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
     // K1: the cost lines against the Charge Codes list.
     const costLines = await query("SELECT id, charge_code, type FROM shipment_cost_lines WHERE shipment_id=$1", [row.id]);
     const chargeIndex = ctx.chargeCodes ? await ctx.chargeCodes.index() : null;
-    ok(res, { shipmentId: row.id, locked: false, checkedAt, problems: shipmentCheck({ shipment, offices, legs, sailing, costLines, chargeIndex }) });
+    return { row, locked: false, problems: shipmentCheck({ shipment, offices, legs, sailing, costLines, chargeIndex }) };
+  }
+  ctx.shipmentProblems = shipmentProblems;
+
+  app.get("/api/shipments/:id/check", auth(), async (req, res) => {
+    const found = await shipmentProblems(req.params.id);
+    if (!found) return err(res, "Shipment not found", 404);
+    const checkedAt = new Date().toISOString();
+    // Opening it keeps its kept problems current (phase 5), in the background: the page never waits for it.
+    ctx.validationIssues?.syncLater(found.row.id, found.problems, { kind: "open", by: req.user?.name || req.user?.email || "" });
+    ok(res, { shipmentId: found.row.id, locked: found.locked, checkedAt, problems: found.problems });
   });
 
   app.post("/api/shipments/:id/schedules", shipmentWrite, async (req, res) => {
