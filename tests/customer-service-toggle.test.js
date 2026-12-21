@@ -167,8 +167,10 @@ async function setSource(token, value) {
     const holdName = `Toggle Hold Test Co ${stamp}`;
     const tblHold = await request("GET", `/api/customers/table?${tblQs({ search: holdName })}`, null, token);
     assert("table view finds the remote-owned customer", tblHold.status === 200 && tblHold.body.total === 1 && tblHold.body.results[0]?.id === custHoldId, JSON.stringify(tblHold.body).slice(0, 220));
-    assert("its Shipper role is derived from the LOCAL shipment although the customer lives in the service",
-      JSON.stringify(tblHold.body.results[0]?.roles) === JSON.stringify(["Shipper"]), JSON.stringify(tblHold.body.results[0]?.roles));
+    // The shipment is CIF with no principal, so the principal follows the Incoterm to the shipper (§8.51): both roles, in the
+    // vocabulary's order (TKT-57BVA1).
+    assert("its Shipper and Principal roles are derived from the LOCAL shipment although the customer lives in the service",
+      JSON.stringify(tblHold.body.results[0]?.roles) === JSON.stringify(["Shipper", "Principal"]), JSON.stringify(tblHold.body.results[0]?.roles));
     assert("service-owned fields survive (creditHold)", tblHold.body.results[0]?.creditHold === true);
     const tblLocalOnly = await request("GET", `/api/customers/table?${tblQs({ search: `Toggle Test Local Co ${stamp}` })}`, null, token);
     assert("the local-only customer is invisible while on remote, exactly like the older list", tblLocalOnly.body.total === 0, `total=${tblLocalOnly.body.total}`);
@@ -223,7 +225,12 @@ async function setSource(token, value) {
     if (!hasSanctionsData) {
       console.log("  ⚠ sanctionsMap is empty (no OFAC/CSL sync has run) — skipping this section, not a bug in the feature under test.");
     } else {
-      const SANCTIONED_NAME = "Islamic Republic of Iran Shipping Lines"; // real, already-synced fixture (same as customer-compliance-screening.test.js)
+      // A name that is on the list: the real IRISL entry once OFAC is synced (as customer-compliance-screening.test.js), else
+      // the list's first entry. CI's database holds only screening-service-toggle's own entry, imported just before this
+      // file (TKT-F13Z84, 2026-12-21): the hard-coded real name found nothing there.
+      const IRISL = "Islamic Republic of Iran Shipping Lines";
+      const onList = async q => (await request("GET", `/api/sanctions/entries?${q}limit=1`, null, token)).body?.results?.[0]?.entity_name;
+      const SANCTIONED_NAME = (await onList(`search=${encodeURIComponent(IRISL)}&`)) || (await onList(""));
       const crossRefCust = await request("POST", "/api/customers", { companyName: `Toggle Screening Test Co ${stamp}` }, token);
       assert("clean-name customer created in remote mode", crossRefCust.status === 201, JSON.stringify(crossRefCust.body));
       crossRefCustId = crossRefCust.body.id;

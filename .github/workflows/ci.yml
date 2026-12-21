@@ -38,7 +38,10 @@ jobs:
     # already finished, the job just never got control back until the outer timeout fired. Fixed
     # at the source (import-mdm-data.js now calls close()+process.exit(0)); reverted back to 15
     # rather than leave padding around a bug that no longer exists.
-    timeout-minutes: 15
+    # 25 again on 2026-12-21, for real work this time (TKT-F13Z84): every service's suite and toggle now runs here, 186 files
+    # in one server start, measured at 12 min on the CI replica (CI #147's pace was ~3.4 s a file), plus install, start and
+    # build. 15 would leave no room. If a run nears 25, look for a hang first (as above) before raising it.
+    timeout-minutes: 25
     env:
       NODE_ENV: test
       # The SMDG terminal list isn't downloaded on CI's fresh database (lib/facilities.js firstStartImport): the tests
@@ -79,8 +82,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Start monolith + document-distribution + pdf-render + contract-management services (background)
-        run: npm run server & npm run distribution-service & npm run pdf-render-service & npm run contract-service &
+      # Every service, as npm run dev starts them (TKT-F13Z84, 2026-12-21). Until then MDM, Screening, Kanban and Customers
+      # never started here, so their suites and their monolith-side toggles never ran on CI, and
+      # tests/customer-service-toggle.test.js stayed broken from v0.91.14 to 2026-12-20 without anyone seeing it.
+      - name: Start the monolith and all seven services (background)
+        run: npm run server & npm run distribution-service & npm run pdf-render-service & npm run contract-service & npm run mdm-service & npm run screening-service & npm run kanban-service & npm run customer-service &
 
       - name: Wait for monolith API (port 3001)
         run: npx wait-on http://localhost:3001/api/health --timeout 60000
@@ -93,6 +99,9 @@ jobs:
 
       - name: Wait for contract-management service (port 3004)
         run: npx wait-on http://localhost:3004/health --timeout 60000
+
+      - name: Wait for the MDM, Screening, Kanban and Customer services (ports 3005-3008)
+        run: npx wait-on http://localhost:3005/health http://localhost:3006/health http://localhost:3007/health http://localhost:3008/health --timeout 60000
 
       # No seed step since 2026-11-22: the monolith loads its reference data itself on its first start
       # (lib/reference-data.js: ports, carriers, countries and lanes, regions, commodities, HS codes, the mock vessels)
@@ -113,6 +122,31 @@ jobs:
 
       - name: Run monolith-side contract_source toggle tests
         run: npm run test:contract-service-toggle
+
+      - name: Run MDM service test suite
+        run: npm run test:mdm-service
+
+      - name: Run monolith-side mdm_source toggle tests
+        run: npm run test:mdm-service-toggle
+
+      - name: Run Screening service test suite
+        run: npm run test:screening-service
+
+      # On CI's empty database the test brings its own sanctions entry; it never replaces a real list.
+      - name: Run monolith-side screening_source toggle tests
+        run: npm run test:screening-service-toggle
+
+      - name: Run Kanban service test suite
+        run: npm run test:kanban-service
+
+      - name: Run monolith-side kanban_source toggle tests
+        run: npm run test:kanban-service-toggle
+
+      - name: Run Customer service test suite
+        run: npm run test:customer-service
+
+      - name: Run monolith-side customer_source toggle tests
+        run: npm run test:customer-service-toggle
 
       - name: Production build
         run: npm run build

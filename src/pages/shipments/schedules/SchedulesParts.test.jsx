@@ -248,6 +248,20 @@ describe("CarrierOfficeTile", () => {
     fireEvent.click(screen.getByTestId("shipment-carrier-office-booking-coverage-btn"));
     expect(onPick).toHaveBeenCalledWith("booking", { fromCoverage: true });
   });
+
+  // The carrier offices audit, F4 (TKT-MNEV5C): the list offers the carrier's ACTIVE offices; a shipment holding an office since
+  // set inactive used to open the picker on "None", so Save emptied the role.
+  it("keeps an office since set inactive in the list, selected and marked, so Save doesn't empty it", () => {
+    const onPick = vi.fn().mockResolvedValue();
+    render(<CarrierOfficeTile entry={entry({ office: { id: "COF-OLD", name: "Hapag-Lloyd Spain Valencia", unlocode: "ESVLC", isActive: false } })}
+      offices={OFFICES} canEdit onPick={onPick} />);
+    fireEvent.click(screen.getByTestId("shipment-carrier-office-booking-edit-btn"));
+    const select = screen.getByTestId("shipment-carrier-office-booking-select");
+    expect(select.value).toBe("COF-OLD");
+    expect(screen.getByRole("option", { name: "Hapag-Lloyd Spain Valencia (inactive)" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("shipment-carrier-office-booking-save-btn"));
+    expect(onPick).toHaveBeenCalledWith("booking", { officeId: "COF-OLD" });
+  });
 });
 
 // Space holds expire (TKT-K1RODK, plan board 1NxW2Na8KtWLVbvLTSwMSq): the shipment's hold under the contract card.

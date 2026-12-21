@@ -68,7 +68,10 @@ async function login() {
   return body.token;
 }
 
-const SANCTIONED_NAME = "Islamic Republic of Iran Shipping Lines"; // real, already-synced fixture
+// The real IRISL entry once OFAC is synced; on a list without it (a database holding only screening-service-toggle's own
+// entry, TKT-F13Z84, 2026-12-21) the list's first entry instead. Worked out once the list is known to be loaded.
+const IRISL = "Islamic Republic of Iran Shipping Lines";
+let SANCTIONED_NAME = IRISL;
 const CLEAN_NAME = "Test Compliance Clean Co";
 
 (async () => {
@@ -97,6 +100,9 @@ const CLEAN_NAME = "Test Compliance Clean Co";
       console.log(`Results: ${passed} passed, ${failed} failed (skipped — no sanctions data loaded)`);
       process.exit(0);
     }
+
+    const onList = async q => (await request("GET", `/api/sanctions/entries?${q}limit=1`, null, token)).body?.results?.[0]?.entity_name;
+    SANCTIONED_NAME = (await onList(`search=${encodeURIComponent(IRISL)}&`)) || (await onList("")) || IRISL;
 
     console.log("\nScratch customers + a clean shipment");
     const custHit = await request("POST", "/api/customers", { companyName: SANCTIONED_NAME }, token);

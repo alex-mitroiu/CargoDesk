@@ -194,6 +194,23 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
     await sleep(400);
     const after = (await view(C, "occbk")).body.escalation;
     assert("the carrier confirming resolves the escalation", after?.status === "resolved" && !!after.closedAt, JSON.stringify(after));
+
+    // TKT-YX752L (2026-12-21): a carrier's sailings for an escalation (and the no-answer switch, which reads the same search)
+    // are the stored ones AND the carrier's own, never the stored ones alone: a lane where the shipment's own sailing was saved
+    // used to offer only that sailing.
+    console.log("\nAn escalation's sailings: the stored ones and the carrier's (TKT-YX752L)");
+    const day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+    const D = await newShipment();
+    const stored = { carrier: "CMDU", vesselName: `CMA CGM STORED ${rand}`, vesselImo: "9999996", voyageNumber: `0Y${rand.slice(0, 3)}W`,
+      service: "ESC TEST", pol: "NLRTM", pod: "USNYC", etd: day(10), eta: day(24), transitDays: 14, isMock: false };
+    const saved = await request("POST", `/api/shipments/${D}/schedules`, stored, token);
+    assert("a real sailing saved on the lane (201)", saved.status === 201, JSON.stringify(saved.body).slice(0, 200));
+    const demoOff = (await request("GET", "/api/settings", null, token)).body?.demo_schedules_enabled === "false";
+    const offered = list((await request("GET", "/api/schedules/search?pol=NLRTM&pod=USNYC&carrierCode=CMDU&weeks=4&onlyCarrier=1", null, users.occay)).body?.sailings);
+    assert("the stored sailing is offered", offered.some(s => s.source === "catalog" && s.vesselName === stored.vesselName), JSON.stringify(offered.map(s => `${s.source}:${s.vesselName}`)));
+    assert("the carrier's own sailings are offered beside it", demoOff || offered.some(s => s.source !== "catalog"),
+      JSON.stringify(offered.map(s => `${s.source}:${s.vesselName}`)));
+    assert("the stored voyage only once", offered.filter(s => s.vesselName === stored.vesselName && s.voyageNumber === stored.voyageNumber).length === 1);
   } catch (e) {
     console.error("\nFatal:", e.message);
     failed++;

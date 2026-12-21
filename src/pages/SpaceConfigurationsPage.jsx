@@ -261,10 +261,13 @@ const SpaceConfigurationsPage = ({
       </div>
     );
 
+  // The widths fit a 1500 px window with its scrollbar (TKT-4PWPNA, 2026-12-21: at 1,242 px the Actions column sat behind the
+  // sideways scroll). Measured in Edge: each header on one line, "● Over Limit", the contract number and the hold's end date
+  // unbroken; 1,152 px with the row padding. A new column means taking its width from these.
   const columns = [
-    { key: "carrier", header: "Carrier", width: 90, filter: true, describe: carrierName,
+    { key: "carrier", header: "Carrier", width: 76, filter: true, describe: carrierName,
       render: r => <span style={{ fontFamily: T.mono, fontSize: 13, color: T.accent, fontWeight: 700 }}>{r.carrierCode}</span> },
-    { key: "route", header: "Name / Route", width: 168, filter: true,
+    { key: "route", header: "Name / Route", width: 150, filter: true,
       describe: v => { const [pol, pod] = v.split(" › "); return portNames[pol] && portNames[pod] ? `${portNames[pol]} › ${portNames[pod]}` : ""; },
       render: r => (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -294,15 +297,15 @@ const SpaceConfigurationsPage = ({
           )}
         </div>
       ) },
-    { key: "origin", header: "Origin", group: "Trade", width: 96, filter: true, describe: laneName,
+    { key: "origin", header: "Origin", group: "Trade", width: 88, filter: true, describe: laneName,
       render: r => laneCell(r.origin, r.pol, "POL") },
-    { key: "dest", header: "Destination", group: "Trade", width: 108, filter: true, describe: laneName,
+    { key: "dest", header: "Destination", group: "Trade", width: 104, filter: true, describe: laneName,
       render: r => laneCell(r.dest, r.pod, "POD") },
     { key: "contract", header: "Contract", width: 148, filter: true,
       render: r => r.contract
         ? <span style={{ fontFamily: T.mono, fontSize: 12, color: T.accent, fontWeight: 600 }}>{r.contract}</span>
         : <span style={{ fontFamily: T.body, fontSize: 12, color: T.danger }}>— missing</span> },
-    { key: "teu", header: "TEU", width: 100,
+    { key: "teu", header: "TEU", width: 88,
       render: r => (
         <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
           <span style={{ fontFamily: T.mono, fontSize: 13, color: T.text, fontWeight: 700 }}>{r.allocated} TEU</span>
@@ -314,7 +317,7 @@ const SpaceConfigurationsPage = ({
           </span>
         </div>
       ) },
-    { key: "period", header: "Effective Period", width: 132,
+    { key: "period", header: "Effective Period", width: 124,
       render: r => (
         <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <span style={{ fontFamily: T.mono, fontSize: 10.5, color: T.text }}>{r.a.effectiveDate || "—"}</span>
@@ -323,7 +326,7 @@ const SpaceConfigurationsPage = ({
       ) },
     // The cells show the server's figures as they are. The header's control is a SORT only (awarded TEU or
     // consumption, each both ways) — there is nothing to pick from a list of confirmed-TEU values.
-    { key: "confirmed", header: "Confirmed", width: 110, sortOptions: SPACE_SORT_OPTIONS,
+    { key: "confirmed", header: "Confirmed", width: 100, sortOptions: SPACE_SORT_OPTIONS,
       render: r => {
         const spark = sparkPerAlloc[r.id] || [];
         return (
@@ -349,7 +352,7 @@ const SpaceConfigurationsPage = ({
         );
       } },
     // Space holds (TKT-K1RODK): shipments holding space without a booking request, and when the next hold ends.
-    { key: "holds", header: "Holds", width: 104,
+    { key: "holds", header: "Holds", width: 96,
       render: r => {
         const h = r.holds;
         if (!h.held && !h.released && !h.flagged) return <span style={{ fontFamily: T.mono, fontSize: 11, color: T.textFaint }}>—</span>;
@@ -363,7 +366,7 @@ const SpaceConfigurationsPage = ({
           </div>
         );
       } },
-    { key: "status", header: "Status", width: 90, filter: true,
+    { key: "status", header: "Status", width: 82, filter: true,
       render: r => (
         <span style={{ fontFamily: T.body, fontSize: 11, fontWeight: r.status.endsWith("Limit") ? 700 : 600, color: STATUS_COLOR[r.status] }}>
           ● {r.status}

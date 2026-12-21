@@ -11,7 +11,7 @@ module.exports = function customersRoutes(app, ctx) {
           getFxRates, fxCache, getSettings, callCustomerService, getCustomerRow,
           validCoord, roundCents, toUsd, resolveCustomerGroup,
           computeArExposure, matchesScopeItem, userOwnsLaneForShipment, userOwnsLaneForCustomer,
-          OVERRIDE_GRACE_MS, logEntityEvent,
+          OVERRIDE_GRACE_MS, logEntityEvent, ADDITIONAL_PARTY_ROLES = [],
           UPLOADS_DIR, fs, path } = ctx;
 
   // 'local' (default) = every route below runs against this monolith's own tables, exactly as
@@ -78,6 +78,13 @@ module.exports = function customersRoutes(app, ctx) {
     UNION SELECT notify_id, 'Notify Party' FROM shipments WHERE notify_id != ''
     UNION SELECT customer_id, role FROM shipment_parties
   `;
+  // A customer's derived roles in one fixed order (TKT-57BVA1, 2026-12-21). The UNION above has no order, so the same
+  // customer came back Shipper, Principal in one call and Principal, Shipper in the next, and the Customers list redrew its
+  // role pills in a new order. The order is the role vocabulary's (src/tokens.js ALL_CUSTOMER_ROLES: the four shipment roles,
+  // then ADDITIONAL_PARTY_ROLES); a role outside it goes last, A–Z.
+  const ROLE_ORDER = ["Shipper", "Consignee", "Notify Party", "Principal", ...ADDITIONAL_PARTY_ROLES];
+  const roleRank = r => { const i = ROLE_ORDER.indexOf(r); return i < 0 ? ROLE_ORDER.length : i; };
+  const inRoleOrder = roles => [...(roles || [])].sort((a, b) => roleRank(a) - roleRank(b) || a.localeCompare(b));
 
   // ─── Customers ────────────────────────────────────────────────────────────
 
@@ -120,7 +127,7 @@ module.exports = function customersRoutes(app, ctx) {
           );
           for (const r of roleRows) (rolesByCustomer[r.customer_id] ??= []).push(r.role);
         }
-        return ok(res, { ...data, results: data.results.map(r => ({ ...r, roles: rolesByCustomer[r.id] || [] })) });
+        return ok(res, { ...data, results: data.results.map(r => ({ ...r, roles: inRoleOrder(rolesByCustomer[r.id]) })) });
       } catch (e) { return err(res, e.message, e.status || 502); }
     }
 
@@ -153,7 +160,7 @@ module.exports = function customersRoutes(app, ctx) {
       for (const r of roleRows) (rolesByCustomer[r.customer_id] ??= []).push(r.role);
     }
     ok(res, {
-      results: rows.map(r => ({ ...mapCustomer(r), roles: rolesByCustomer[r.id] || [] })),
+      results: rows.map(r => ({ ...mapCustomer(r), roles: inRoleOrder(rolesByCustomer[r.id]) })),
       total: Number(total), limit: lim, offset: off,
     });
   });
@@ -197,7 +204,7 @@ module.exports = function customersRoutes(app, ctx) {
     for (const r of await query(`SELECT customer_id, role FROM (${CUSTOMER_ROLE_USAGE_SQL}) x`)) {
       (rolesByCustomer[r.customer_id] ??= []).push(r.role);
     }
-    return rows.map(c => ({ ...c, roles: rolesByCustomer[c.id] || [] }));
+    return rows.map(c => ({ ...c, roles: inRoleOrder(rolesByCustomer[c.id]) }));
   }
 
   // `role` is a scope, not a column: the segmented "Trading Customers / Service Providers" control sends
@@ -803,7 +810,7 @@ module.exports = function customersRoutes(app, ctx) {
 
   app.get("/api/customers/:id/roles", auth(), async (req, res) => {
     const rows = await query(`SELECT DISTINCT role FROM (${CUSTOMER_ROLE_USAGE_SQL}) x WHERE customer_id=$1`, [req.params.id]);
-    ok(res, rows.map(r => r.role));
+    ok(res, inRoleOrder(rows.map(r => r.role)));
   });
 
   // ─── Customer Screening ───────────────────────────────────────────────────

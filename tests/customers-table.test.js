@@ -127,6 +127,8 @@ const qs = params => {
     assert("roles are derived from the shipment, in either slot (A: Shipper + Principal)", rowA.roles.includes("Shipper") && rowA.roles.includes("Principal") && !rowA.roles.includes("Consignee"), JSON.stringify(rowA.roles));
     const rowB = r.body.results.find(c => c.id === B.id), rowC = r.body.results.find(c => c.id === C.id);
     assert("B is Consignee + Bank; C, never used, has no roles", rowB.roles.includes("Consignee") && rowB.roles.includes("Bank") && rowC.roles.length === 0, `${JSON.stringify(rowB.roles)} / ${JSON.stringify(rowC.roles)}`);
+    // TKT-57BVA1 (2026-12-21): the roles come in the vocabulary's order (shipment roles, then the additional party roles), not the UNION's.
+    assert("roles come in one fixed order (A: Shipper, Principal; B: Consignee, Bank)", JSON.stringify(rowA.roles) === JSON.stringify(["Shipper", "Principal"]) && JSON.stringify(rowB.roles) === JSON.stringify(["Consignee", "Bank"]), `${JSON.stringify(rowA.roles)} / ${JSON.stringify(rowB.roles)}`);
 
     console.log("\nColumn filters: repeated params, AND across columns");
     r = await table({ company: `${tag} Alpha Freight` });
@@ -219,7 +221,9 @@ const qs = params => {
     const legacyCity = await request("GET", `/api/customers?${qs({ search: tag, city: "rot" })}`, null, token);
     assert("its city param is still a PARTIAL match (the table's Location filter is exact)", legacyCity.body.total === 1 && legacyCity.body.results[0].id === A.id, `total=${legacyCity.body.total}`);
     const legacyRoles = await request("GET", `/api/customers?${qs({ search: tag, limit: 50 })}`, null, token);
-    assert("its rows carry derived roles too", legacyRoles.body.results.find(c => c.id === A.id)?.roles.includes("Shipper"));
+    assert("its rows carry derived roles too, in the same order", JSON.stringify(legacyRoles.body.results.find(c => c.id === A.id)?.roles) === JSON.stringify(["Shipper", "Principal"]), JSON.stringify(legacyRoles.body.results.find(c => c.id === A.id)?.roles));
+    const oneRoles = await request("GET", `/api/customers/${A.id}/roles`, null, token);
+    assert("GET /api/customers/:id/roles gives them in the same order", JSON.stringify(oneRoles.body) === JSON.stringify(["Shipper", "Principal"]), JSON.stringify(oneRoles.body));
     const one = await request("GET", `/api/customers/${A.id}`, null, token);
     assert("GET /api/customers/:id still resolves a real id", one.status === 200 && one.body.id === A.id);
 

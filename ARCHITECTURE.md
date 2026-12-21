@@ -245,9 +245,9 @@ own data rather than owning any of its own.
 | Database | SQLite (`node:sqlite`) | built-in | `DatabaseSync` — sync API, no ORM; `PRAGMA foreign_keys=ON` |
 | Real-time | `ws` | 8.21 | WebSocket server on shared HTTP; per-shipment subscription model (§8.7) |
 | PDF generation | Puppeteer (`puppeteer-core`) | — | Isolated in the `pdf-render` microservice, not the monolith |
-| Backend testing | Node's built-in test runner (`node:assert`-style scripts) | — | 36 files, `npm test` |
-| Frontend testing | Vitest + Testing Library | — | `npm run test:frontend`, 2 files |
-| CI | GitHub Actions | — | `.github/workflows/ci.yml` — frontend tests, backend tests + build, all in parallel jobs |
+| Backend testing | Plain Node scripts (`fetch` against the running monolith, their own assert) | — | 175 files in `tests/` (167 in `npm test`, 8 in the per-service `test:*` scripts) and 11 in `services/*/tests/` (2026-12-21) |
+| Frontend testing | Vitest + Testing Library | — | `npm run test:frontend`, 88 files (2026-12-21) |
+| CI | GitHub Actions | — | `.github/workflows/ci.yml` — three parallel jobs: frontend tests (Vitest); backend (the monolith and all seven services started, `npm test`, then every service's suite and its monolith-side toggle — all seven since 2026-12-21, TKT-F13Z84 — then the build); Cypress |
 | Containerization | Docker + Docker Compose | — | `Dockerfile` per process (monolith + 7 services), `docker-compose.yml` wires them together |
 | Dev tooling | `concurrently` | 8.2 | Runs monolith + Vite + all 7 microservices in parallel (`npm run dev`) |
 
@@ -1289,7 +1289,10 @@ the local `customers` table directly, which would wrongly 404 an upload for a cu
 write, the DB row, and download are all untouched. **`customer_roles` is excluded from the toggle
 entirely** — confirmed dead (zero readers, zero writers anywhere in the codebase; role membership
 is fully derived live via `CUSTOMER_ROLE_USAGE_SQL`, a UNION over `shipments`/`shipment_parties`,
-which stay permanently monolith-owned either way and need no toggle branch at all).
+which stay permanently monolith-owned either way and need no toggle branch at all). The UNION has no order, so every
+reader sorts a customer's roles in the vocabulary's order (`inRoleOrder` in routes/customers.js: Shipper, Consignee, Notify
+Party, Principal, then the additional party roles; TKT-57BVA1, 2026-12-21; before it the Customers list redrew its role pills
+in a new order from one load to the next).
 
 **`PRAGMA foreign_keys=ON`** — `customers.parent_customer_id`'s `ON DELETE SET NULL` is a real,
 enforced FK in the monolith (`server.js` sets this pragma globally; `node:sqlite`'s own
@@ -3608,7 +3611,9 @@ find an alternative. Everything happens in the shipment; there is no separate Es
   - **Fallback.** The handler can switch to the general contract search (Central first). A lane
     with no steering gets the search only.
   - **Sailings.** `ctx.carrierSailings` (routes/system.js; `GET /api/schedules/search?onlyCarrier=1`)
-    gives one carrier's own catalog sailings, else its schedules integration, else demo sailings.
+    gives one carrier's catalog sailings and its schedules integration's (else the demo sailings), the same voyage once.
+    Until 2026-12-21 the catalog alone answered when it had any, so a lane where the shipment's own sailing was saved offered
+    only that one (TKT-YX752L; found by the split's test, C1).
 - **Carrier answers (Story 6).**
   - **Accepted with changes.** When a carrier confirms (or confirms an amendment),
     `applyCarrierState` reads the confirmed booking with a DCSA GET (a poll already has it).
@@ -6247,9 +6252,9 @@ take everything confirms fewer, §8.61's L4), and a B/L names one vessel and voy
   POST …/schedules, so it opens the booking like a sailing picked on Contracts & Schedules), or none yet (the sea legs keep
   their ports, lose vessel and dates; the pick-up and delivery legs lose their dates). Never: documents, the booking,
   Shipping Instructions, VGM, customs filings, messages, tickets, cost lines.
-- **The next sailing** comes from `ctx.carrierSailings({ …, all: true })`: the catalog's sailings and the carrier's (or
-  the demo ones), the same voyage once. Without `all` (the escalation alternatives) the catalog alone answers when it has
-  any; the catalog holds the shipment's own sailing, which alone hid the carrier's later ones (found by the test).
+- **The next sailing** comes from `ctx.carrierSailings`: the catalog's sailings and the carrier's (or the demo ones), the
+  same voyage once. The catalog holds the shipment's own sailing, which alone hid the carrier's later ones (found by the test);
+  the split asked for both with `all: true` until 2026-12-21, when every caller got both (TKT-YX752L).
 - **Money** (3 A): the part imports the contract's lines as a new shipment does; the original takes its contract charges
   whose amount changed ("changed" in the import reconciliation, so a hand-edited or posted line is never touched). Lines
   not from the contract stay on the original; the dialog lists them so they are moved by hand.

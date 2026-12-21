@@ -153,7 +153,7 @@ const list = b => (Array.isArray(b) ? b : (b?.results ?? []));
 
     console.log("\nThe next sailing");
     const opts2 = (await request("GET", `/api/shipments/${A}/split`, null, token)).body;
-    // The catalog holds the original's own sailing; the carrier's (here the demo) later ones are searched too (carrierSailings all).
+    // The catalog holds the original's own sailing; the carrier's (here the demo) later ones are searched too (carrierSailings merges both, TKT-YX752L).
     assert("the carrier's next sailing is offered, past the original's own", !!opts2.sailings.next && opts2.sailings.next.etd > inDays(14), JSON.stringify(opts2.sailings));
     if (opts2.sailings.next) {
       const r3 = await split({ containerIds: [ctr[2].id], sailing: "next" });

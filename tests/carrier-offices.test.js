@@ -334,6 +334,44 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       currency: "USD", issuingOfficeId: usa.body.id, lines: [{ serviceCode: "DTHC", description: "Destination THC USNYC", amount: 340, currency: "USD" }] }, token);
     assert("an issuer picked on the form is kept", inv2.status === 201 && inv2.body.issuingOfficeId === usa.body.id, JSON.stringify(inv2.body).slice(0, 200));
 
+    // ─── The carrier offices audit (TKT-IFZANU): F5 and F3, untested until the QA pass of 2026-12-20 ───
+    console.log("\nAudit F5: \"Not recorded\" as the issuer");
+    const invNull = await request("POST", "/api/carrier-invoices", { shipmentId: S, carrierCode: CARRIER, invoiceNumber: `HLE${rand}0415`, invoiceDate: "2026-12-21",
+      currency: "USD", issuingOfficeId: null, lines: [{ serviceCode: "OTHC", description: "Origin THC ESBCN", amount: 95, currency: "USD" }] }, token);
+    assert("F5: an issuer sent as null (Not recorded) stays empty, not replaced by the billing office", invNull.status === 201 && !invNull.body.issuingOfficeId,
+      JSON.stringify(invNull.body).slice(0, 200));
+
+    console.log("\nAudit F3: History only when the office changed");
+    const officeEvents = async id => {
+      const h = (await request("GET", `/api/shipments/${id}/events?limit=500`, null, token)).body;
+      return (Array.isArray(h) ? h : h?.results || []).filter(e => /^CARRIER_OFFICE_/.test(e.eventType));
+    };
+    r = await request("PUT", `/api/shipments/${S}/carrier-offices/booking`, { officeId: madrid.body.id }, token);
+    assert("(setup) Madrid, the coverage's own booking office, picked by hand", r.body?.roles?.booking?.source === "manual", JSON.stringify(r.body?.roles?.booking));
+    const n3 = (await officeEvents(S)).length;
+    r = await request("PUT", `/api/shipments/${S}/carrier-offices/booking`, { fromCoverage: true }, token);
+    const ev3 = await officeEvents(S);
+    assert("F3: From coverage gives Madrid again: no \"Madrid → Madrid\" line in History", r.body?.roles?.booking?.office?.id === madrid.body.id
+      && r.body.roles.booking.source === "auto" && ev3.length === n3, JSON.stringify(ev3.slice(n3)));
+    // A role left empty that a new port of loading can't fill either: no "null → null" line. Its own shipment, out of FIHEL where
+    // the carrier has no export office (not NLRTM: the linked ports above reach Madrid from it through ESVLC).
+    const x = await request("POST", "/api/shipments", { pol: "FIHEL", pod: "USNYC", carrierCode: CARRIER, status: "Active", contractType: "Customer Own",
+      contractRef: `CERAMICAS-OWN-${rand}`, incoterm: "FOB", freightTerms: "Prepaid", etd: "2026-12-28", eta: "2027-01-08", commodityCode: "9999",
+      shipperId: shipper.id, shipperName: shipper.companyName, consigneeId: consignee.id, consigneeName: consignee.companyName,
+      principalId: shipper.id, principalName: shipper.companyName, emoOfficeId: exportOffice.id, imoOfficeId }, token);
+    const X = x.body?.id;
+    if (X) cleanup.shipments.push(X);
+    const viewOf = async id => (await request("GET", `/api/shipments/${id}/carrier-offices`, null, token)).body;
+    assert("(setup) a shipment out of FIHEL: no booking office (no export coverage there)", !!X && !(await viewOf(X))?.roles?.booking?.office, JSON.stringify(x.body).slice(0, 200));
+    r = await request("PUT", `/api/shipments/${X}/carrier-offices/booking`, { officeId: null }, token);
+    assert("(setup) its booking office left empty on purpose", r.status === 200 && !r.body?.roles?.booking?.office, JSON.stringify(r.body?.roles?.booking));
+    r = await request("PUT", `/api/shipments/${X}`, { pol: "FIKTK" }, token);
+    assert("(setup) its port of loading moves to FIKTK (no export office there either), the booking office still empty",
+      r.status === 200 && !(await viewOf(X))?.roles?.booking?.office, JSON.stringify(r.body).slice(0, 200));
+    const evX = await officeEvents(X);
+    assert("F3: the emptied role picked again and still empty: no \"null → null\" line in History",
+      !evX.some(e => e.eventType === "CARRIER_OFFICE_CLEARED" && !e.oldValue), JSON.stringify(evX.map(e => [e.eventType, e.field, e.oldValue, e.newValue])));
+
     // ─── Retired: Line Agents ─────────────────────────────────────────────────
     console.log("\nThe Line Agents are gone");
     assert("GET /api/carrier-agents → 404", (await request("GET", "/api/carrier-agents", null, token)).status === 404);

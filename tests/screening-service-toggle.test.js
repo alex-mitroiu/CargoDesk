@@ -92,16 +92,26 @@ async function setSource(token, value) {
     // customer-compliance-screening.test.js's own precedent of reusing real synced data rather
     // than importing new sanctions data, which would destructively replace the live dataset.
     // Raw snake_case rows, no mapper — matches the route's exact (unchanged) response shape.
-    const knownHitName = (await request("GET", "/api/sanctions/entries?limit=1", null, token)).body.results[0]?.entity_name;
-    assert("a real sanctions entry exists to test against", !!knownHitName, "sync OFAC/CSL at least once before running this test");
+    let knownHitName = (await request("GET", "/api/sanctions/entries?limit=1", null, token)).body.results[0]?.entity_name;
+    // An empty list (CI's database, a new install: TKT-F13Z84, 2026-12-21) gets the test's own entry instead. A local CSV
+    // import replaces the whole OFAC-SDN list, so it is made ONLY when there is no list at all: a real one is never touched.
+    // The import reloads the index after boot just as a sync does, with no download; the first real OFAC sync replaces it.
+    let ownEntry = false;
+    if (!knownHitName) {
+      const fixtureName = `CargoDesk Test Fixture Sanctioned Party ${stamp}`;
+      const own = await request("POST", "/api/sanctions/import-csv", { csv: `${stamp},"${fixtureName}",Individual,TEST-FIXTURE` }, token);
+      assert("an empty list gets the test's own entry (local import, nothing replaced)", own.status === 200 && own.body.entries === 1, JSON.stringify(own.body));
+      if (own.status === 200) { knownHitName = fixtureName; ownEntry = true; }
+    }
+    assert("a sanctions entry exists to test against", !!knownHitName, "neither a synced list nor the test's own entry");
     if (knownHitName) {
       const createCust = await request("POST", "/api/customers", { companyName: `Regression Test Co ${stamp}` }, token);
       scratchCustomerId = createCust.body.id;
-      // Sync now (harmless — OFAC-SDN sync is idempotent against the same live list) to force a
+      // With a real list, sync now (harmless — OFAC-SDN sync is idempotent against the same live list) to force a
       // loadSanctionsIndex() reload AFTER routes/customers.js's screenCustomer already captured
       // its own sanctionsMap reference at server boot. Before the fix, this reload would silently
-      // never reach screenCustomer's captured reference.
-      await request("POST", "/api/sanctions/sync", {}, token);
+      // never reach screenCustomer's captured reference. The test's own entry was loaded by such a reload already.
+      if (!ownEntry) await request("POST", "/api/sanctions/sync", {}, token);
       const rename = await request("PUT", `/api/customers/${scratchCustomerId}`, { companyName: knownHitName }, token);
       assert("customer renamed to match a known sanctioned entity", rename.status === 200, JSON.stringify(rename.body));
       const screening = await request("GET", `/api/customers/${scratchCustomerId}`, null, token);

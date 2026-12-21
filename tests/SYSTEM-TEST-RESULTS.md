@@ -1369,6 +1369,69 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-21: the board's bugs fixed, and CI made to run every suite (uncommitted)
+
+The user: "let's fix all bugs first then do the CI run".
+
+| Ticket | Fix | Test |
+|---|---|---|
+| TKT-YX752L (bug) | One carrier's sailings (`ctx.carrierSailings`: an escalation's Book as instructed, the no-answer switch, a split part, the demo spot desk) are the stored ones AND the carrier's, the same voyage once; the stored ones alone used to answer when there were any, so the shipment's own saved sailing hid the carrier's others | `booking-escalations` +4: a saved sailing on the lane and the carrier's beside it. With the old shortcut put back (on the replica only) the check fails, offering only the stored sailing |
+| TKT-57BVA1 (bug) | A customer's derived roles come in one order (Shipper, Consignee, Notify Party, Principal, then the party roles) in all four places they are built | `customers-table` (+2: the table, the older list, GET …/roles) and `customer-service-toggle` (remote) check the exact order |
+| TKT-4PWPNA (bug) | Space Configurations' columns trimmed from 1,242 px to 1,152 px | In Edge on the replica: at 1500 px, and 1500 px less a scrollbar, no sideways scroll, the Actions column visible, every header on one line, contract numbers unbroken, light and dark |
+| TKT-6ZIWPB (task) | CLAUDE.md no longer calls server.js's routes dead code: two are left, both live (the dev shutdown, the page fallback) | — |
+| TKT-F13Z84 (CI) | CI starts all seven services and runs every service's suite and toggle; the three files no script ran joined `npm test` (`sso-enforce-exclusive` last); `screening-service-toggle` brings its own sanctions entry to an empty list (never over a real one); the backend job's limit 15 → 25 min (measured) | Below |
+
+Found by the first full run (185/186): with the screening test's own entry on the list, `customer-service-toggle` ran its screening
+section for the first time on an empty database and looked for a real OFAC name that wasn't there. It and
+`customer-compliance-screening` now take the real entry when the list has it, else the list's first entry. In CI's order on a reset
+database: the compliance test skips (no list), the screening toggle 15/15 (its own entry), the customer toggle 54/54 (its
+screening section now runs on CI), the compliance test again 26/26.
+
+On the CI replica's emptied databases (Node 22, TZ=UTC, no seed step), as the new CI job runs:
+
+| Check | Result |
+|---|---|
+| The monolith and all seven services started once; `npm test` (167 files), then every service suite and toggle (19), in CI's order | **186/186 files in 709 s** (the first run 722 s, 185/186, above) |
+| Vitest | **872/872 in 88 files** |
+| Cypress, all 50 specs in Edge (three runs) | **352/352** |
+| Production build | OK |
+
+Also found: one run's data setup lost a request to "other side closed" (Node's fetch reusing a closed connection); it did not
+come back in three more runs, and no server error was logged.
+
+### 2026-12-20: the full system test after v0.91.24, with the QA pass's missing tests written (uncommitted)
+
+The QA pass over Ready for Testing and In Testing (2026-12-20) left six tickets partial for want of a test: the carrier
+offices audit's F2–F5 and F7 (TKT-IFZANU) and the first-start audit's R3 (TKT-QXISZ8). The tests now written:
+
+| Ticket | Test |
+|---|---|
+| F2 TKT-R6GRMW, the office named after the Line Agent party when its customer can't be read | `tests/audit-fixes-coverage.test.js` (new, unit level, no server; in the chain after `release-audit-0924`) |
+| F3 TKT-AX74CD, History only on a change ("X → X", "null → null") | `tests/carrier-offices.test.js`: a hand-picked office kept by the coverage pass with no new event; an office left empty by hand stays empty after a port change, with no "null → null" line. A copy with the old unguarded line fails both |
+| F4 TKT-MNEV5C, an office since set inactive kept in the tile | `SchedulesParts.test.jsx`: listed, selected and marked "(inactive)", so Save keeps it |
+| F5 TKT-FEYDOZ, "Not recorded" picked as the issuer kept | `tests/carrier-offices.test.js`: a carrier invoice saved with `issuingOfficeId: null` stays empty |
+| F7 TKT-FZCDNN, a carrier office's screening hit shown | `ComplianceCarrierOffices.test.jsx` (new, 3: the phase lists the offices, a hit marks its row and the phase header, none without offices) and `audit-fixes-coverage` (the names screened per role) |
+| R3 TKT-39M0YA, a History line that fails doesn't fail the import | `audit-fixes-coverage`: the SMDG first-start import with the History write failing is counted as done, no retry, the warning logged |
+
+The flaky test: `tests/mdm-service-toggle.test.js` named its scratch ports `TG` + the last five digits of the time, and a UN/LOCODE
+has no 0 or 1, so a time with either digit was refused. The codes are now letters worked out from the time.
+
+On the CI replica's emptied databases (Node 22, TZ=UTC, no seed step):
+
+| Check | Result |
+|---|---|
+| The `npm test` chain, each file read on its own | **164/164 files** (55 + 55 + 54, a server start each) |
+| CI's service suites (distribution, document distribution, contract service and its toggle) | **8/8 files** |
+| The other services (MDM, Screening, Kanban, Customers; CI doesn't run them) | **14/14 files**. `mdm-service-toggle` 22/22 four times in one run. `screening-service-toggle` 14/14 once the replica had synced the OFAC list (it needs one real entry; on an empty database it fails that precondition). `customer-service-toggle` 47/47 twice, after its stale check was fixed (below) |
+| The three files no script runs (`office-side-permissions`, `sso-enforce-exclusive`, `ai-assistant`) | **3/3 files** (52, 12, 82) |
+| Vitest | **872/872 in 88 files** |
+| Cypress, all 50 specs in Edge (three runs) | **352/352** |
+| Production build | OK |
+
+Found by the run: `tests/customer-service-toggle.test.js` expected a CIF shipment's shipper to hold the Shipper role alone. Since
+v0.91.14 the principal follows the Incoterm (§8.51), so that customer is the principal too; the roles also come back in no fixed
+order. The check now expects both, in any order. CI never runs this file, which is why it went unnoticed.
+
 ### 2026-12-11: CI #147 after the v0.91.22 push: the backend job red, a test race
 
 Frontend tests and Cypress were green. The backend job stopped at chain file #60, `tests/booking-notices.test.js` (51 passed, 5

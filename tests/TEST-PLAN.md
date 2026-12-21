@@ -9,17 +9,17 @@ plan, kept for history: it describes node:sqlite and 3 suites, long since replac
 
 ---
 
-## 0. The test suite today (2026-11-21)
+## 0. The test suite today (2026-12-20)
 
 Three layers, all automated. Every feature ships with tests in each layer it touches; the new
 behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the test files named there.
 
 | Layer | Where | How many | Run with |
 |---|---|---|---|
-| Backend API tests | `tests/*.test.js` (plain Node, `fetch` against the running monolith) | 143 files; 132 in the `npm test` chain, the rest in the per-service `test:*` scripts. A full pass runs 140: the chain plus the distribution and contract-service suites | `npm test`, or one file: `node tests/<name>.test.js` |
-| Microservice tests | `services/*/tests/*.test.js` | per service | `npm run test:contract-service`, `test:mdm-service`, `test:kanban-service`, `test:customer-service`, `test:screening-service`, `test:distribution-service` |
-| Frontend unit tests | `src/**/*.test.js(x)` (Vitest + Testing Library) | 58 files, 610 tests | `npm run test:frontend` |
-| Browser tests | `cypress/e2e/*.cy.js` | 44 specs, 325 tests (1 pending by design) | `npx cypress run` (from this VS Code shell: `env -u ELECTRON_RUN_AS_NODE npx cypress run`), one run over every spec, as CI (step 4) |
+| Backend API tests | `tests/*.test.js` (plain Node, `fetch` against the running monolith) | 175 files: 167 in the `npm test` chain (`sso-enforce-exclusive` last: it switches SSO-only sign-in on and off), 8 in the per-service `test:*` scripts. CI starts the monolith and all seven services and runs the chain, then every service's suite and its monolith-side toggle (since 2026-12-21, TKT-F13Z84). `screening-service-toggle` uses a synced sanctions entry when there is one, and on an empty list imports its own | `npm test`, or one file: `node tests/<name>.test.js` |
+| Microservice tests | `services/*/tests/*.test.js` | 11 files (all run on CI) | `npm run test:contract-service`, `test:mdm-service`, `test:kanban-service`, `test:customer-service`, `test:screening-service`, `test:distribution-service` |
+| Frontend unit tests | `src/**/*.test.js(x)` (Vitest + Testing Library) | 88 files, 872 tests | `npm run test:frontend` |
+| Browser tests | `cypress/e2e/*.cy.js` | 50 specs, 352 tests | `npx cypress run` (from this VS Code shell: `env -u ELECTRON_RUN_AS_NODE npx cypress run`), one run over every spec, as CI (step 4) |
 
 **How to run a full pass**
 1. Start the stack (`npm run dev`), or restart only the monolith. Stop it with
@@ -82,6 +82,20 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
 **2026-12-09/11, K1, the Charge Codes list (unreleased, no full run yet):** on the CI replica 63 of 64 files of the K1 set: `charge-codes` 58/58 (new: lines named before the list imported from a QA export, every block, one correction at a time, the GL hold, the carriers' codes; the check split per page, buy lines on Cost Entry and sell lines on Invoice Entry), and unchanged after the alias renames in their own data: billing-performance 82, carrier-booking 170, carrier-booking-fixes 83, charge-default-setups 33, cost-lines-lifecycle 39, customer-statements 73, freight-audit-payment 27, gl-export 33, invoice-reversal 20, office-side-permissions 52, office-split 48, quoting-rfq 66, rate-reconciliation 53, receivables-gross 29, shipment-copy 61, shipment-transfer 41, validation-check 13, vat-handling 43 and the rest of the list. The one failure, `customer-service-toggle`, needs the Customer Service on 3008, which the replica runner doesn't start ("Customer Service is unreachable"), as before K1. Vitest: all 81 files, 783 tests (new: `CostLineForm` 8, `MdmChargeCodeListPage` 5, `chargeCodes.parity` 4). Edge pass on the replica, no page errors or 404s: Cost Entry in Next flags THC and DOC (suggestion picked, no Post), Correct makes THC Origin THC; the picker refuses OFR with "Use Ocean Freight"; Invoice Entry flags OFR (on an FR01) and an unknown name; Charge Codes' Names to correct opens a row in place and its link lands on the shipment's Invoice Entry. Found on the way: the replica's `node_modules` junction had vanished (the first run stopped at "Cannot find module 'express'"); recreated.
 **2026-12-08, splitting a shipment, C1 phase 1 (unreleased, no full run yet):** on the CI replica, `shipment-split` 37/37 (new; it found that the carrier sailing search answered from the catalog alone, which held the shipment's own sailing: `carrierSailings` all), and the files its changes touch: `schedules` 53/53 (the sailing save moved into `ctx.saveSailingFor`), `booking-escalations` 40/40, `booking-escalation-book` 23/23 (`replaceSeaLegs` exported), `lane-steering` 27/27, `where-to-book` 23/23, `shipment-transfer` 41/41 (the split columns cleared on import), `shipment-crud` 35/35, `validation-shipment` 32/32, `contract-removed` 21/21; Vitest `SplitShipmentModal` 4/4 (new), `bookingBanner` 10/10, `CarrierConnectionScreens` 9/9, `SchedulesParts` 31/31; Edge pass on the replica (TC-138).
 **2026-12-06, validation phase 2b and the 0.91.12 audit's R6/R7 (unreleased, no full run yet):** on the CI replica (empty database), every file the change touches: `contract-removed` 21/21 (new), `quoting-rfq` 66/66, `office-resolution` 38/38, `incoterm-principal` 20/20, `opportunities` 69/69, `spot-offers` 53/53, `spot-offers-carrier` 41/41, `booking-escalation-book` 23/23 (it found the re-instruction bug, fixed), `booking-escalations` 40/40, `booking-escalation-roles` 18/18, `booking-carrier-answers` 23/23, `lane-steering` 27/27, `validation-shipment` 32/32, `validation-check` 13/13, `pending-revalidation` 19/19, `schedules` 53/53, `test-tools-scope` 8/8 (new, R6); Vitest `ConvertQuoteModal` 5/5 (new), `SchedulesParts` 31/31; Edge pass on the replica, dark and light (TC-136, TC-137).
+**2026-12-21, the board's bugs and CI running every suite (uncommitted):** TKT-YX752L (one carrier's sailings: stored and the
+carrier's, `booking-escalations` +4, proven by putting the old shortcut back on the replica), TKT-57BVA1 (customer roles in one
+order, `customers-table` +2), TKT-4PWPNA (Space Configurations fits 1500 px, measured in Edge), TKT-6ZIWPB (CLAUDE.md), and
+TKT-F13Z84: CI starts all seven services and runs every service's suite and toggle; `npm test` gained the three unscripted files
+(167); the screening toggle imports its own entry into an empty list, and the customer toggle and compliance test take whatever
+entry the list has. On the CI replica in CI's order, one start: 186/186 files in 709 s; Vitest 872/872; Cypress 352/352 in Edge;
+build OK. Details: SYSTEM-TEST-RESULTS.md.
+**2026-12-20, the full system test after v0.91.24 (uncommitted):** the QA pass's six partial tickets got their tests:
+`audit-fixes-coverage` 12/12 (new, unit level, in the chain: F2, F7's names, R3), `carrier-offices` 69/69 (F3, F5), Vitest
+`ComplianceCarrierOffices` 3/3 (new, F7) and `SchedulesParts` 34/34 (F4). The flaky `mdm-service-toggle` now names its ports with
+letters (a UN/LOCODE has no 0 or 1): 22/22 four times in one run. On the CI replica: the chain 164/164, CI's service suites 8/8, the
+other services 14/14, the three unscripted files 3/3, Vitest 872/872 in 88 files, all 50 Cypress specs 352/352 in Edge, build OK.
+`customer-service-toggle` had a stale check (the principal follows the Incoterm since v0.91.14), now fixed.
+Details: SYSTEM-TEST-RESULTS.md.
 **2026-12-19, dependants, validation phase 5 (TKT-YQA22N, epic TKT-H2C02L; unreleased), with phase 3 above:** `validation-dependants`
 23/23 (new, in the chain after `validation-check`; its two export offices end inactive so the shared office helper never hands them on).
 **The whole backend chain on the CI replica** (Node 22, TZ=UTC): 162/162 files, run as 88 + 37 + 37 (the first run, one server start,

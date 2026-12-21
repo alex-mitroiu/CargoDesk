@@ -110,8 +110,12 @@ async function setSource(token, value) {
     assert("the local-only carrier is invisible while on remote", getLocalFromRemote.status === 404, JSON.stringify(getLocalFromRemote.body));
 
     console.log("\nrebuildPortLanesMap picks up remote MDM data (transit-suggestion resolves through it)");
-    const port1 = `TG${stamp % 100000}`.slice(0, 5).toUpperCase().padEnd(5, "A");
-    const port2 = `TH${stamp % 100000}`.slice(0, 5).toUpperCase().padEnd(5, "A");
+    // Letters only after the country part: a UN/LOCODE takes A–Z and 2–9 there, so the digits of the clock used here before
+    // failed whenever a 0 or 1 came up (about half the runs: "The office's location must be a UN/LOCODE", the QA pass of
+    // 2026-12-20). Two different codes from the same stamp.
+    const letters3 = n => Array.from({ length: 3 }, (_, i) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(n / 26 ** i) % 26]).join("");
+    const port1 = `TG${letters3(Math.floor(stamp / 1000))}`;
+    const port2 = `TH${letters3(Math.floor(stamp / 1000) + 7)}`;
     // ISO 3166 user-assigned "XT", never a real country. This was "TG" — Togo, a real seeded country
     // (2 ports, lane WAF) — which the cleanup below deletes (TKT-SQVGJ2 audit, 2026-10-09).
     const iso2 = "XT";

@@ -460,15 +460,13 @@ module.exports = function systemRoutes(app, ctx) {
     }));
   };
 
-  // One carrier's sailings: its own catalog sailings, else its schedules integration, else the demo
-  // sailings (when they're on). What booking-escalation alternatives and the no-answer switch offer
-  // (Epic TKT-ASIYFL) — the plain search below returns every carrier's catalog sailings first.
-  // all: the catalog's sailings AND the carrier's (or the demo ones), the same voyage once. A split part's "next sailing"
-  // (C1, lib/shipment-split.js) asks for all: the catalog holds the shipment's own sailing, which alone would hide the
-  // carrier's later ones.
-  async function carrierSailings({ pol, pod, carrierCode, weeks = 4, all = false }) {
+  // One carrier's sailings: its catalog sailings AND its schedules integration's (else the demo sailings, when they're on),
+  // the same voyage once. What booking-escalation alternatives, the no-answer switch (Epic TKT-ASIYFL), a split part's next
+  // sailing (C1) and the demo spot desk offer. Never the catalog alone: it often holds just the shipment's own sailing, which
+  // hid the carrier's others (TKT-YX752L, 2026-12-21; the split had asked for both since C1). The plain search below is
+  // different on purpose: every carrier's catalog sailings first, the carrier's or the demo ones only when it has none.
+  async function carrierSailings({ pol, pod, carrierCode, weeks = 4 }) {
     const catalog = (await catalogSailings(pol, pod, weeks)).filter(s => s.carrier === carrierCode);
-    if (catalog.length && !all) return catalog.map(withMainVessel);
     let more = [];
     const integ = await carrierIntegrationFor(carrierCode, "schedules");
     if (integ) {
