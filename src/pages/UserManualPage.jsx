@@ -957,7 +957,9 @@ const UserManualPage = () => {
           <P>Every charge takes its name from one list, <Tag>Master Data → Finance → Charge Codes</Tag>, which admins
             and trade managers keep. In <Tag>＋ Add cost line</Tag>, type a name or a code (Ocean Freight or OF) and pick it.
             A carrier's own code for a charge, such as OFR, finds the right name too, but typed and left as it is, it is
-            refused with the name to use one click away.</P>
+            refused with the name to use one click away. A charge switched off on the list (its <strong>Active</strong>{" "}
+            switch) isn't offered for a new line; the lines that have it keep it. <em>Other</em> is always on: a carrier's
+            charge the list doesn't know lands there.</P>
           <P>A line named before the list existed, or with a name taken off it since, is marked <Tag>Not on the list</Tag>,
             with the list's suggestion already picked under it. Press <Tag>Correct</Tag> to give it that name, or pick another.
             Until then the line can't be posted, invoiced, adjusted, put on a statement or sent to the GL. Correcting changes only
@@ -1559,7 +1561,10 @@ const UserManualPage = () => {
           asks the person to say what happened, like <em>Other</em>. The list starts with the usual reasons
           (the customer asked for another carrier, transit time, price, the steered carriers rejected it, no
           equipment, allocation exhausted, carrier-direct booking, customer request, operational exception,
-          other). A code a shipment carries can't be removed, only retired. Admins and Trade Managers edit it.
+          other). Each code has an <strong>Active</strong> switch: switch off the reasons your company doesn't use and
+          no one can pick them; the shipments that carry them keep them, and one click switches them on again. The
+          last active reason of a kind can't be switched off, so a booking that needs a reason can always get one.
+          A code a shipment carries can't be removed, only switched off. Admins and Trade Managers edit the list.
           Credit-note reasons are a separate list (Finance → Invoice Reason Codes).</P>
         <H3>Margin Rules</H3>
         <P>The margin a quote adds on top of what was bought: a fixed amount per container on the

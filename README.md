@@ -72,7 +72,7 @@ End-User License Agreement for full terms.
 
 ### Accounting & Reporting
 - **Financials hub** — Quotes, Opportunities, Reports, Freight Audit and Credit Overrides share one sidebar group and a hub page of cards with live counts; each page keeps its own address and access rules.
-- **Operational accounting** — per-shipment BUY/SELL cost lines named from one Charge Codes list (with the carriers' codes for each; a line named off the list is flagged and corrected on the line before it can be posted, invoiced or exported), multi-currency FX, per-container assignment, and a full change-history modal.
+- **Operational accounting** — per-shipment BUY/SELL cost lines named from one Charge Codes list (with the carriers' codes for each; a line named off the list is flagged and corrected on the line before it can be posted, invoiced or exported; a charge the company doesn't use is switched off, not deleted, and so is a reason code), multi-currency FX, per-container assignment, and a full change-history modal.
 - **Margin & GP reporting** — Buy/Sell/Gross Profit/Margin KPIs with a 6-week trend and carrier/trade-lane breakdowns, computed server-side in USD.
 - **Billing Performance report** — every invoice, enriched and filterable by status/office/customer/lane/carrier.
 - **CSV & XLSX export** — a one-click shipments CSV, plus a 4-sheet Excel dashboard workbook (programmatic or chart-enabled template-based).

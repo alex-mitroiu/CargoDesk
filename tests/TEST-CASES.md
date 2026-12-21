@@ -1619,6 +1619,37 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-151: Reason Codes and Charge Codes switched on and off instead of deleted (2026-12-21, ARCHITECTURE.md §8.76)
+**Feature:** src/components/shared/ActiveSwitch.jsx, MdmReasonCodesPage.jsx, MdmChargeCodeListPage.jsx; lib/reason-codes.js (`active`,
+lastOfKind), lib/charge-codes.js (`active`, Other stays on), PUT /api/reason-codes/:code and /api/charge-codes/:code with `active`
+**Precondition:** an admin; the seeded reason codes (five for skipping a space configuration: Allocation exhausted, Carrier-direct
+booking, Customer request, Operational exception, Other) and the seeded charge codes; a test reason code for skipping a space
+configuration and a test charge code nothing uses
+**Steps:**
+1. Master Data → Reason Codes: switch the test code off on its row; open the contract lookup's skip reason (or GET
+   /api/reason-codes?function=space_skip); back on the page, the Inactive filter; switch it on again
+2. Switch off every skip reason but the test code, then switch the test code off; then try to take "Skipping a space configuration"
+   off it in its dialog; then Remove it; switch the others on again
+3. Edit a reason code a shipment carries
+4. Master Data → Finance → Charge Codes: switch the test charge off and on; switch Other off; open Other's Edit
+
+**Expected Result:**
+- 1: the row reads Inactive since today, greyed, the header "N ACTIVE · 1 INACTIVE"; the picker no longer offers it; the Inactive
+  filter shows it alone; switched on, the picker offers it again
+- 2: each of the others switches off; the test code's switch stays on with "Keep at least one active reason for skipping a space
+  configuration: <its words> is the last one. Switch another on first."; taking the kind off it and Remove are refused the same
+  way (409)
+- 3: "N shipments carry this reason, so it can't be removed: switch it off instead"; no Remove
+- 4: the test charge goes off and on (a new cost line can't take it while off: "… is inactive on the Charge Codes list"); Other's
+  switch is locked ("Always on"), nothing changes, its dialog says Other stays on and has no Remove; the server refuses switching it
+  off or removing it (409)
+
+**Status:** PASS (2026-12-21, automated: tests/reason-codes.test.js 26/26, tests/charge-codes.test.js 65/65 on the CI replica;
+src/pages/mdm/MdmReasonCodesPage.test.jsx 8/8, MdmChargeCodeListPage.test.jsx 8/8; cypress/e2e/reason-codes-active.cy.js 2/2 in Edge
+on the built app)
+
+---
+
 ### TC-150: The contract lookup: the contract search as one table (2026-12-21, ARCHITECTURE.md §8.75)
 **Feature:** src/components/shared/ContractLookup.jsx (rendered by ContractPickerModal, ShipmentFormPage.jsx), src/utils/contractLookup.js;
 lib/contract-price.js (`types`, `oceanRates`), GET /api/contracts/match (`oceanRates` on every result)

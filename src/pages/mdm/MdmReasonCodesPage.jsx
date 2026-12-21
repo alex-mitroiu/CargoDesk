@@ -6,12 +6,13 @@ import { Modal } from "../../components/primitives/Modal";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "../shipments/shipmentDetailTheme";
 import { GlowEdge, frameStyle, sectionLabelStyle, ctaStyle, pillBtnStyle } from "../shipments/schedules/SchedulesParts";
 import { reloadReasonCodes } from "../../hooks/useReasonCodes";
+import { ActiveSwitch, ActiveFilter, byActive } from "../../components/shared/ActiveSwitch";
 
 // ─── Master Data → Reason Codes (TKT-JD3KC8; phase 2 of the space configuration epic TKT-DSWSBQ, ARCHITECTURE.md §8.72) ──────
 // The reasons a person gives when a booking doesn't follow the plan, each assigned to the places it can be picked (the user, S2:
 // "the reason codes in MDM, and can assign designated functionalities"): booking lower than the steering's pick, booking without
 // the steering, skipping a space configuration where no steering covers the lane. Built like Charge Codes (the user's answer,
-// 2026-12-13): admins and trade managers edit it; a code a shipment carries is retired rather than removed. Not the Invoice
+// 2026-12-13): admins and trade managers edit it; a code a shipment carries is switched off rather than removed (2026-12-21: an Active switch on each row). Not the Invoice
 // Reason Codes (credit notes). Rules: lib/reason-codes.js, routes/reason-codes.js. Trade Horizon Next.
 
 const FUNCTION_ORDER = ["steer_against", "steer_without", "space_skip"];
@@ -28,14 +29,14 @@ const chip = on => ({ display: "inline-flex", fontFamily: HZ_BODY, fontSize: 11.
 export const ReasonCodeForm = ({ initial, functions, onSave, onRemove, onClose }) => {
   const edit = !!initial;
   const [f, setF] = useState(() => ({ code: initial?.code || "", label: initial?.label || "", functions: initial?.functions || [],
-    needsNote: !!initial?.needsNote, retired: !!initial?.retiredAt }));
+    needsNote: !!initial?.needsNote, active: initial ? initial.active ?? !initial.retiredAt : true }));
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const set = patch => { setF(x => ({ ...x, ...patch })); setProblem(""); };
   const toggleFn = k => set({ functions: f.functions.includes(k) ? f.functions.filter(x => x !== k) : [...f.functions, k] });
   const run = async (what, fn) => { setBusy(what); setProblem(""); try { await fn(); } catch (e) { setProblem(e.message); } finally { setBusy(""); } };
   const body = () => ({ ...(edit ? {} : { code: f.code.trim().toUpperCase() }), label: f.label.trim(), functions: f.functions, needsNote: f.needsNote,
-    ...(edit ? { retired: f.retired } : {}) });
+    ...(edit ? { active: f.active } : {}) });
   const codeOk = edit || /^[A-Z][A-Z0-9_]{1,29}$/.test(f.code.trim().toUpperCase());
   const ready = codeOk && f.label.trim() && f.functions.length > 0;
   const inUse = edit && initial.uses > 0;
@@ -65,12 +66,13 @@ export const ReasonCodeForm = ({ initial, functions, onSave, onRemove, onClose }
         <span>Needs a note<span style={{ display: "block", color: HZ.textMuted, fontSize: 11.5 }}>The person picking it also writes what happened (like Other). The note goes into History with it.</span></span>
       </label>
       {edit && (
-        <label style={{ display: "inline-flex", gap: 8, alignItems: "flex-start", fontSize: 12.5 }}>
-          <input type="checkbox" data-testid="reason-code-retired" checked={f.retired} onChange={e => set({ retired: e.target.checked })} style={{ marginTop: 2 }} />
-          <span>Retired<span style={{ display: "block", color: HZ.textMuted, fontSize: 11.5 }}>No one can pick it any more; the shipments that have it keep it.</span></span>
-        </label>
+        <div style={{ display: "grid", gap: 4 }}>
+          <span style={lbl()}>Active</span>
+          <ActiveSwitch active={f.active} since={initial.retiredAt || ""} testId="reason-code-active" onChange={active => set({ active })} />
+          <span style={{ color: HZ.textMuted, fontSize: 11.5 }}>Inactive: no one can pick it; the shipments that carry it keep it. Switch it on again any time.</span>
+        </div>
       )}
-      {inUse && <div style={{ fontSize: 11.5, color: HZ.textMuted }}>{initial.uses} shipment{initial.uses === 1 ? " carries" : "s carry"} this reason, so it can't be removed: retire it instead.</div>}
+      {inUse && <div style={{ fontSize: 11.5, color: HZ.textMuted }}>{initial.uses} shipment{initial.uses === 1 ? " carries" : "s carry"} this reason, so it can't be removed: switch it off instead.</div>}
       {problem && <div role="alert" data-testid="reason-code-problem" style={{ fontSize: 12.5, color: HZ.crit, lineHeight: 1.45 }}>{problem}</div>}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         {edit && onRemove && !inUse && (
@@ -96,10 +98,25 @@ const MdmReasonCodesPage = () => {
   const [q, setQ] = useState("");
   const [fn, setFn] = useState("");
   const [editing, setEditing] = useState(null); // null | {} (new) | a row
+  const [show, setShow] = useState("all");      // all | active | inactive
+  const [guard, setGuard] = useState("");       // why a switch stayed on (the last active reason of a kind)
+  const [flipping, setFlipping] = useState("");
 
-  const load = () => api.reasonCodes.all().then(setRows).catch(e => { toast.error(e.message); setRows([]); });
+  const load = () => api.reasonCodes.all().then(list => setRows((list || []).map(r => ({ ...r, active: r.active ?? !r.retiredAt }))))
+    .catch(e => { toast.error(e.message); setRows([]); });
   useEffect(() => { load(); api.reasonCodes.functions().then(setFunctions).catch(() => setFunctions({})); }, []);
   const changed = async () => { await Promise.all([load(), reloadReasonCodes()]); };
+  // The switch on a row (2026-12-21): one click, either way; the server keeps the last active reason of a kind on.
+  const flip = async (r, active) => {
+    setGuard(""); setFlipping(r.code);
+    try {
+      await api.reasonCodes.update(r.code, { active });
+      toast.success(active ? `${r.code} activated: it can be picked again`
+        : `${r.code} deactivated: no one can pick it now${r.uses ? `; the ${r.uses} shipment${r.uses === 1 ? " that carries it keeps" : "s that carry it keep"} it` : ""}`);
+      await changed();
+    } catch (e) { setGuard(e.message); }
+    finally { setFlipping(""); }
+  };
 
   const save = async body => {
     if (editing?.code) await api.reasonCodes.update(editing.code, body);
@@ -118,9 +135,9 @@ const MdmReasonCodesPage = () => {
   const shown = useMemo(() => {
     if (!rows) return null;
     const t = q.trim().toLowerCase();
-    return rows.filter(r => (!fn || r.functions.includes(fn)) && (!t || [r.code, r.label].some(v => String(v || "").toLowerCase().includes(t))));
-  }, [rows, q, fn]);
-  const live = (rows || []).filter(r => !r.retiredAt).length;
+    return byActive(rows, show).filter(r => (!fn || r.functions.includes(fn)) && (!t || [r.code, r.label].some(v => String(v || "").toLowerCase().includes(t))));
+  }, [rows, q, fn, show]);
+  const live = (rows || []).filter(r => r.active).length;
   const keys = FUNCTION_ORDER.filter(k => functions[k] || SHORT[k]);
 
   const th = (right = false) => ({ fontFamily: HZ_MONO, fontSize: 9.5, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: HZ.textMuted,
@@ -140,9 +157,10 @@ const MdmReasonCodesPage = () => {
             <h1 style={{ fontFamily: HZ_DISPLAY, fontSize: 24, margin: "4px 0 6px", letterSpacing: "-.01em", textWrap: "balance" }}>Reason Codes</h1>
             <p style={{ margin: 0, fontSize: 13, color: HZ.textMuted, maxWidth: 700, lineHeight: 1.5 }}>The reasons a booking desk picks when a booking doesn't follow the plan: booking
               lower than the steering's pick (History: "Booked out of order"), booking without the steering ("Booked without steering"), or skipping a space configuration on a
-              lane no steering covers. Each code says where it can be picked. Admins and trade managers edit the list; credit-note reasons are under Finance → Invoice Reason Codes.</p>
+              lane no steering covers. Each code says where it can be picked. Switch off the ones your company doesn't use: no one can pick them, the shipments that carry
+              them keep them, and they can be switched on again. Admins and trade managers edit the list; credit-note reasons are under Finance → Invoice Reason Codes.</p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
-              {rows && <span data-testid="reason-codes-count" style={tag(HZ.cyan)}>{live} CODES{rows.length > live ? ` · ${rows.length - live} RETIRED` : ""}</span>}
+              {rows && <span data-testid="reason-codes-count" style={tag(HZ.cyan)}>{live} ACTIVE{rows.length > live ? ` · ${rows.length - live} INACTIVE` : ""}</span>}
             </div>
           </div>
           {canEdit && (
@@ -161,40 +179,57 @@ const MdmReasonCodesPage = () => {
               <button key={k} type="button" data-testid={`reason-codes-fn-${k}`} aria-pressed={fn === k} style={segBtn(fn === k)} onClick={() => setFn(k)}>{SHORT[k]}</button>
             ))}
           </nav>
+          <ActiveFilter value={show} onChange={setShow} rows={rows || []} testId="reason-codes-show" />
           <input aria-label="Search" data-testid="reason-codes-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search a code or reason…"
             style={{ ...inp(), flex: "0 1 300px", marginLeft: "auto" }} />
         </div>
+        {guard && (
+          <div role="alert" data-testid="reason-codes-guard" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 14px", borderRadius: 12, fontSize: 12.5,
+            border: `1px solid color-mix(in srgb, ${HZ.warn} 45%, transparent)`, background: `color-mix(in srgb, ${HZ.warn} 10%, transparent)` }}>
+            <b style={{ color: HZ.warn }}>!</b><span>{guard}</span>
+          </div>
+        )}
         <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 820 }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
             <thead><tr>
               <th style={th()}>Code</th><th style={th()}>The reason</th><th style={th()}>Can be given when</th><th style={th()}>Note</th>
-              <th style={th(true)}>Shipments</th><th style={{ ...th(true), width: 1 }}><span style={{ position: "absolute", left: -9999 }}>Actions</span></th>
+              <th style={th(true)}>Shipments</th><th style={th()}>Active</th><th style={{ ...th(true), width: 1 }}><span style={{ position: "absolute", left: -9999 }}>Actions</span></th>
             </tr></thead>
             <tbody>
-              {shown === null ? <tr><td colSpan={6} style={td({ color: HZ.textMuted })}>Loading…</td></tr>
-                : shown.length === 0 ? <tr><td colSpan={6} style={td({ color: HZ.textMuted })}>{rows.length ? "Nothing matches." : "The list is empty."}</td></tr>
-                : shown.map(r => (
-                  <tr key={r.code} data-testid="reason-codes-row" data-code={r.code} style={{ opacity: r.retiredAt ? 0.6 : 1 }}>
-                    <td style={td({ fontFamily: HZ_MONO, fontWeight: 700, whiteSpace: "nowrap" })}>{r.code}</td>
-                    <td style={td()}>{r.label}{r.retiredAt && <span style={{ ...tag(HZ.textMuted), marginLeft: 8 }}>RETIRED</span>}</td>
-                    <td style={td()}>
-                      <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-                        {keys.map(k => <span key={k} data-on={r.functions.includes(k) || undefined} style={chip(r.functions.includes(k))}>{SHORT[k]}</span>)}
-                      </span>
-                    </td>
-                    <td style={td({ color: r.needsNote ? HZ.text : HZ.textFaint, whiteSpace: "nowrap" })}>{r.needsNote ? "Needed" : "—"}</td>
-                    <td style={td({ textAlign: "right", fontFamily: HZ_MONO, fontVariantNumeric: "tabular-nums", color: r.uses ? HZ.text : HZ.textFaint })}>{r.uses ?? 0}</td>
-                    <td style={td({ textAlign: "right", whiteSpace: "nowrap" })}>
-                      {canEdit && <button type="button" data-testid={`reason-codes-edit-${r.code}`} style={{ ...pillBtnStyle(), padding: "3px 12px" }} onClick={() => setEditing(r)}>Edit</button>}
-                    </td>
-                  </tr>
-                ))}
+              {shown === null ? <tr><td colSpan={7} style={td({ color: HZ.textMuted })}>Loading…</td></tr>
+                : shown.length === 0 ? <tr><td colSpan={7} style={td({ color: HZ.textMuted })}>{rows.length ? "Nothing matches." : "The list is empty."}</td></tr>
+                : shown.map(r => {
+                  // An inactive code is greyed, but its switch and Edit stay clear.
+                  const dim = r.active ? {} : { opacity: 0.55 };
+                  return (
+                    <tr key={r.code} data-testid="reason-codes-row" data-code={r.code} data-active={r.active ? "true" : "false"}>
+                      <td style={td({ fontFamily: HZ_MONO, fontWeight: 700, whiteSpace: "nowrap", ...dim })}>{r.code}</td>
+                      <td style={td(dim)}>{r.label}</td>
+                      <td style={td(dim)}>
+                        <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
+                          {keys.map(k => <span key={k} data-on={r.functions.includes(k) || undefined} style={chip(r.functions.includes(k))}>{SHORT[k]}</span>)}
+                        </span>
+                      </td>
+                      <td style={td({ color: r.needsNote ? HZ.text : HZ.textFaint, whiteSpace: "nowrap", ...dim })}>{r.needsNote ? "Needed" : "—"}</td>
+                      <td style={td({ textAlign: "right", fontFamily: HZ_MONO, fontVariantNumeric: "tabular-nums", color: r.uses ? HZ.text : HZ.textFaint, ...dim })}>{r.uses ?? 0}</td>
+                      <td style={td({ whiteSpace: "nowrap", verticalAlign: "middle" })}>
+                        {canEdit
+                          ? <ActiveSwitch active={r.active} since={r.retiredAt || ""} disabled={flipping === r.code} testId={`reason-codes-active-${r.code}`} onChange={active => flip(r, active)} />
+                          : <span data-testid={`reason-codes-active-${r.code}`} style={{ fontSize: 12, color: r.active ? HZ.text : HZ.textMuted }}>{r.active ? "Active" : "Inactive"}</span>}
+                      </td>
+                      <td style={td({ textAlign: "right", whiteSpace: "nowrap" })}>
+                        {canEdit && <button type="button" data-testid={`reason-codes-edit-${r.code}`} style={{ ...pillBtnStyle(), padding: "3px 12px" }} onClick={() => { setGuard(""); setEditing(r); }}>Edit</button>}
+                      </td>
+                    </tr>
+                  );
+                })}
             </tbody>
           </table>
         </div>
         <p style={{ margin: 0, fontSize: 12, color: HZ.textMuted, lineHeight: 1.5, maxWidth: 900 }}>
-          Shipments counts the shipments that carry the code as their steering reason or their space-skip reason. A code that any shipment carries can't be removed; retire it
-          instead (no one can pick it any more, the shipments keep it). History keeps the words as they were when the reason was given.
+          Shipments counts the shipments that carry the code as their steering reason or their space-skip reason. An inactive code can't be picked anywhere; the shipments
+          that carry it keep it, and History keeps the words as they were when the reason was given. The last active reason of a kind can't be switched off. A code that
+          any shipment carries can't be removed: switch it off instead.
         </p>
       </section>
 

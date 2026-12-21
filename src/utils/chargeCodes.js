@@ -24,7 +24,7 @@ export function checkTyped(idx, text, { type = "" } = {}) {
   if (!t) return { error: "Pick a charge from the Charge Codes list" };
   const row = idx.byName.get(t.toLowerCase());
   if (row) {
-    if (row.retired) return { error: `${row.name} is retired on the Charge Codes list: pick another` };
+    if (row.retired) return { error: `${row.name} is inactive on the Charge Codes list: pick another` };
     if (type && row.sides !== "both" && row.sides !== type) return { error: `${row.name} is for ${row.sides === "BUY" ? "buy" : "sell"} lines only` };
     return { ok: true, name: row.name };
   }

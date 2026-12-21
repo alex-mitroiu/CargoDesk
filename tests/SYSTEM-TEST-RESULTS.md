@@ -1369,6 +1369,35 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
+### 2026-12-21: Reason Codes and Charge Codes switched on and off instead of deleted (uncommitted)
+
+The user: "allow the user to activate or deactivate them, this way any company that uses specific codes can customize the reasons
+without having to delete them". A "Retired" checkbox already existed, hidden in each code's dialog; the mockup
+(https://claude.ai/artifact/4G5XHgZjz6m9hqnaP4c5tS, the real lists) drew five points, all decided as drawn. ARCHITECTURE.md §8.76,
+TC-151.
+
+| Change | What |
+|---|---|
+| The switch | `ActiveSwitch.jsx`: on each row and in the dialog in place of Retired; All · Active · Inactive; "Inactive since"; both lists' rows carry `active`, PUT takes `active` or `retired` |
+| The guard | lib/reason-codes.js `lastOfKind`: switching off, taking a kind off, or removing the last active code of a function: 409, the page shows why |
+| Other | lib/charge-codes.js: Other can't be switched off or removed (409); its switch is locked |
+| Words | "switch it off instead" for a code in use; a charge typed while off: "… is inactive on the Charge Codes list" (the browser's copy in src/utils/chargeCodes.js too, parity test 4/4) |
+
+| Run | Result |
+|---|---|
+| `tests/reason-codes.test.js` on the CI replica | **26/26** (+11: active both ways, an edit keeping it off, the guard on switching off, on taking the kind away and on removing, everything put back) |
+| `tests/charge-codes.test.js` | **65/65** (+7: active both ways, Other refused by `active` and `retired`, not removed, still active) |
+| Unchanged suites that retire codes or pick reasons | `validation-dependants` 23, `where-to-book-phase2` 32, `steering-dashboard` 33, `release-audit-0923` 15, `contract-removed` 21, `invoice-collections` 40, `release-audit-0913` 10 |
+| Vitest `MdmReasonCodesPage` + `MdmChargeCodeListPage` | **8/8 + 8/8** (+3 each); all **918/918 in 91 files** |
+| Cypress in Edge, built app | `reason-codes-active` **2/2** (new), `where-to-book` 4/4, `where-to-book-dialog` 2/2, `contract-lookup` 3/3 |
+
+The guard isn't exercised in Cypress: it needs the seeded codes switched off, and specs share one database per job. The backend test
+covers it and puts every code back in a `finally`.
+
+The pre-push run (2026-12-22), everything CI runs on the replica: Vitest **918/918 in 91 files**; backend **187/187 files** in CI's
+order on one start; Cypress job 1 **200/200 in 5:30** and job 2 **157/157 in 4:50** on the built app in Edge (the production
+bundle, 4,079 KiB; `/api` through :5173).
+
 ### 2026-12-21: the pre-push run of everything CI runs (the Cypress split, the idle fix and the contract lookup together)
 
 The user: "run the tests first, then create the commit and push … better than having additional failures on github". On the CI

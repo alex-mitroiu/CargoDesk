@@ -429,7 +429,7 @@ lib/
                      lookup's Rates USD, §8.75) }, oceanRates (a contract's per-type ocean freight in USD on a routing and date; on
                      every /api/contracts/match result since 2026-12-21), blockMessage, containersFromParam (= src/utils/steeringBooking.js containersParam)
   reason-codes.js    Reason codes (TKT-JD3KC8, §8.72), built once as ctx.reasonCodes: FUNCTIONS (steer_against, steer_without,
-                     space_skip), seed (ten, once, on an empty table), list/create/update/remove (in use → retire), check(fn, code,
+                     space_skip), seed (ten, once, on an empty table), list/create/update/remove (in use → switch off; rows carry `active`, PUT takes `active` or `retired`; lastOfKind: the last active code of a function stays on, 409, §8.76), check(fn, code,
                      note) → { code, label, text } or { error }
   iso-week.js        ISO weeks for weekly space (§8.39): mondayOf, isoWeekNumber, mondaysBetween,
                      spaceDateOf (ETD, else cargo-ready date). Mirrored in src/utils/isoWeek.js — change both
@@ -815,7 +815,7 @@ src/
       MdmRegionsPage.jsx           Regions
       MdmReasonCodesPage.jsx       Master Data → Reason Codes (TKT-JD3KC8, §8.72; page mdm-reason-codes, under Lane Steering, Trade
                                    Horizon Next): the codes, a filter by function, the dialog (functions as ticks, needs a note,
-                                   retire). Pickers read src/hooks/useReasonCodes.js (per function; reloadReasonCodes after a change)
+                                   retire; since 2026-12-21 an Active switch on each row + All · Active · Inactive, §8.76). Pickers read src/hooks/useReasonCodes.js (per function; reloadReasonCodes after a change)
       MdmLaneSteeringPage.jsx      Lane Steering (Epic TKT-ASIYFL): steered lanes in a client-side
                                    DataTable + an edit pop-up (trades, customer, validity, the
                                    no-answer switch, ordered carrier + contract options)
@@ -830,7 +830,7 @@ src/
                                    two columns, Eastbound and Westbound, each independently
                                    ordered with its own transit days — a port may appear in both
       MdmChargeCodeListPage.jsx    Master Data → Finance → Charge Codes (K1, §8.70; page mdm-charge-code-list, Trade Horizon Next): the list
-                                   (Edit in its own column), the code dialog (ChargeCodeForm: aliases, sides, group, retire, remove when
+                                   (Edit in its own column), the code dialog (ChargeCodeForm: aliases, sides, group, the Active switch (each row too, Other locked on, §8.76), remove when
                                    unused), Names to correct (a row expands to its shipments → Cost Entry / Invoice Entry). The older
                                    MdmChargeCodesPage (page mdm-charge-codes) is "Automated Charges" in the sidebar and the Finance hub
       MdmHsCodesPage.jsx           HS Codes registry (v0.91.5) — its own nav item under Master Data.
@@ -872,6 +872,8 @@ src/
                                    contract numbers → references → route lines (Use this routing, Confirm selection), Best buy rate,
                                    Rates USD, Remaining (space configurations in the rows), the skip reason only where another row has
                                    room, "Not this shipment's principal". ContractPickerModal renders it; rules in src/utils/contractLookup.js
+      ActiveSwitch.jsx             Master Data codes switched on and off (§8.76, 2026-12-21): ActiveSwitch (role="switch", "Inactive since …",
+                                   locked = "Always on"), ActiveFilter (All · Active · Inactive with counts), byActive. Reason Codes and Charge Codes
       WhereToBook.jsx              Where to book (§8.39): WhereToBookPanel (Lane Steering's Check; the booking pop-up is WhereToBookDialog),
                                    steeringCheck + SteeringWarningDialog (a reason before booking against the
                                    steering), steeringChipOf (the Schedules page's verdict chip), spaceOf, allocFromOption
@@ -1130,8 +1132,8 @@ route file.
 | charge_default_lines | The setup's own charge/cost lines (type, charge_code from the fixed vocabulary, description, currency, amount, sort_order) — copied into `shipment_cost_lines` (`source='principal_default'`) on first match, never referenced live afterward |
 | shipment_charge_defaults_applied | One row per shipment (`shipment_id` PRIMARY KEY, FK'd, ON DELETE CASCADE) — idempotency marker so a shipment's defaults are computed and applied at most once, even from concurrent requests (claimed atomically via `INSERT ... ON CONFLICT DO NOTHING`, see `lib/charge-defaults.js`) |
 | validation_issues | A shipment's problems under today's rules (validation phase 5, 2026-12-19, §8.74): record_type, record_id, issue_key (field:rule:leg), field, rule, page, message, cause (JSON { kind, key, label, text, by, at }), cause_kind (indexed, what the bell filters on), raised_at, cleared_at, cleared_cause. One open row per problem (partial unique index); cleared rows stay. Written only by lib/validation/issues.js; not in the committed sample data |
-| reason_codes | Reason codes (TKT-JD3KC8, 2026-12-13, §8.72): code (PK), label, functions (JSON: steer_against, steer_without, space_skip), needs_note (Other), sort, retired_at. `shipments.steering_reason_code` / `space_skip_reason` carry a code; one in use is retired, not removed |
-| charge_codes | The Charge Codes list (K1, 2026-12-09, §8.70): code (PK), name (unique, any case), sides both / BUY / SELL, grp, aliases (JSON: carriers' codes and other names), retired_at. A cost line stores the NAME in `shipment_cost_lines.charge_code`; a line whose name isn't on the list is flagged (worked out, no column) and can't be posted, invoiced, adjusted, put on a statement or sent to the GL until corrected on the line |
+| reason_codes | Reason codes (TKT-JD3KC8, 2026-12-13, §8.72): code (PK), label, functions (JSON: steer_against, steer_without, space_skip), needs_note (Other), sort, retired_at. `shipments.steering_reason_code` / `space_skip_reason` carry a code; one in use is switched off, not removed (the Active switch, 2026-12-21, §8.76: retired_at = inactive since; the last active code of a function stays on) |
+| charge_codes | The Charge Codes list (K1, 2026-12-09, §8.70): code (PK), name (unique, any case), sides both / BUY / SELL, grp, aliases (JSON: carriers' codes and other names), retired_at. A cost line stores the NAME in `shipment_cost_lines.charge_code`; a line whose name isn't on the list is flagged (worked out, no column) and can't be posted, invoiced, adjusted, put on a statement or sent to the GL until corrected on the line Since 2026-12-21 an Active switch (§8.76): retired_at = inactive since; Other (OTH) can't be switched off or removed |
 | gl_account_mappings | GL Export (v0.91.9) — Charge Code + Type (BUY/SELL) → GL Account, `UNIQUE(charge_code, type)`. The 3 standing control accounts (AR/AP/Unmapped) live on `app_settings` instead — 3 fixed keys don't earn a table |
 | gl_export_batches | One row per completed GL export run (v0.91.9) — permanent audit trail (date range, row count, total debit/credit, unmapped count); never deleted, a re-export of the same range is a new batch, not an overwrite |
 | customer_statements | Consolidated Statement Billing (v0.91.9) — one billing document spanning several shipments for the same customer; `customer_id` plain TEXT, no FK (matches `shipments.principal_id`'s own convention). Carries its own `filename`/`stored_name`/`size_bytes` — `shipment_documents` is hard-FK'd to one shipment so couldn't be reused Since 2026-09-30: issued by ONE legal entity (`entity_id`/`entity_name`, TKT-1E55AR); `total_amount` = NET, plus `vat_amount` and `gross_amount`; GL stamp `gl_exported_at`/`gl_export_batch_id` and Mark-as-Paid FX trio `paid_amount_original`/`paid_currency`/`paid_exchange_rate` (TKT-02776W). Since 2026-10-09 (TKT-IRH7WX) chased like an invoice: `owner_id` (whoever confirmed it), `last_reminder_sent_at`, `collections_alerted_at`, `collections_escalated_at` |

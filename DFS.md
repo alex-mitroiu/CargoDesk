@@ -439,7 +439,9 @@ is the first option with real space for the whole shipment; only when none has a
   warning when it doesn't fit); booking a contract with no configuration while another has room asks why (a space_skip reason).
   After "Don't use the steering" the space column and that question are left out.
 - **Reasons** are codes from Master Data → Reason Codes, each assigned to where it can be picked (against the steering,
-  without the steering, skipping a space configuration on a lane with no steering); Other needs a note.
+  without the steering, skipping a space configuration on a lane with no steering); Other needs a note. Each code has an Active
+  switch (2026-12-21): a company switches off the reasons it doesn't use instead of deleting them, and the shipments that carry
+  them keep them; the last active reason of a kind can't be switched off, so a booking that needs a reason can always get one.
 
 A contract or SPOT picked any other way still asks why when a higher steered option has space, and is recorded as *off the
 steering*. Lane Steering's Check shows the same answer for a shipment typed in. The Dashboard's **Steering** tab counts, for its
@@ -698,7 +700,8 @@ ARCHITECTURE.md §8.28, §8.29, §11 M15.
 Data → Finance), which admins and trade managers keep: a code, a name, whether it is for buy lines, sell lines or both, a
 group, and the other names it goes by (the carriers' codes, so a carrier's OF or THC-O on an invoice or a spot offer lands under
 the right name; a code the list doesn't know lands as Other and Freight Audit warns). A person picks a name; typing another
-name for it (OFR) is refused with the name to use. A line named before the list existed, or with a name taken off it since,
+name for it (OFR) is refused with the name to use. A charge the company doesn't use is switched off (its Active switch, 2026-12-21),
+not deleted: no new line takes it, the lines that have it keep it; Other is always on. A line named before the list existed, or with a name taken off it since,
 is flagged where it is shown (Cost Entry for buy lines, Invoice Entry for sell lines) and in the shipment's check: until
 someone picks a name from the list on that line, it can't be posted, invoiced, adjusted, put on a statement, reversed or
 sent to the GL. Correcting it changes only the name, posted and invoiced lines too; History keeps the old name and an issued

@@ -6430,7 +6430,8 @@ Names to correct row's "Shipments" expands in place.
   `/names-to-correct` and `/names-to-correct/shipments?name=` (admin, trade manager, operator; the shipments filtered by the
   user's access, each with its buy and sell line counts).
 - **Screens**: Master Data → Finance → **Charge Codes** (`MdmChargeCodeListPage.jsx`, page `mdm-charge-code-list`, Trade Horizon
-  Next): the list (Edit in its own column), ＋ Add charge code, the edit dialog (aliases, sides, group, retire, remove when unused),
+  Next): the list (Edit in its own column), ＋ Add charge code, the edit dialog (aliases, sides, group, retire, remove when unused; since
+   2026-12-21 an Active switch on each row and in the dialog in place of retire, Other always on, §8.76),
   Names to correct with each row expanding to its shipments, each opening Cost Entry or Invoice Entry. The older page of
   automated charge definitions is now "Automated Charges" in the sidebar and on the Finance hub. **The charge picker**
   (`ChargeCodePicker.jsx` in the cost line form): type a name, code or alias, pick; a typed alias is refused with the name one
@@ -6545,7 +6546,8 @@ Shipment form. Epic TKT-DSWSBQ; reason codes were TKT-JD3KC8. Phase 3 (the Dashb
 - **Reason codes** (`reason_codes`, `lib/reason-codes.js`, `ctx.reasonCodes`, `routes/reason-codes.js`):
   - **Functions**: `steer_against` (booking lower than an option with space, S2), `steer_without` (going without the steering,
     S8), `space_skip` (skipping a space configuration on a lane no steering covers, D3). A code lists the functions it can be
-    picked for; `needs_note` asks a typed note (Other).
+    picked for; `needs_note` asks a typed note (Other). Since 2026-12-21 each code has an Active switch, and the last active code
+    of a function can't be switched off (§8.76).
   - **Seeded once** on an empty table: the mockup's five steering reasons and Other, and the four space-skip reasons the contract
     picker had (`SKIP_REASONS`, now codes EXHAUSTED, CARRIER_DIRECT, CUSTOMER_REQUEST, OPERATIONAL_EXCEPTION; an old stored
     lower-case value still matches its code).
@@ -6782,6 +6784,39 @@ seven points were decided as drawn ("All seven, build it").
   `src/components/shared/ContractLookup.test.jsx` (10), fixtures `src/test/contractLookupFixtures.js` (the seeded demo contracts and the
   mockup's CMDU example). Cypress `contract-lookup.cy.js` (3, Edge: the table, the skip reason kept on the shipment, the warning and
   a space overage); `where-to-book-dialog.cy.js` reads the lookup after "Don't use the steering".
+
+### 8.76 Codes switched on and off instead of deleted: Reason Codes and Charge Codes (2026-12-21)
+
+The request (after the contract lookup made "Allocation exhausted" obsolete): "allow the user to activate or deactivate them, this
+way any company that uses specific codes can customize the reasons without having to delete them". A "Retired" checkbox already
+existed in each code's dialog (reversible, hidden); mockup https://claude.ai/artifact/4G5XHgZjz6m9hqnaP4c5tS (source
+`mockups/reason-codes-active.html`, the real lists) drew five points, all decided as drawn ("All five, build it").
+
+- **The switch**: an Active switch on each row of Master Data → Reason Codes and → Finance → Charge Codes, one click either way,
+  and the same switch in a code's dialog in place of "Retired" (`src/components/shared/ActiveSwitch.jsx`: `ActiveSwitch`,
+  `ActiveFilter` = All · Active · Inactive with counts, `byActive`). An inactive row is greyed and says since when; the header
+  counts "N ACTIVE · M INACTIVE". No schema change: `retired_at` is "inactive since"; both lists' rows carry `active`, and PUT
+  takes `active` or the old `retired`.
+- **What inactive means**: a reason code isn't offered by any picker and `reasonCodes.check` refuses it; the shipments that carry
+  it keep it and History keeps its words. A charge code isn't offered for a new cost line (`checkTyped` refuses it: "… is
+  inactive on the Charge Codes list"); the lines that have it keep it and stay valid (`isListed`), and a carrier's code still maps
+  to it on an automatic path (`fromCarrierCode`), since the carrier did charge it.
+- **The last active reason of a kind stays on** (`lastOfKind`, lib/reason-codes.js): switching a code off, taking a kind off it,
+  or removing it is refused (409) when it is the last active code of steer_against, steer_without or space_skip: "Keep at least
+  one active reason for skipping a space configuration: Other is the last one. Switch another on first." Without it the contract
+  lookup's Confirm, booking against the steering or leaving it would wait for a reason no one can give. The page shows the
+  refusal above the list.
+- **Other on Charge Codes stays on**: its switch is locked ("Always on") and lib/charge-codes.js refuses switching it off or
+  removing it (409, `OTHER_STAYS`): a carrier's charge the list doesn't know lands on it and a line named off the list is told to
+  pick it.
+- **Remove** stays only for a code nothing carries (no shipment for a reason; no cost line, Charge Default line or GL mapping
+  for a charge); everything else is switched off. "Allocation exhausted" is now redundant as a skip reason (the contract lookup
+  sees a full configuration itself, §8.75); it stays in Master Data for the company to switch off.
+- **Tests**: backend `tests/reason-codes.test.js` (+11: active both ways, an edit keeping an inactive code off, the guard on
+  switching off, on taking the kind away and on removing, everything put back), `tests/charge-codes.test.js` (+7: active both ways,
+  Other refused by `active` and `retired`, not removed, still active). Vitest `MdmReasonCodesPage.test.jsx` (+3: the row switch,
+  the refusal shown, the filter) and `MdmChargeCodeListPage.test.jsx` (+3: the row switch and filter, Other locked with no Remove,
+  a refusal shown). Cypress `reason-codes-active.cy.js` (2, Edge: a code off and on, off the pickers; Other locked).
 
 ## 9. Data Flow Diagrams
 

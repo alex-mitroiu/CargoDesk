@@ -29,6 +29,7 @@
     "leave-page-registry.cy.js": 78,
     "main-vessel-carrier-changes.cy.js": 30,
     "pending-revalidation.cy.js": 0.9,
+    "reason-codes-active.cy.js": 10,
     "recheck-on-open.cy.js": 26,
     "schedule-catalog-search.cy.js": 21,
     "schedule-generator.cy.js": 40,
