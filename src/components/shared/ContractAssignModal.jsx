@@ -169,7 +169,7 @@ const ContractAssignModal = ({ shipment, legs, pol, pod, shipmentTEU = 0, contai
           ? { contractId: shipment.contractId, routingId: shipment.contractRoutingId || "", allocationId: shipment.allocationId || "" }
           : null}
         onSelectContract={pickContract} onSelectAllocation={pickAllocation} onBookSteered={bookSteered} onClose={onClose}
-        whereToBook={whereToBook} shipmentLabel={shipment.id}
+        whereToBook={whereToBook} shipmentLabel={shipment.id} nextStep="sailings"
         onBack={() => setStep("type")} />
     );
   }

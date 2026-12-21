@@ -369,9 +369,9 @@ actually committed.
 matching by route/date/routing-term; space configuration — the TEU a carrier has committed on one
 contract record (contract number + reference) for a route and period — with conflict detection;
 real-time Confirmed/Pending/Rejected consumption tracking against each configuration. When a
-shipment's chosen space is full, the contract picker suggests another reference under the same
+shipment's chosen space is full, the contract picker (since 2026-12-21 the contract lookup's table) suggests another reference under the same
 contract number that fits (checking named account, container types, DG and space, and showing the
-freight-rate difference), or lets the user book anyway after a warning that the carrier may reject it (since 2026-12-13 no
+price difference), or lets the user book anyway after a warning that the carrier may reject it (since 2026-12-13 no
 overage reason is asked); how the space was picked (suggested / direct / overbooked) is recorded on the shipment. The Dashboard's
 Contract Consumption view groups consumption per carrier + contract number — a bar per contract,
 a six-week confirmed trend, and a breakdown per reference showing confirmed, pending, available and
@@ -430,6 +430,14 @@ is the first option with real space for the whole shipment; only when none has a
   against no space configuration; History logs "Booked without steering".
 - **A contract that can't price** the shipment's containers can't be booked from Where to book or the contract search ("The
   contract does not support the following container types: …").
+- **The contract lookup** (2026-12-21): where no steering line covers the lane, and after "Don't use the steering", the contract
+  search is one table. A row per contract number shows how many routings it has ("2 of 3 routings fit" when only some fit the
+  shipment), the carrier, the named account (marked when it isn't the shipment's principal), commodity, services, validity, the
+  ocean freight rate for each of the shipment's container types, the reference, the best buy price for the shipment's containers
+  and the space left on a space configuration. It opens into its references and route lines (pick-up, POL, transshipment ports,
+  POD, delivery); "Use this routing", then Confirm. Booking on a configuration's routing books into it (the carrier-may-reject
+  warning when it doesn't fit); booking a contract with no configuration while another has room asks why (a space_skip reason).
+  After "Don't use the steering" the space column and that question are left out.
 - **Reasons** are codes from Master Data → Reason Codes, each assigned to where it can be picked (against the steering,
   without the steering, skipping a space configuration on a lane with no steering); Other needs a note.
 

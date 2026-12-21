@@ -14,6 +14,12 @@ const CHECK_INTERVAL_MS = 15_000;
 // 401 already does; every OTHER open tab hears that via the native `storage` event (which never
 // fires in the tab that made the change, only the others) and logs itself out too, with no
 // polling or custom cross-tab channel needed.
+//
+// The session ends at the timeout, not at the next check (2026-12-21). The check runs every 15 s, and less often in a
+// background tab or after the computer slept, so activity can come in after the timeout but before a check notices.
+// Before writing a fresh time, activity therefore looks at the shared time first: once the timeout has passed, activity
+// signs out instead of keeping the session open. A tab that becomes visible again, or a window that gets the focus
+// back, checks at once rather than waiting for its slowed timer.
 export default function useIdleLogout({ enabled, timeoutMinutes, onIdle }) {
   const lastWriteRef = useRef(0);
   const firedRef     = useRef(false);
@@ -43,8 +49,19 @@ export default function useIdleLogout({ enabled, timeoutMinutes, onIdle }) {
     // ago and looking idle immediately.
     localStorage.setItem(ACTIVITY_KEY, String(Date.now()));
 
+    const timeoutMs = timeoutMinutes * 60_000;
+    // The shared time: activity in any tab counts.
+    const timedOut = now => now - (Number(localStorage.getItem(ACTIVITY_KEY)) || 0) >= timeoutMs;
+    const signOut = () => {
+      if (firedRef.current) return;
+      firedRef.current = true;
+      onIdle();
+    };
+
     const recordActivity = () => {
+      if (firedRef.current) return;
       const now = Date.now();
+      if (timedOut(now)) { signOut(); return; } // too late: this activity doesn't revive the session
       if (now - lastWriteRef.current < WRITE_THROTTLE_MS) return;
       lastWriteRef.current = now;
       localStorage.setItem(ACTIVITY_KEY, String(now));
@@ -52,18 +69,18 @@ export default function useIdleLogout({ enabled, timeoutMinutes, onIdle }) {
     ACTIVITY_EVENTS.forEach(evt => document.addEventListener(evt, recordActivity, { passive: true }));
 
     const checkIdle = () => {
-      if (firedRef.current) return;
-      const last = Number(localStorage.getItem(ACTIVITY_KEY)) || 0;
-      if (Date.now() - last >= timeoutMinutes * 60_000) {
-        firedRef.current = true;
-        onIdle();
-      }
+      if (!firedRef.current && timedOut(Date.now())) signOut();
     };
     const intervalId = setInterval(checkIdle, CHECK_INTERVAL_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") checkIdle(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", checkIdle);
 
     return () => {
       ACTIVITY_EVENTS.forEach(evt => document.removeEventListener(evt, recordActivity));
       clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", checkIdle);
     };
   }, [enabled, timeoutMinutes, onIdle]);
 }

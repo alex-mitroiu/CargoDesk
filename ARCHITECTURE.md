@@ -245,9 +245,9 @@ own data rather than owning any of its own.
 | Database | SQLite (`node:sqlite`) | built-in | `DatabaseSync` — sync API, no ORM; `PRAGMA foreign_keys=ON` |
 | Real-time | `ws` | 8.21 | WebSocket server on shared HTTP; per-shipment subscription model (§8.7) |
 | PDF generation | Puppeteer (`puppeteer-core`) | — | Isolated in the `pdf-render` microservice, not the monolith |
-| Backend testing | Plain Node scripts (`fetch` against the running monolith, their own assert) | — | 175 files in `tests/` (167 in `npm test`, 8 in the per-service `test:*` scripts) and 11 in `services/*/tests/` (2026-12-21) |
+| Backend testing | Plain Node scripts (`fetch` against the running monolith, their own assert) | — | 176 files in `tests/` (168 in `npm test`, 8 in the per-service `test:*` scripts) and 11 in `services/*/tests/` (2026-12-21) |
 | Frontend testing | Vitest + Testing Library | — | `npm run test:frontend`, 88 files (2026-12-21) |
-| CI | GitHub Actions | — | `.github/workflows/ci.yml` — three parallel jobs: frontend tests (Vitest); backend (the monolith and all seven services started, `npm test`, then every service's suite and its monolith-side toggle — all seven since 2026-12-21, TKT-F13Z84 — then the build); Cypress |
+| CI | GitHub Actions | — | `.github/workflows/ci.yml` — four parallel jobs: frontend tests (Vitest); backend (the monolith and all seven services started, `npm test`, then every service's suite and its monolith-side toggle — all seven since 2026-12-21, TKT-F13Z84 — then the build); Cypress in two jobs since 2026-12-21, each on its own runner and empty database, the specs shared by `scripts/cypress-shards.cjs` from `cypress/spec-timings.json` (every spec in exactly one job, the jobs about even), against the built app (`vite build` with NODE_ENV=production, served by `vite preview` with the same `/api` pipe as the dev server; on the CI replica the 50 specs took 9 min 43 s against it and 13 min 35 s against the dev server), its Run Cypress step limited to 17 of the job's 20 minutes so a run that hangs still uploads its screenshots |
 | Containerization | Docker + Docker Compose | — | `Dockerfile` per process (monolith + 7 services), `docker-compose.yml` wires them together |
 | Dev tooling | `concurrently` | 8.2 | Runs monolith + Vite + all 7 microservices in parallel (`npm run dev`) |
 
@@ -1570,9 +1570,11 @@ the frontend needed no new endpoint.
 
 ```
 src/hooks/useIdleLogout.js
-  Activity (mousemove/mousedown/keydown/scroll/touchstart, throttled ~5s)
-    → localStorage["cargodesk_last_activity"] = Date.now()     (shared across every tab)
-  setInterval(~15s): if now − last_activity ≥ threshold → onIdle()
+  Activity (mousemove/mousedown/keydown/scroll/touchstart)
+    if now − last_activity ≥ threshold → onIdle()               (too late: it never revives the session)
+    else, throttled ~5s → localStorage["cargodesk_last_activity"] = Date.now()   (shared across every tab)
+  setInterval(~15s), a tab becoming visible, the window getting the focus back:
+    if now − last_activity ≥ threshold → onIdle()               (once per sign-in)
     → clears localStorage["cargodesk_token"]  (same mechanism api.js's own 401 handler uses)
     → localStorage["cargodesk_logout_reason"] = "inactivity"   (idle-specific — see below)
 
@@ -1591,6 +1593,14 @@ would otherwise make other tabs wrongly display the inactivity banner for an unr
 resolved with the separate `cargodesk_logout_reason` key, set only by the idle path and cleared
 on every successful login, so a stale flag from an earlier idle event can never survive to
 mislabel a later, unrelated logout.
+
+**The session ends at the timeout, not at the next check (fixed 2026-12-21).** The check runs every 15 seconds, and
+less often in a background tab (browsers slow its timers, down to once a minute) or after the computer slept. Activity used
+to write a fresh time without looking at the old one, so someone coming back after the timeout who moved the mouse before
+the next check kept the session open. Activity now reads the shared time first and signs out once the timeout has passed;
+a tab that becomes visible again, or a window that gets the focus back, checks at once. Tested in
+`src/hooks/useIdleLogout.test.jsx` (fake clock) and `cypress/e2e/leave-page-registry.cy.js` (a mouse move after the
+timeout signs out within 5 seconds).
 
 Each tab remembers its own last screen independently via `sessionStorage` (per-tab, unlike
 `localStorage`) — captured the instant that tab logs itself out (directly or via the cross-tab
@@ -6482,6 +6492,8 @@ shipment, S1–S10e) and phase 3 (the Dashboard views, D1–D6) follow; plan `wi
     searches every service the contract supports) or one code, which ticks the lines sailing on it. One code → filled in and
     locked. None → any, or typed.
   - **Routings added to one configuration**: POL/POD pairs in `allocation_own_routings`, id `ARTG-…`, the contract untouched.
+    They read back in the order saved: rows saved together get increasing `created_at` (2026-12-21; two in one millisecond used
+    to come back in the order of their random ids, which made space-config-contract-first's /match check fail about half the time).
     Real UN/LOCODEs in Port Locations, POL ≠ POD, not already a line on the contract. A linked-port twin of a line is a
     `warnings` entry in the response, not a refusal. Taking one off that a linked shipment travels on is refused (409).
     The pop-up's POL and POD are look-up fields (2026-12-16, mockup edition 3l, the user's "add a autoresolution and lookup option
@@ -6606,9 +6618,9 @@ Shipment form. Epic TKT-DSWSBQ; reason codes were TKT-JD3KC8. Phase 3 (the Dashb
     Carrier Booking.
   - **The contract search** (`ContractPickerModal`, ShipmentFormPage.jsx): on a steered lane it opens as the pop-up; after "Don't
     use the steering" it lists the contracts with the reason, the way back, no space configurations. Every contract with the
-    server's price; an unpriced one can't be taken. A configuration past its space and overbooking: "Book here anyway" → the
-    warning (`OVERAGE_REASONS` gone); into the overbooking, a note, no warning. Skip reasons are space_skip codes. Its pick goes
-    to the save with `bookedFrom: "search"`.
+    server's price; an unpriced one can't be taken. A configuration past its space and overbooking: the warning
+    (`OVERAGE_REASONS` gone); into the overbooking, a note, no warning. Skip reasons are space_skip codes. Its pick goes to the
+    save with `bookedFrom: "search"`. Since 2026-12-21 it is the contract lookup's table (§8.75).
   - **Where it opens**: Contracts & Schedules (Change Contract; with no contract, the steering block's "Where to book"), the New
     Shipment form's contract step (`ContractField`, typed containers), the contract-mismatch pop-up (the saved shipment).
   - **Contracts & Schedules' steering block** (`SchedulesParts.jsx`): the tags booked here / booked unsteered · not counted /
@@ -6718,6 +6730,58 @@ cause happens, so a shipment nobody opens isn't left broken unseen. The fix stil
   the bell, the check, a fix clears it, a retired charge code keeps its lines valid, a cancelled shipment keeps none, the re-check
   and its baseline, 401/404). Vitest `ShipmentCheck.test.jsx` (+3: the count, the link to another page, the same page). Cypress
   `validation-dependants.cy.js` (3, Edge: the bell, the header's count, the fix).
+
+### 8.75 The contract lookup: the contract search as one table (2026-12-21)
+
+The request: redesign the contract lookup for lanes without steering on Option A of the September Contract Consumption mockup
+(4BNCe9xB…), with the Best Buy Rate in place of Consumption, the reference in place of Routing and the routing count under the
+contract number; "the picker from the link is more advanced, and gives more clarity". Mockup
+https://claude.ai/artifact/AEzqoSoEjAgKE1q61kfmWp (source `mockups/contract-lookup.html`, real rows of Shanghai → Jebel Ali); its
+seven points were decided as drawn ("All seven, build it").
+
+- **Where**: the contract search (Central) on a lane no Lane Steering line covers, and after "Don't use the steering" on one that
+  is (§8.72). `ContractPickerModal` (ShipmentFormPage.jsx) still opens Where to book first on a steered lane and otherwise renders
+  `src/components/shared/ContractLookup.jsx` (Trade Horizon Next, portaled, the shared Modal at 1,240 px; the table scrolls
+  sideways in a narrower window). The callers are unchanged: Contracts & Schedules (Add/Change Contract → Central → Search
+  contracts, `nextStep="sailings"`), the New Shipment form's contract step, the contract-mismatch pop-up.
+- **The table** (`buildLookup`, `src/utils/contractLookup.js`, pure): a row per contract number, with "N references · F of A
+  routings fit" or "1 routing" under it; Carrier; Named account, marked "Not this shipment's principal" when it isn't the
+  shipment's principal (by id when both have one, else by name; listed, never hidden); Commodity (9999 = FAK, others by their
+  registry name); Service code; Validity; Rates USD; Reference; Best buy rate; Remaining. A number with several references opens
+  into a row per reference; a reference opens into its route lines: service, PKU → POL → Via origin → Via destination → POD →
+  DEL (PKU/DEL only with carrier haulage), the routing's name, days and match kind, its buy price with Lines, "Then: the sailing
+  search, POL → POD via X" where one follows, and **Use this routing**, then Confirm selection. At most six numbers start open;
+  more start closed but for the cheapest and the shipment's own.
+- **Best buy rate**: the server's price for the shipment's containers (lib/contract-price.js, S10). A number shows its cheapest
+  routing; numbers run cheapest first; "Best rate" on the cheapest route line when two or more are priced; a routing that can't
+  price a container type says "No 45HC rate", sits last and can't be used (S10c). With no containers yet, no prices and the
+  search's own order.
+- **Rates USD**: each of the shipment's container types' ocean freight, from the price's new `types` (`{ type, priceAs, count,
+  oceanUsd, missing }`: "as 40HC" for a reefer priced at its dry type, "no rate" for a type it can't price), a range where a
+  reference's routings differ. Before there are containers, the contract's own: `/api/contracts/match` now puts `oceanRates` on
+  every match (`contractPrice.oceanRates`: the per-type, per-container ocean freight rows on the routing and the date, in USD
+  through `ctx.usdConverter`; null where a currency can't be converted).
+- **Space configurations in the rows**: each from `/api/allocations/match` sits on every routing it covers (`routingIds`, else
+  the matched one); two on one routing, the first that takes the shipment. Remaining = space − confirmed − pending, with any
+  overbooking (N TEU left / Into overbooking / Full); the column shows only when a row has a configuration. Using such a routing
+  books into the configuration, the routing picked travelling as `matchedRoutingId`; past its space and overbooking Confirm shows
+  `OverageWarning` first (Book anyway: `overageAcknowledged`, `spaceSelection` "overbooked"). A full reference shows another
+  reference under the same number that fits (spaceSuggestions' checks) with the buy difference; that one is tagged Suggested and
+  a booking on it is "suggested". The **skip reason** (space_skip) is asked at Confirm only when the routing picked has no
+  configuration while another row's configuration has room for the shipment (`roomElsewhere`; one whose contract can't price the
+  containers doesn't count). Contracts are no longer locked behind "Skip space configurations", and "Allocation exhausted" is no
+  longer needed as a reason (the code stays in Master Data). The server doesn't require the skip reason; it logs SPACE_SKIPPED
+  when one is sent. A configuration whose contract the search didn't return still gets its row.
+- **After "Don't use the steering"**: the same table without Remaining and without the skip reason (D1: an unsteered booking
+  counts against no configuration), "#N on the steering" on the steering's contracts, the reason with Change the reason and Back to
+  the steering.
+- **Booking**: `onSelectContract(match, booking)` / `onSelectAllocation(alloc, booking)`, booking `{ bookedFrom: "search",
+  spaceSkipReason, spaceSkipNote, spaceSelection, steeringReasonCode/Note/steeringReason, overageAcknowledged }`; the save checks it
+  again (lib/steering-booking.js).
+- **Tests**: backend `tests/contract-price.test.js` (+8: types, oceanRates). Vitest `src/utils/contractLookup.test.js` (16),
+  `src/components/shared/ContractLookup.test.jsx` (10), fixtures `src/test/contractLookupFixtures.js` (the seeded demo contracts and the
+  mockup's CMDU example). Cypress `contract-lookup.cy.js` (3, Edge: the table, the skip reason kept on the shipment, the warning and
+  a space overage); `where-to-book-dialog.cy.js` reads the lookup after "Don't use the steering".
 
 ## 9. Data Flow Diagrams
 

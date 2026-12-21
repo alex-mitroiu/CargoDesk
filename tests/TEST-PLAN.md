@@ -9,17 +9,17 @@ plan, kept for history: it describes node:sqlite and 3 suites, long since replac
 
 ---
 
-## 0. The test suite today (2026-12-20)
+## 0. The test suite today (2026-12-21)
 
 Three layers, all automated. Every feature ships with tests in each layer it touches; the new
 behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the test files named there.
 
 | Layer | Where | How many | Run with |
 |---|---|---|---|
-| Backend API tests | `tests/*.test.js` (plain Node, `fetch` against the running monolith) | 175 files: 167 in the `npm test` chain (`sso-enforce-exclusive` last: it switches SSO-only sign-in on and off), 8 in the per-service `test:*` scripts. CI starts the monolith and all seven services and runs the chain, then every service's suite and its monolith-side toggle (since 2026-12-21, TKT-F13Z84). `screening-service-toggle` uses a synced sanctions entry when there is one, and on an empty list imports its own | `npm test`, or one file: `node tests/<name>.test.js` |
+| Backend API tests | `tests/*.test.js` (plain Node, `fetch` against the running monolith) | 176 files: 168 in the `npm test` chain (`sso-enforce-exclusive` last of the ones that use the server: it switches SSO-only sign-in on and off; `cypress-shards` after it needs none), 8 in the per-service `test:*` scripts. CI starts the monolith and all seven services and runs the chain, then every service's suite and its monolith-side toggle (since 2026-12-21, TKT-F13Z84). `screening-service-toggle` uses a synced sanctions entry when there is one, and on an empty list imports its own | `npm test`, or one file: `node tests/<name>.test.js` |
 | Microservice tests | `services/*/tests/*.test.js` | 11 files (all run on CI) | `npm run test:contract-service`, `test:mdm-service`, `test:kanban-service`, `test:customer-service`, `test:screening-service`, `test:distribution-service` |
 | Frontend unit tests | `src/**/*.test.js(x)` (Vitest + Testing Library) | 88 files, 872 tests | `npm run test:frontend` |
-| Browser tests | `cypress/e2e/*.cy.js` | 50 specs, 352 tests | `npx cypress run` (from this VS Code shell: `env -u ELECTRON_RUN_AS_NODE npx cypress run`), one run over every spec, as CI (step 4) |
+| Browser tests | `cypress/e2e/*.cy.js` | 50 specs, 352 tests | `npx cypress run` (from this VS Code shell: `env -u ELECTRON_RUN_AS_NODE npx cypress run`), one run over every spec (step 4). CI runs them in two parallel jobs, each on an empty database: `scripts/cypress-shards.cjs` shares them out (see "Cypress on CI" below) |
 
 **How to run a full pass**
 1. Start the stack (`npm run dev`), or restart only the monolith. Stop it with
@@ -32,6 +32,25 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
    unnoticed. Chrome/Edge 158 need Cypress 15.21.2 or later: with 15.21.0 a run with several specs crashed when it
    moved to the second ("* is not a valid URL", cypress-io/cypress#35195), which is why runs from 2026-11-21 to
    2026-12-02 went one spec at a time.
+
+**Cypress on CI (since 2026-12-21)**
+- The specs run in two parallel jobs, each on its own runner with its own empty database. One job ran all 50 specs in about 15
+  of its 20 minutes (CI #151), and each new spec took it closer to the limit. `scripts/cypress-shards.cjs <job> <jobs>` gives
+  each job its specs: every spec in exactly one job, longest first into the lighter job, from the times in
+  `cypress/spec-timings.json`. A new spec with no time yet runs too, counted as the median.
+- A spec must pass on an empty database on its own; it may run in the other job from the specs it used to follow.
+- `node scripts/cypress-shards.cjs --plan 2` shows the split. Refresh the times now and then from a run's logs (a CI job log saved
+  from GitHub, or a local run): `node scripts/cypress-shards.cjs --update <log>…`. More jobs: add a number to the `shard` list in
+  `ci.yml`.
+- The jobs test the built app, not the dev server: `npm run build` with NODE_ENV=production (the job's NODE_ENV=test would give
+  React's development build), served by `vite preview --port 5173`, which has the same `/api` pipe as the dev server
+  (vite.config.js `configurePreviewServer`). Measured on the CI replica the same evening: all 50 specs, 352/352 either way,
+  9 min 43 s against the build and 13 min 35 s against the dev server (A_login 13 s against 41 s; every test loads the page,
+  and the dev server sends it as hundreds of separate modules). A spec must pass against both: locally it still runs against
+  `npm run dev`, where React StrictMode fetches twice.
+- The Run Cypress step has its own 17-minute limit under the job's 20, so a run that hangs fails there and still uploads its
+  screenshots; the job's own limit would cancel the job and skip that step.
+- `tests/cypress-shards.test.js` (in `npm test`) checks that every spec lands in exactly one job, for one to five jobs.
 
 **Test data rules**
 - Every test that creates a shipment provisions its own offices (`ensureOffices()`):
@@ -82,6 +101,22 @@ behaviour of an epic is described in its ARCHITECTURE.md §8 section, with the t
 **2026-12-09/11, K1, the Charge Codes list (unreleased, no full run yet):** on the CI replica 63 of 64 files of the K1 set: `charge-codes` 58/58 (new: lines named before the list imported from a QA export, every block, one correction at a time, the GL hold, the carriers' codes; the check split per page, buy lines on Cost Entry and sell lines on Invoice Entry), and unchanged after the alias renames in their own data: billing-performance 82, carrier-booking 170, carrier-booking-fixes 83, charge-default-setups 33, cost-lines-lifecycle 39, customer-statements 73, freight-audit-payment 27, gl-export 33, invoice-reversal 20, office-side-permissions 52, office-split 48, quoting-rfq 66, rate-reconciliation 53, receivables-gross 29, shipment-copy 61, shipment-transfer 41, validation-check 13, vat-handling 43 and the rest of the list. The one failure, `customer-service-toggle`, needs the Customer Service on 3008, which the replica runner doesn't start ("Customer Service is unreachable"), as before K1. Vitest: all 81 files, 783 tests (new: `CostLineForm` 8, `MdmChargeCodeListPage` 5, `chargeCodes.parity` 4). Edge pass on the replica, no page errors or 404s: Cost Entry in Next flags THC and DOC (suggestion picked, no Post), Correct makes THC Origin THC; the picker refuses OFR with "Use Ocean Freight"; Invoice Entry flags OFR (on an FR01) and an unknown name; Charge Codes' Names to correct opens a row in place and its link lands on the shipment's Invoice Entry. Found on the way: the replica's `node_modules` junction had vanished (the first run stopped at "Cannot find module 'express'"); recreated.
 **2026-12-08, splitting a shipment, C1 phase 1 (unreleased, no full run yet):** on the CI replica, `shipment-split` 37/37 (new; it found that the carrier sailing search answered from the catalog alone, which held the shipment's own sailing: `carrierSailings` all), and the files its changes touch: `schedules` 53/53 (the sailing save moved into `ctx.saveSailingFor`), `booking-escalations` 40/40, `booking-escalation-book` 23/23 (`replaceSeaLegs` exported), `lane-steering` 27/27, `where-to-book` 23/23, `shipment-transfer` 41/41 (the split columns cleared on import), `shipment-crud` 35/35, `validation-shipment` 32/32, `contract-removed` 21/21; Vitest `SplitShipmentModal` 4/4 (new), `bookingBanner` 10/10, `CarrierConnectionScreens` 9/9, `SchedulesParts` 31/31; Edge pass on the replica (TC-138).
 **2026-12-06, validation phase 2b and the 0.91.12 audit's R6/R7 (unreleased, no full run yet):** on the CI replica (empty database), every file the change touches: `contract-removed` 21/21 (new), `quoting-rfq` 66/66, `office-resolution` 38/38, `incoterm-principal` 20/20, `opportunities` 69/69, `spot-offers` 53/53, `spot-offers-carrier` 41/41, `booking-escalation-book` 23/23 (it found the re-instruction bug, fixed), `booking-escalations` 40/40, `booking-escalation-roles` 18/18, `booking-carrier-answers` 23/23, `lane-steering` 27/27, `validation-shipment` 32/32, `validation-check` 13/13, `pending-revalidation` 19/19, `schedules` 53/53, `test-tools-scope` 8/8 (new, R6); Vitest `ConvertQuoteModal` 5/5 (new), `SchedulesParts` 31/31; Edge pass on the replica, dark and light (TC-136, TC-137).
+**2026-12-21, the pre-push run, everything CI runs:** Vitest 912/912 in 91 files (after rebuilding the stale assistant knowledge
+file); backend 186/187 in CI's order on one start, the failure a real ordering bug in a configuration's added routings (fixed,
+then `space-config-contract-first` 82/82 five times); Cypress job 1 152/152 and job 2 203/203 in Edge on the built app. Details:
+SYSTEM-TEST-RESULTS.md.
+**2026-12-21, the contract lookup (uncommitted, ARCHITECTURE.md §8.75, TC-150):** the contract search on a lane without steering, and
+after "Don't use the steering", as one table (mockup AEzqoSoE…, all seven points decided). On the CI replica with all services:
+`contract-price` 24/24 (+8: the price's `types`, `oceanRates`), and the suites that call /api/contracts/match unchanged:
+`contract-applies-to` 10, `contract-haulage-types` 20, `contract-routings` 55, `contract-service-toggle` 20 (remote too),
+`contract-typed-legs` 30, `quoting-rfq` 66, `where-to-book-phase2` 32. Vitest `contractLookup` 16/16 and `ContractLookup` 10/10 (new),
+all 912/912 in 91 files. Cypress in Edge, `contract-lookup` 3/3 (new) and `where-to-book-dialog` 2/2 (its search step reads the
+lookup), on the built app (0:11 + 0:09) and the dev server (0:20 + 0:12). Details: SYSTEM-TEST-RESULTS.md.
+**2026-12-21, idle sign-out ends the session at the timeout (uncommitted):** activity that came after the timeout but before the
+15-second check used to keep the session open; now it signs out, and a tab that becomes visible or a window that gets the focus
+back checks at once (`src/hooks/useIdleLogout.js`). Vitest `useIdleLogout` 14/14 (new; 4 fail on the old hook), all 886/886 in 89
+files; Cypress `leave-page-registry` 10/10 in Edge on the built app (0:43, was 0:54) and on the dev server (0:58): its second idle
+case now signs out by a mouse move within 5 s, the first still by the check (TC-132). Details: SYSTEM-TEST-RESULTS.md.
 **2026-12-21, the board's bugs and CI running every suite (uncommitted):** TKT-YX752L (one carrier's sailings: stored and the
 carrier's, `booking-escalations` +4, proven by putting the old shortcut back on the replica), TKT-57BVA1 (customer roles in one
 order, `customers-table` +2), TKT-4PWPNA (Space Configurations fits 1500 px, measured in Edge), TKT-6ZIWPB (CLAUDE.md), and

@@ -464,16 +464,19 @@ module.exports = function allocationsRoutes(app, ctx) {
     for (const rid of routingIds) await tx.query("INSERT INTO allocation_routings (allocation_id, routing_id) VALUES ($1,$2)", [allocationId, rid]);
   }
   // The routings added to this configuration: kept ones updated, new ones given an id, the rest removed.
+  // New rows get increasing timestamps so they read back (ORDER BY created_at, id) in the order given: two rows inserted in the
+  // same millisecond used to come back in the order of their random ids (found 2026-12-21, space-config-contract-first's /match).
   async function saveOwnRoutings(tx, allocationId, own, user) {
     const keep = own.filter(o => o.id).map(o => o.id);
     await tx.query(`DELETE FROM allocation_own_routings WHERE allocation_id=$1 ${keep.length ? `AND id NOT IN (${keep.map((_, i) => `$${i + 2}`).join(",")})` : ""}`,
       [allocationId, ...keep]);
+    let at = Date.now();
     for (const o of own) {
       if (o.id) await tx.query("UPDATE allocation_own_routings SET pol=$1, pod=$2 WHERE id=$3 AND allocation_id=$4", [o.pol, o.pod, o.id, allocationId]);
       else {
         o.id = `ARTG-${uid()}`;
         await tx.query("INSERT INTO allocation_own_routings (id, allocation_id, pol, pod, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)",
-          [o.id, allocationId, o.pol, o.pod, user, new Date().toISOString()]);
+          [o.id, allocationId, o.pol, o.pod, user, new Date(at++).toISOString()]);
       }
     }
   }

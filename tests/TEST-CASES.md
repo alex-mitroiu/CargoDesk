@@ -1619,6 +1619,44 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-150: The contract lookup: the contract search as one table (2026-12-21, ARCHITECTURE.md §8.75)
+**Feature:** src/components/shared/ContractLookup.jsx (rendered by ContractPickerModal, ShipmentFormPage.jsx), src/utils/contractLookup.js;
+lib/contract-price.js (`types`, `oceanRates`), GET /api/contracts/match (`oceanRates` on every result)
+**Precondition:** an admin; customers Orient Commodities (shipper and principal), Gulf Star Trading (consignee) and Arabian Gulf
+Trading; no Lane Steering line on FE → ME; contracts CL-MAEU-… (Orient's, CNSHA → SGSIN → AEJEA on MGX, OF 40HC $1,250, BAF $210)
+with a 20 TEU space configuration for Orient; CL-MSCU-… (Arabian Gulf Trading's, via SGSIN on MEX, OF 40HC $1,200, BAF, THC, B/L
+fee), no configuration; CL-CMDU-… with two references: ORIENT-… (Orient's, Direct on MEG1, OF 40HC $1,090) with a 4 TEU
+configuration another shipment holds pending, and FAK-… (everyone's: Direct $1,180, via Port Klang $1,120, Ningbo direct) with a
+40 TEU configuration on Direct and via Port Klang. Pending shipments CNSHA → AEJEA for Orient, ETD in 20 days, 2 × 40HC: A, B and C
+**Steps:**
+1. Shipment A → Contracts & Schedules → Add Contract → Central → Search contracts
+2. Open CL-CMDU-…, then FAK-…; open CL-MAEU-… and press Lines on its route line
+3. Shipment B → the same; open CL-MSCU-… and press Use this routing; then pick Customer request; Confirm selection; leave the
+   sailing search; open History
+4. Shipment C → the same; open CL-CMDU-… → ORIENT-…; Use this routing; Confirm selection; Book anyway; leave the sailing search;
+   open History
+5. On a steered lane: Where to book → Don't use the steering: search contracts… (a reason) → Search contracts
+
+**Expected Result:**
+- 1: one table, Best buy rate and Remaining columns; CL-CMDU-… reads "2 references · 3 of 4 routings fit" and $2,705, CL-MAEU-…
+  "1 routing", 20 TEU left; CL-MSCU-…'s named account is marked "Not this shipment's principal"
+- 2: ORIENT-… is Full and says FAK-… under the same contract number has 40 TEU and fits: +$60 on this shipment; FAK-… is tagged
+  Suggested, reads "2 of 3 routings fit" with "1 more routing … doesn't fit the shipment: CNNGB → AEJEA", via Port Klang first
+  (MYPKG); CL-MAEU-…'s Lines show Ocean Freight 40HC $2,500, BAF $420, Buy for 2 × 40HC $2,920, and "Then: the sailing search CNSHA →
+  AEJEA via SGSIN"
+- 3: "2 space configurations still have room for this shipment" naming both, Confirm off until a reason is picked; the shipment is on
+  CL-MSCU-… with no space configuration and the skip reason CUSTOMER_REQUEST; History "Space match skipped"
+- 4: "Confirm shows the warning first"; "CMDU may reject this booking"; the shipment is on ORIENT-…'s configuration; History
+  "Space overage"
+- 5: the same table without Remaining, the reason with Change the reason / Back to the steering, "#1 on the steering" on the
+  steering's contracts; a contract taken there is booked unsteered
+
+**Status:** PASS (2026-12-21, automated: cypress/e2e/contract-lookup.cy.js 3/3 and cypress/e2e/where-to-book-dialog.cy.js 2/2 in Edge on
+the built app and the dev server; src/utils/contractLookup.test.js 16/16, src/components/shared/ContractLookup.test.jsx 10/10;
+tests/contract-price.test.js 24/24)
+
+---
+
 ### TC-149: The pre-release audit of 0.91.24 (2026-12-20, TKT-YDVK9J)
 **Feature:** lib/steering-dashboard.js carrierView (one row per contract), CarrierCount.jsx, lib/validation/issues.js (stop, drain,
 sweepNow, the cause taken over, cause_kind), server.js gracefulShutdown, lib/validation/dependencies.js, scripts/export-sample-data.js
@@ -1745,7 +1783,7 @@ NLRTM → USNYC for Orient, ETD in 20 days: A with 2 × 40HC, B with 1 × 20DC, 
 6. Pick option 1; Book on MAEU-…; then Book anyway; leave the sailing search
 7. Shipment A → History; then Carrier Booking → Send Booking Request
 8. Shipment B → Where to book; pick option 1
-9. Don't use the steering: search contracts…; pick Transit time; Search contracts; take HLCU-…; Confirm Selection
+9. Don't use the steering: search contracts…; pick Transit time; Search contracts; Use this routing on HLCU-…; Confirm selection (since 2026-12-21 the contract lookup, TC-150)
 10. New Shipment: Orient, NLRTM → USNYC, 2 × 40HC typed in the containers, Central; open the contract step
 
 **Expected Result:**
@@ -2081,7 +2119,7 @@ SpaceConfigurationsPage (35); cypress/e2e/space-config-form.cy.js 2/2 in Edge; a
 7. On Overview, Request Service (Export), pick Customs Clearance, type notes, then press Back
 8. Open New Shipment and change the address (as the command palette does); open it again, type a Booking Reference, change the address again; then Cancel
 9. On the VGM page, type in Details, then stay idle past the timeout
-10. On Cargo, Add Container, type "ZQX12345" as the number, then stay idle past the timeout
+10. On Cargo, Add Container, type "ZQX12345" as the number, then stay idle past the timeout and move the mouse before the 15-second check comes round
 
 **Expected Result:**
 - 1: each time the page stays (the address goes back to Cargo after Back), the form shows its field errors, and "Container form: incomplete or invalid fields: …" says why; the user stays signed in
@@ -2093,9 +2131,9 @@ SpaceConfigurationsPage (35); cypress/e2e/space-config-form.cy.js 2/2 in Edge; a
 - 7: "Export service requested", then the previous page; the request is there with the notes
 - 8: the first time the other page opens (untouched); the second time the page stays, "New shipment: missing required fields: …" says why, and the address goes back to shipments/new; Cancel asks "Discard your changes to this shipment?" and opens the Shipments list
 - 9: the notes are saved, then the sign-in page says "Logged out due to inactivity" (nothing discarded)
-- 10: the sign-in page says "Logged out due to inactivity. Not saved, so discarded: Container form."; the number is in neither the browser's local nor session storage, and no container was added
+- 10: the mouse move signs out at once (it doesn't count as fresh activity: fixed 2026-12-21); the sign-in page says "Logged out due to inactivity. Not saved, so discarded: Container form."; the number is in neither the browser's local nor session storage, and no container was added
 
-**Status:** PASS (2026-12-04, automated: cypress/e2e/leave-page-registry.cy.js 10/10, cypress/e2e/shipment-advance-bar.cy.js 3/3, src/navigationGuard.test.jsx 11/11)
+**Status:** PASS (2026-12-04, automated: cypress/e2e/leave-page-registry.cy.js 10/10, cypress/e2e/shipment-advance-bar.cy.js 3/3, src/navigationGuard.test.jsx 11/11; step 10 with the mouse move: 2026-12-21, leave-page-registry.cy.js 10/10 in Edge on the built app and the dev server, src/hooks/useIdleLogout.test.jsx 14/14)
 
 ---
 

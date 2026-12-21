@@ -508,10 +508,15 @@ module.exports = function contractsRoutes(app, ctx) {
       const [seen] = row && ctx.applyShipmentAccessFilter ? await ctx.applyShipmentAccessFilter([ctx.mapShipment(row)], req.user, req) : [];
       if (seen) containers = await query("SELECT size, type, is_dg, dg_class, dg_un_number, gross_weight_kg, volume_cbm, is_non_operating_reefer FROM containers WHERE shipment_id=$1", [row.id]);
     } else if (q.containers) containers = contractPrice.containersFromParam(q.containers);
-    if (!containers.length || !Array.isArray(results)) return results;
+    if (!Array.isArray(results) || !results.length) return results;
     const usd = ctx.usdConverter ? await ctx.usdConverter() : null;
     const date = String(q.etd || q.crd || "").slice(0, 10);
-    return results.map(r => ({ ...r, price: contractPrice.priceFor({ rates: r.rates || [], containers, routingId: r.routingId || "", date, usd, isOceanFreight: ctx.isOceanFreight }) }));
+    // oceanRates on every match (the contract lookup's Rates USD column before the shipment has containers, 2026-12-21);
+    // the price only with containers, as before.
+    return results.map(r => {
+      const args = { rates: r.rates || [], routingId: r.routingId || "", date, usd, isOceanFreight: ctx.isOceanFreight };
+      return { ...r, oceanRates: contractPrice.oceanRates(args), ...(containers.length && { price: contractPrice.priceFor({ ...args, containers }) }) };
+    });
   };
   app.get("/api/contracts/match", async (req, res) => {
     if (await isRemote()) {

@@ -11,12 +11,35 @@ import http from "http";
 // (/api/sanctions/import-csv). The Host header is passed through unchanged, so links the server
 // builds from it (password reset, invites, share links) point at the dev frontend, not :3001.
 // /ws (WebSocket) stays on Vite's proxy.
+// The preview server (vite preview, the built app) has the same pipe since 2026-12-21: CI's Cypress jobs test the built app,
+// and /ws reaches the monolith there too (preview.proxy defaults to server.proxy).
 //
 // root: on Windows, a working directory with a lower-case drive letter (c:…, as a VS Code terminal opens in) made every
 // vite build fail with "[vite:html-inline-proxy] … No matching HTML proxy module found" (index.html's inline <style>); with
 // C:… it built (found 2026-12-04, first taken for an intermittent failure). The project root is given with the drive
 // letter in capitals, so the build works from either.
 const root = process.cwd().replace(/^[a-z]:/, (d) => d.toUpperCase());
+function apiPassthrough(req, res, next) {
+  if (!/^\/api(\/|\?|$)/.test(req.url)) return next();
+  const proxyReq = http.request(
+    { hostname: "localhost", port: 3001, path: req.url, method: req.method, headers: req.headers },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode, proxyRes.headers);
+      proxyRes.pipe(res);
+      // A break mid-body must reach the browser as a failed request, not a hang.
+      proxyRes.on("error", () => res.destroy());
+      proxyRes.on("aborted", () => res.destroy());
+    }
+  );
+  proxyReq.on("error", (e) => {
+    if (res.headersSent) return res.destroy();
+    res.writeHead(502, { "Content-Type": "text/plain" });
+    res.end(`API proxy error: ${e.message}`);
+  });
+  // The browser gave up (navigation, abort): stop the upstream request too.
+  res.on("close", () => { if (!res.writableFinished) proxyReq.destroy(); });
+  req.pipe(proxyReq);
+}
 export default defineConfig({
   root,
   plugins: [
@@ -24,27 +47,10 @@ export default defineConfig({
     {
       name: "api-passthrough",
       configureServer(server) {
-        server.middlewares.use((req, res, next) => {
-          if (!/^\/api(\/|\?|$)/.test(req.url)) return next();
-          const proxyReq = http.request(
-            { hostname: "localhost", port: 3001, path: req.url, method: req.method, headers: req.headers },
-            (proxyRes) => {
-              res.writeHead(proxyRes.statusCode, proxyRes.headers);
-              proxyRes.pipe(res);
-              // A break mid-body must reach the browser as a failed request, not a hang.
-              proxyRes.on("error", () => res.destroy());
-              proxyRes.on("aborted", () => res.destroy());
-            }
-          );
-          proxyReq.on("error", (e) => {
-            if (res.headersSent) return res.destroy();
-            res.writeHead(502, { "Content-Type": "text/plain" });
-            res.end(`API proxy error: ${e.message}`);
-          });
-          // The browser gave up (navigation, abort): stop the upstream request too.
-          res.on("close", () => { if (!res.writableFinished) proxyReq.destroy(); });
-          req.pipe(proxyReq);
-        });
+        server.middlewares.use(apiPassthrough);
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use(apiPassthrough);
       },
     },
     {

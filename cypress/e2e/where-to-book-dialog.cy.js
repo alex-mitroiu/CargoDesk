@@ -150,13 +150,17 @@ describe("Where to book, the pop-up", () => {
     cy.get('[data-testid="wtb-without-reason-code"]').select("TRANSIT_TIME");
     cy.get('[data-testid="wtb-without-search"]').click();
 
-    cy.get('[data-testid="shipment-form-contract-picker-unsteered"]', { timeout: 20000 }).should("contain", "reason: Transit time");
-    cy.get(`[data-testid="shipment-form-contract-picker-contract-${maeu.id}"]`).should("be.disabled");
-    cy.get(`[data-testid="shipment-form-contract-picker-contract-${maeu.id}-unpriced"]`).should("contain", "20DC");
-    cy.get(`[data-testid="shipment-form-contract-picker-contract-${hlcu.id}-buy"]`).should("contain", "$1,850");
+    // The contract lookup (§8.75): a contract number's row opens into its route lines (a long list starts closed).
+    const openGroup = number => cy.get(`[data-testid="contract-lookup-group-${number}-toggle"]`).then($b => { if ($b.attr("aria-expanded") !== "true") cy.wrap($b).click(); });
+    cy.get('[data-testid="contract-lookup-unsteered"]', { timeout: 20000 }).should("contain", "reason: Transit time");
+    openGroup(maeu.contractNumber);
+    openGroup(hlcu.contractNumber);
+    cy.get(`[data-testid="contract-lookup-line-${maeu.id}-0-use"]`).should("be.disabled");
+    cy.get(`[data-testid="contract-lookup-line-${maeu.id}-0-unpriced"]`).should("contain", "20DC");
+    cy.get(`[data-testid="contract-lookup-line-${hlcu.id}-0-buy"]`).should("contain", "$1,850");
     cy.screenshot("wtbd-4-search", { capture: "viewport" });
-    cy.get(`[data-testid="shipment-form-contract-picker-contract-${hlcu.id}"]`).click();
-    cy.get('[data-testid="shipment-form-contract-picker-confirm-btn"]').click();
+    cy.get(`[data-testid="contract-lookup-line-${hlcu.id}-0-use"]`).click();
+    cy.get('[data-testid="contract-lookup-confirm-btn"]').click();
     leaveSailingSearch();
 
     cy.get('[data-testid="shipment-schedules-steering-off"]', { timeout: 20000 }).should("contain", "Booked without the steering, from the contract search: Transit time");

@@ -1369,7 +1369,108 @@ Found while testing:
   photographed against a local port that accepts and never answers.
 - The suite's PDF render service left its headless Edge running after the run; stopped by its profile.
 
-### 2026-12-21: the board's bugs fixed, and CI made to run every suite (uncommitted)
+### 2026-12-21: the pre-push run of everything CI runs (the Cypress split, the idle fix and the contract lookup together)
+
+The user: "run the tests first, then create the commit and push … better than having additional failures on github". On the CI
+replica, the way the three CI jobs run, with all three changes in place:
+
+| Job | Result |
+|---|---|
+| Frontend: Vitest, all files | **912/912 in 91 files** (the first run: 911/912, `assistantKnowledge.test.js`: data/assistant-knowledge.json was stale after the User Manual and DFS edits; rebuilt with `npm run build:assistant-knowledge`, 216 passages) |
+| Backend: the monolith and all seven services, one start, the 187 files in CI's order (`npm test`'s 168, then every service suite and toggle) | **186/187**; `space-config-contract-first.test.js` 81/82 (below), then **5 runs of it, 82/82 each**, with `allocations-crud` 53/53, `space-config-lines` 32/32, `where-to-book` 23/23 |
+| Cypress job 1 of 2 (all 8 processes, `vite build` with NODE_ENV=production, `vite preview`, Edge) | **152/152 in 5:10** (build 13.2 s; the production bundle, 4,073 KiB; `/api` through :5173 200) |
+| Cypress job 2 of 2 | **203/203 in 4:28** (build 13.4 s) |
+
+The backend failure was a real bug, older than this work: routes/allocations.js reads a space configuration's added routings back
+`ORDER BY created_at, id`, and two routings added in one save usually got the same millisecond, so they came back in the order of
+their random ids. The /match check expected the first one sent; it passed in earlier runs (and CI #151) by chance. Rows saved
+together now get increasing timestamps and keep the order given.
+
+### 2026-12-21: the contract lookup, the contract search as one table (uncommitted)
+
+The user asked to redesign the contract lookup for lanes without steering on Option A of the September Contract Consumption mockup,
+with three changes (Best Buy Rate for Consumption, the reference for Routing, the routing count under the contract number). The
+mockup (https://claude.ai/artifact/AEzqoSoEjAgKE1q61kfmWp, real rows of the user's Shanghai → Jebel Ali lane) drew those and seven
+points; all seven were decided as drawn. ARCHITECTURE.md §8.75, TC-150.
+
+| Change | What |
+|---|---|
+| The table | `src/components/shared/ContractLookup.jsx` + `src/utils/contractLookup.js` (pure): contract numbers → references → route lines, Use this routing, Confirm selection; rendered by `ContractPickerModal` where no steering covers the lane and after "Don't use the steering" |
+| Best buy rate, Rates USD | the server's price for the shipment's containers; each type's ocean freight from the price's new `types`; before there are containers, `oceanRates` now on every `/api/contracts/match` result (lib/contract-price.js) |
+| Space in the rows | Remaining per reference; booking a routing books into its configuration (the warning past it); the skip reason only when the routing picked has no configuration while another row has room |
+| Marks | "2 of 3 routings fit"; "Not this shipment's principal"; Suggested on the reference a full one points to, with the buy difference |
+
+| Run | Result |
+|---|---|
+| `tests/contract-price.test.js` | **24/24** (+8: types, oceanRates) |
+| The suites that call /api/contracts/match, on the CI replica with all services | **8/8 files**: contract-applies-to 10, contract-haulage-types 20, contract-routings 55, contract-service-toggle 20 (local and remote), contract-typed-legs 30, quoting-rfq 66, where-to-book-phase2 32 |
+| Vitest `contractLookup.test.js` + `ContractLookup.test.jsx` (new) | **16/16 + 10/10** |
+| Vitest, all files | **912/912 in 91 files** |
+| Cypress in Edge, built app (`vite preview`, as CI) | `contract-lookup` **3/3** (new) in 0:11, `where-to-book-dialog` **2/2** in 0:09 |
+| The same on the dev server (StrictMode) | **3/3** in 0:20, **2/2** in 0:12 |
+
+Found by the real-browser screenshots, fixed before the second run: at Cypress's 1,280 px window the table was wider than the
+pop-up and the Remaining column was cut. The validity takes two lines across two years and the space figures wrap; the table now
+fits. Every process the runs started is stopped (the services through their shutdown routes, the PDF service's Edge by its
+profile).
+
+### 2026-12-21: idle sign-out ends the session at the timeout (uncommitted)
+
+Found while reviewing the slow Cypress specs. The idle check runs every 15 seconds, and less often in a background tab or after
+the computer slept. Activity wrote a fresh time without looking at the old one, so someone who came back after the timeout and
+moved the mouse or typed before the next check kept the session open. Fixed in `src/hooks/useIdleLogout.js`:
+
+| Change | What |
+|---|---|
+| Activity after the timeout | reads the shared last-activity time first; once the timeout has passed it signs out (the usual idle sign-out: edits that pass are saved, the rest discarded) instead of writing a fresh time |
+| Coming back to the tab | a tab that becomes visible again, or a window that gets the focus back, checks at once instead of waiting for its slowed timer |
+| Once per sign-in | activity and the check share one guard, so the sign-out runs once |
+
+| Run | Result |
+|---|---|
+| `src/hooks/useIdleLogout.test.jsx` (new, fake clock) | **14/14**; the same file against the old hook: 4 fail (activity after the timeout, the repeat guard, visible again, focus back) |
+| Vitest, all files | **886/886 in 89 files** |
+| `leave-page-registry.cy.js` in Edge on the CI replica, built app (`vite preview`, as CI) | **10/10 in 0:43** (0:54 in the earlier full built-app run) |
+| The same on the dev server (StrictMode) | **10/10 in 0:58** (78 s in `cypress/spec-timings.json`) |
+
+The spec's first idle case still signs out through the 15-second check; the second now moves the mouse after setting the
+last-activity time far back and expects the sign-out within 5 seconds, so both ways in are covered (TC-132, step 10). Every
+process the runs started is stopped, the PDF service's Edge included.
+
+### 2026-12-21: CI's Cypress job split in two and run against the built app (uncommitted)
+
+CI #151's Cypress job took 15.6 of its 20 minutes, and every new spec took it closer. Before the change, every test file was
+backed up to `Git-CargoDesk/backups/tests-2026-12-21-5451205.zip` (343 files: `tests/`, `cypress/`, the services' tests, the
+Vitest files, the test configs, `package.json` and the workflow).
+
+| Change | What |
+|---|---|
+| Two parallel Cypress jobs | `scripts/cypress-shards.cjs` shares the specs out from `cypress/spec-timings.json` (every spec in exactly one job, longest first into the lighter job; a spec with no time counts as the median); each job has its own runner and empty database |
+| The built app | The jobs run `npm run build` (NODE_ENV=production) and `vite preview` on :5173 instead of the dev server; `vite.config.js` gives the preview server the same `/api` pipe |
+| A limit on the step | Run Cypress stops at 17 minutes, under the job's 20, so a run that hangs still uploads its screenshots |
+| A test for the split | `tests/cypress-shards.test.js`, 28 checks (every spec in exactly one job for one to five jobs; the same split every time; the times read from GitHub's and a local log), last in `npm test` |
+
+Reviewed and left alone: the five slowest specs (house-bl, leave-page-registry, A_login, carrier-booking-fixes, spot-offers)
+already build their data through the API, and their time goes on the screens they test. Fixed waits in all specs come to 6 s.
+
+On the CI replica (Edge, NODE_ENV=test, each run on emptied databases):
+
+| Run | Result |
+|---|---|
+| Job 1 of 2 alone, dev server (27 specs) | **204/204 in 6:48** |
+| Job 2 of 2 alone, dev server (23 specs) | **148/148 in 6:47** |
+| All 50 specs in one run, built app (`vite preview`) | **352/352 in 9:43** (the two runs above: 13:35); A_login 13 s against 41 s |
+| CI's new job step for step, job 1 of 2: all 8 processes, `vite build`, `vite preview` from the repo's config, Cypress | **204/204 in 5:46** (build 16.5 s) |
+| The same, job 2 of 2 | **148/148 in 5:23** (build 22.3 s) |
+| `vite build` with NODE_ENV=test against production | test: React's development build (its warnings in the bundle, 7.8 MB); production: none, 4.1 MB. Hence NODE_ENV=production on the build step |
+| `/api` through the dev and the preview server (new `vite.config.js`) | both piped (502 from the pipe with no monolith), the page 200 |
+| `tests/cypress-shards.test.js` | **28/28** |
+
+Also seen: the preview server logged one WebSocket reset ("ws proxy socket error: ECONNRESET") during A_login, which reloads the
+page between short tests; no test failed. The times file comes from dev-server runs; under the built app's times the split is
+292 s against 270 s. Refresh it from the first CI run's two job logs (`--update`).
+
+### 2026-12-21: the board's bugs fixed, and CI made to run every suite (5451205, CI #151 green)
 
 The user: "let's fix all bugs first then do the CI run".
 
@@ -1399,7 +1500,7 @@ On the CI replica's emptied databases (Node 22, TZ=UTC, no seed step), as the ne
 Also found: one run's data setup lost a request to "other side closed" (Node's fetch reusing a closed connection); it did not
 come back in three more runs, and no server error was logged.
 
-### 2026-12-20: the full system test after v0.91.24, with the QA pass's missing tests written (uncommitted)
+### 2026-12-20: the full system test after v0.91.24, with the QA pass's missing tests written (5451205, CI #151 green)
 
 The QA pass over Ready for Testing and In Testing (2026-12-20) left six tickets partial for want of a test: the carrier
 offices audit's F2–F5 and F7 (TKT-IFZANU) and the first-start audit's R3 (TKT-QXISZ8). The tests now written:

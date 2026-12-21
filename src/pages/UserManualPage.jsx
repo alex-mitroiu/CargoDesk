@@ -519,6 +519,20 @@ const UserManualPage = () => {
             <em>unsteered</em>: it counts against no space configuration, History says <em>Booked without
             steering</em> and the Lane steering block shows <Tag>booked unsteered · not counted</Tag>.{" "}
             <Tag>Book on #1 instead</Tag> on the verdict line goes back to Where to book.</P>
+          <P><strong>The contract lookup.</strong> Where no steering line covers the lane, picking a Central
+            contract opens one table: a row per contract number with how many routings it has (<em>2 of 3
+            routings fit</em> when only some fit your shipment), the carrier, the named account (marked{" "}
+            <em>Not this shipment's principal</em> when it is someone else's), the commodity, the services, the
+            validity, the ocean freight rate for each of your container types, the reference, the{" "}
+            <strong>best buy rate</strong> for your containers (cheapest first; <Tag>Best rate</Tag> on the
+            cheapest) and the space a configuration still has (<strong>Remaining</strong>). Open a row to see its
+            references and route lines (pick-up, port of loading, transshipment ports, port of discharge,
+            delivery) and press <Tag>Use this routing</Tag>, then <Tag>Confirm selection</Tag>. A routing with a
+            space configuration books into it; when your shipment doesn't fit, you see the carrier-may-reject
+            warning first, and a full reference names another under the same contract number that fits. Picking a
+            contract with no configuration while another row still has room asks why (a reason from Master Data →
+            Reason Codes). The search after <Tag>Don't use the steering</Tag> is the same table without the space
+            column.</P>
           <P>The Contract card names the contract, its validity and terms; the charges are on Cost
             Entry, not here. When the shipment's lane has a <strong>Lane steering</strong> line, the card
             lists its options in order, each with its space this week (or for the period): the{" "}

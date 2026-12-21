@@ -133,7 +133,9 @@ describe("Leaving a page saves first, every way out", () => {
   });
 
   // Idle sign-out (the user, 2026-12-04): edits that pass are saved first; the rest are discarded with the page and nothing
-  // is kept on this computer. The shared last-activity time is set far back, so the app's own 15-second check signs out.
+  // is kept on this computer. The shared last-activity time is set far back, so the app's own 15-second check signs out
+  // (the first case), or the next mouse move does, at once: activity after the timeout ends the session rather than keeping
+  // it open (the second case; fixed 2026-12-21).
   const goIdle = () => cy.window().then(win => { win.localStorage.setItem("cargodesk_last_activity", "1"); });
   const storedText = () => cy.window().then(win => JSON.stringify([{ ...win.localStorage }, { ...win.sessionStorage }]));
 
@@ -153,7 +155,8 @@ describe("Leaving a page saves first, every way out", () => {
     cy.contains("button", "Add Container", { timeout: 20000 }).click();
     cy.get('[data-testid="shipment-containers-form-container-number-field"] input').type(typed);
     goIdle();
-    cy.contains("Logged out due to inactivity. Not saved, so discarded: Container form.", { timeout: 30000 }).should("be.visible");
+    cy.get("body").trigger("mousemove");
+    cy.contains("Logged out due to inactivity. Not saved, so discarded: Container form.", { timeout: 5000 }).should("be.visible");
     storedText().should(t => expect(t).not.to.contain(typed));
     api("GET", `/containers?shipmentId=${shipmentId}`).its("body")
       .should(list => expect((Array.isArray(list) ? list : list?.results || []).some(c => String(c.containerNumber || "").includes(typed))).to.eq(false));

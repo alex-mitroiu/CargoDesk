@@ -68,5 +68,29 @@ assert("a per-kg charge on the cargo's weight", Math.round(perKg.totalUsd) === 1
 const odd = priceFor({ rates: [row("OF", 1000, { containerType: "40HC", currency: "XYZ" })], containers: [ctr("40", "HC")], usd });
 assert("a currency with no rate is not converted, not counted 1:1", odd.unconverted.join() === "XYZ" && odd.totalUsd === 0 && !odd.complete);
 
+console.log("\nEach type's ocean freight, and the rates before there are containers (the contract lookup, 2026-12-21)");
+const typesOf = p => Object.fromEntries(p.types.map(t => [t.type, t]));
+const mixT = typesOf(priceFor({ rates: MSC, containers: [ctr("40", "RF"), ctr("40", "HC"), ctr("40", "HC")], usd }));
+assert("types: each container type once, with its count and its own ocean freight", mixT["40RF"].oceanUsd === 2800 && mixT["40RF"].priceAs === "40RF"
+  && mixT["40HC"].count === 2 && mixT["40HC"].oceanUsd === 1200 && !mixT["40HC"].missing, JSON.stringify(mixT));
+const rfT = typesOf(priceFor({ rates: dryPlusReefer, containers: [ctr("40", "RF")], usd }));
+assert("types: a reefer without rows of its own reads its dry type's ocean freight", rfT["40RF"].priceAs === "40HC" && rfT["40RF"].oceanUsd === 1200, JSON.stringify(rfT));
+const missT = typesOf(priceFor({ rates: MSC, containers: [ctr("45", "HC")], usd }));
+assert("types: a type the contract doesn't price is missing, with no ocean freight", missT["45HC"].missing && missT["45HC"].oceanUsd === null, JSON.stringify(missT));
+const flatT = typesOf(priceFor({ rates: [row("OF", 1500)], containers: [ctr("45", "HC")], usd }));
+assert("types: a flat ocean freight row prices the type", flatT["45HC"].oceanUsd === 1500 && !flatT["45HC"].missing, JSON.stringify(flatT));
+const { oceanRates } = require("../lib/contract-price");
+const msOcean = oceanRates({ rates: MSC, usd });
+assert("oceanRates: the per-type ocean freight rows, by type, surcharges left out",
+  msOcean.map(r => `${r.type}:${r.usd}`).join() === "20DC:600,40DC:1100,40HC:1200,40RF:2800", JSON.stringify(msOcean));
+assert("oceanRates: the booked routing's rows plus the contract-wide ones, on the date",
+  oceanRates({ rates: routed, routingId: "R-B", usd }).map(r => r.usd).join() === "950"
+  && oceanRates({ rates: dated, date: "2027-02-01", usd }).map(r => r.usd).join() === "1300");
+assert("oceanRates: converted to USD; an unknown currency gives null, never 1:1",
+  oceanRates({ rates: [row("OF", 3672.5, { containerType: "40HC", currency: "AED" })], usd })[0].usd === 1000
+  && oceanRates({ rates: [row("OF", 1000, { containerType: "40HC", currency: "XYZ" })], usd })[0].usd === null);
+assert("oceanRates: a reefer-only or per-B/L ocean freight row isn't a per-type rate",
+  oceanRates({ rates: [row("OF", 300, { containerType: "40HC", appliesTo: "reefer" }), row("OF", 90, { unit: "per_bl" })], usd }).length === 0);
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

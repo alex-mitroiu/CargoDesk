@@ -153,6 +153,15 @@ jobs:
 
   cypress:
     runs-on: ubuntu-latest
+    # Two parallel jobs since 2026-12-21: one job ran all 50 specs in about 15 of its 20 minutes (CI #151), and every new
+    # spec took it closer. Each job is its own runner with its own empty database and runs its share of the specs, picked by
+    # scripts/cypress-shards.cjs from cypress/spec-timings.json (every spec in exactly one job, the jobs about even; a new
+    # spec with no time yet still runs). More jobs: add a number to `shard`, nothing else. Refresh the times from a run's
+    # logs now and then: node scripts/cypress-shards.cjs --update <log> ...
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # Same misdiagnosis and revert as backend-tests-and-build (see that job's comment) — briefly
     # 30, back to 20 now that the real bug (import-mdm-data.js's process never exiting) is fixed
     # at the source rather than padded around.
@@ -179,8 +188,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Start dev server (background)
-        run: npm run dev &
+      # The built app, not the Vite dev server, since 2026-12-21: on the CI replica the same 50 specs took 9 min 43 s against
+      # the build and 13 min 35 s against the dev server (every test passing both times), as the dev server sends hundreds of
+      # separate modules on each page load and every test loads the page. The monolith and the services start as npm run dev
+      # starts them, then the app is built and served by vite preview on :5173 (vite.config.js gives it the same /api pipe).
+      - name: Start the monolith and all seven services (background)
+        run: npm run server & npm run distribution-service & npm run pdf-render-service & npm run contract-service & npm run mdm-service & npm run screening-service & npm run kanban-service & npm run customer-service &
+
+      # NODE_ENV=production for the build only: with the job's NODE_ENV=test Vite would build React's development version.
+      - name: Build the app
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Serve the built app (background)
+        run: npx vite preview --port 5173 --strictPort &
 
       - name: Wait for API server (port 3001)
         run: npx wait-on http://localhost:3001/api/health --timeout 60000
@@ -194,7 +216,7 @@ jobs:
       - name: Wait for contract-management service (port 3004)
         run: npx wait-on http://localhost:3004/health --timeout 60000
 
-      - name: Wait for Vite (port 5173)
+      - name: Wait for the built app (port 5173)
         run: npx wait-on http://localhost:5173 --timeout 60000
 
       # No seed step since 2026-11-22: the monolith loads its reference data itself on its first start
@@ -202,8 +224,18 @@ jobs:
       # before it answers /api/health, and builds its port caches after that load. So this job runs on exactly what a
       # fresh deployment gets; the old stop / npm run seed / restart steps (and their force-kills) are gone.
 
+      - name: Pick this job's specs
+        id: specs
+        run: |
+          echo "list=$(node scripts/cypress-shards.cjs ${{ matrix.shard }} ${{ strategy.job-total }})" >> "$GITHUB_OUTPUT"
+          node scripts/cypress-shards.cjs --plan ${{ strategy.job-total }}
+
+      # Its own limit, under the job's 20 minutes: a run that hangs or grows too long ends here as a failed step, so the
+      # screenshots below are still uploaded. When the job's own limit fires instead, GitHub cancels the job, and a step
+      # that runs only on failure() is skipped.
       - name: Run Cypress
-        run: npx cypress run --browser chrome
+        timeout-minutes: 17
+        run: npx cypress run --browser chrome --spec "${{ steps.specs.outputs.list }}"
         env:
           CYPRESS_BASE_URL: http://localhost:5173
 
@@ -211,7 +243,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: cypress-screenshots
+          name: cypress-screenshots-${{ matrix.shard }}
           path: cypress/screenshots
           retention-days: 7
 
@@ -219,6 +251,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cypress-videos
+          name: cypress-videos-${{ matrix.shard }}
           path: cypress/videos
           retention-days: 7

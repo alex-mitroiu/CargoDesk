@@ -391,7 +391,7 @@ function ChangelogEntry({ entry, defaultOpen }) {
 const ARCHITECTURE_ARTIFACT_URL = "https://claude.ai/code/artifact/9515fbd6-accd-4295-93c6-cd54882d3abb";
 
 const FRONTEND_DOMAINS = [
-  { name: "Shipment Core", color: "#e8a217", items: ["ShipmentsPage", "ShipmentFormPage + LegsTable", "ShipmentDetailPage (Overview)"] },
+  { name: "Shipment Core", color: "#e8a217", items: ["ShipmentsPage", "ShipmentFormPage + LegsTable", "ShipmentDetailPage (Overview)", "Contract lookup + Where to book (picking a contract)"] },
   { name: "Embedded on Overview", color: "#4db3e8", items: ["ServicesPanel", "ShipmentHeaderBar (on every shipment page)", "ShipmentAdvanceBar (»)", "MilestonePanel", "MessagesDrawer / EdiMessagesDrawer"] },
   { name: "Promoted Sub-pages (8)", color: "#2dcc8f", items: ["Cargo / Containers", "Parties & Offices", "Contracts & Schedules (schedules/: RouteGlobe, RouteRail, SpacePanel) + ScheduleHistoryPanel", "Milestones", "Tickets", "Invoice Entry", "Cost Entry", "GP Overview"] },
   { name: "Dashboards, MDM & Admin", color: "#a855f7", items: ["DashboardPage + Command Center", "12 × MdmXPage reference data", "Kanban / Test Cases · Plans · Runs", "AppSettingsPage"] },
@@ -400,7 +400,7 @@ const FRONTEND_DOMAINS = [
 const BACKEND_DOMAINS = [
   { name: "shipments.js", items: "CRUD, legs, containers, container-events, messages" },
   { name: "shipment-ops.js", items: "cost-lines, milestones, documents, services, schedules" },
-  { name: "contracts.js", items: "contracts, entity-events" },
+  { name: "contracts.js", items: "contracts, entity-events, the contract match (priced for the shipment's containers)" },
   { name: "allocations.js", items: "space configurations" },
   { name: "customers.js", items: "customers, sanctions, FX" },
   { name: "mdm.js", items: "carriers, vessels, ports, lanes, commodities" },
