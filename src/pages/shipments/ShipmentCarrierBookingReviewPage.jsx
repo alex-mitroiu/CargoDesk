@@ -17,6 +17,7 @@ import { IconCheck, IconClose, IconAnchor, IconFile, IconRefresh, IconUpload } f
 import { dcsaLabel } from "../../utils/dcsaCodes";
 import { bookingBanner } from "../../utils/bookingBanner";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
+import { EmailBookingAnswer } from "../../components/shared/BookingByEmail";
 
 // Only a booking answer counts as the carrier's response: the shipment's thread also carries SI, VGM and
 // customs traffic and, since TKT-KG4E49, cancellation requests.
@@ -385,6 +386,10 @@ const ShipmentCarrierBookingReviewPage = ({ shipment, onBack, onRefresh, onGoToD
           {demoCarrier && <span style={{ fontSize: 11.5, color: HZ.textMuted }}>This carrier is played by the built-in DCSA simulator: answer it from Test Tools → DCSA Carrier.</span>}
         </div>
       )}
+
+      {/* Booked by e-mail (no DCSA connection, §8.77): the carrier answers by e-mail, so a person records its answer here, under the
+         banner that says so (pre-release audit of 0.91.25, A5). */}
+      <EmailBookingAnswer shipment={shipment} booking={booking} canEdit={canEdit} onRecorded={() => { load(); onRefresh?.(); }} />
 
       {/* What didn't work when CargoDesk last called the carrier (story TKT-CDKTEN): beside the booking's status, never in it. */}
       {connError && <div style={{ marginBottom: 16 }}><ConnectionLine error={connError} carrier={carrierName} testId="carrier-booking-connection" /></div>}

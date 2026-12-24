@@ -45,6 +45,35 @@ module.exports = function carrierOfficeRoutes(app, ctx) {
   app.delete("/api/carrier-coverage/:id", write, async (req, res) => send(res, await co.removeCoverage(req.params.id, actorOf(req))));
   app.put("/api/carriers/:code/account-numbers", write, async (req, res) => send(res, await co.saveAccountNumbers(req.params.code, req.body || {}, actorOf(req))));
 
+  // "Book by e-mail" (§8.77): the demo carrier doesn't stand in for this carrier; without a connection it's booked by e-mail.
+  app.put("/api/carriers/:code/book-by-email", write, async (req, res) => send(res, await co.setBookByEmail(req.params.code, !!req.body?.on, actorOf(req))));
+
+  // ─── Line agents (2026-12-23, §8.77): Master Data → Suppliers → Line Agents ───────────────────────
+  // Every carrier's offices as one list (one profile = one agency for one carrier), one profile with its coverage, desks and
+  // history, and the profile's own writes. The office and coverage rules are the same as above.
+  app.get("/api/line-agents", auth(), async (req, res) => ok(res, await co.lineAgents()));
+  app.get("/api/line-agents/:id", auth(), async (req, res) => {
+    const r = await co.lineAgent(req.params.id);
+    return r ? ok(res, r) : err(res, "Not found", 404);
+  });
+  app.post("/api/line-agents", write, async (req, res) => {
+    const body = req.body || {};
+    if (!body.carrierCode) return err(res, "Pick the carrier this line agent acts for");
+    const r = await co.createOffice(body.carrierCode, body, actorOf(req));
+    return r.error ? err(res, r.error, r.status || 400) : ok(res, await co.lineAgent(r.office.id), 201);
+  });
+  app.put("/api/line-agents/:id", write, async (req, res) => {
+    const r = await co.updateOffice(req.params.id, req.body || {}, actorOf(req));
+    return r.error ? err(res, r.error, r.status || 400) : ok(res, await co.lineAgent(req.params.id));
+  });
+  // A port or country the profile covers, for its own carrier.
+  app.post("/api/line-agents/:id/coverage", write, async (req, res) => {
+    const office = await co.officeById(req.params.id);
+    if (!office) return err(res, "Not found", 404);
+    const r = await co.addCoverage(office.carrierCode, { ...(req.body || {}), officeId: office.id }, actorOf(req));
+    return r.error ? err(res, r.error, r.status || 400) : ok(res, await co.lineAgent(office.id), 201);
+  });
+
   // ─── A shipment's carrier offices ───────────────────────────────────────────
   // Its carrier offices are screened by name (as the Line Agent parties were), so a change re-screens it, keeping a
   // compliance officer's override (routes/shipments.js maybeRescreen).

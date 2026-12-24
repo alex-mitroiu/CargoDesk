@@ -94,7 +94,8 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       return r;
     };
     const madrid = await office({ name: `Hapag-Lloyd Spain Madrid ${rand}`, unlocode: "ESMAD", address1: "Paseo de la Castellana 95", postalCode: "28046",
-      city: "Madrid", countryIso2: "ES", contactName: "Bookings desk", contactPhone: "+34 91 590 7100", contactEmail: "es.bookings@hlag.example",
+      city: "Madrid", countryIso2: "ES", desks: { bookings: { person: "Ana Ortiz", phone: "+34 91 590 7100", email: "es.bookings@hlag.example" },
+        general: { email: "es.info@hlag.example", phone: "+34 91 590 7000" } },
       capabilities: ["documentation", "port_agency"], hours: [{ days: ["Mon", "Tue", "Wed", "Thu", "Fri"], startTime: "08:30", endTime: "18:00" }] });
     assert("an office located at an inland UN/LOCODE (Madrid, ESMAD) is added (201)", madrid.status === 201 && madrid.body.unlocode === "ESMAD", JSON.stringify(madrid.body));
     assert("…with its working hours", madrid.body.hours?.length === 1 && madrid.body.hours[0].days.length === 5, JSON.stringify(madrid.body.hours));
@@ -262,6 +263,8 @@ const inDays = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     assert("the carrier booking office is Madrid, located at ESMAD (not the port of loading)", cbo?.partyName === madrid.body.name && cbo?.UNLocationCode === "ESMAD",
       JSON.stringify(cbo));
     assert("…with its address and contact", cbo?.address?.city === "Madrid" && cbo?.partyContactDetails?.[0]?.email === "es.bookings@hlag.example", JSON.stringify(cbo));
+    assert("…the contact being its Bookings desk (line agents, §8.77): its person, e-mail and phone", cbo?.partyContactDetails?.[0]?.name === "Ana Ortiz"
+      && cbo?.partyContactDetails?.[0]?.phone === "+34 91 590 7100", JSON.stringify(cbo?.partyContactDetails));
     const codes = body?.documentParties?.bookingAgent?.identifyingCodes;
     assert("the booking agent carries our customer number (ZZZ, with the code list name)", codes?.[0]?.codeListProvider === "ZZZ" && codes[0].partyCode === "ES00041207"
       && codes[0].codeListName === "hlagCustomerNumber", JSON.stringify(body?.documentParties?.bookingAgent));

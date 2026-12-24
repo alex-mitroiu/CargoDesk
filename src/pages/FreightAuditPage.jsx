@@ -13,6 +13,7 @@ import DataTable, { TableToolbar } from "../components/shared/DataTable";
 import useTableQuery from "../hooks/useTableQuery";
 import CarrierCombobox from "../components/shared/CarrierCombobox";
 import { IconFileCertificate, IconSearch, IconClose, IconUpload, IconEye } from "../components/primitives/Icon";
+import AgentEmailModal from "../components/shared/AgentEmailModal";
 
 // ─── Freight Audit & Payment ────────────────────────────────────────────────
 // Reconciles a carrier's own submitted invoice against what was actually contracted (or already
@@ -293,6 +294,7 @@ const InvoiceDetailModal = ({ invoiceId, shipments, navigate, onClose, onChanged
   const [loading, setLoading] = useState(true);
   const [disputing, setDisputing] = useState(null); // line id currently in the dispute-reason prompt
   const [disputeReason, setDisputeReason] = useState("");
+  const [mailing, setMailing] = useState(null); // a disputed line being e-mailed to the issuing agent (§8.77)
   const [busyLineId, setBusyLineId] = useState(null);
 
   const load = useCallback(() => {
@@ -410,6 +412,9 @@ const InvoiceDetailModal = ({ invoiceId, shipments, navigate, onClose, onChanged
                       {l.status === "disputed" && l.resolutionNotes && (
                         <span style={{ fontSize: 11, color: T.textMuted, fontStyle: "italic" }} title={l.resolutionNotes}>reason noted</span>
                       )}
+                      {l.status === "disputed" && (
+                        <Btn size="sm" variant="secondary" onClick={() => setMailing(l)} data-testid={`dispute-email-${l.id}`} style={{ marginLeft: 6 }}>E-mail the dispute</Btn>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -419,6 +424,12 @@ const InvoiceDetailModal = ({ invoiceId, shipments, navigate, onClose, onChanged
 
           {invoice.notes && <p style={{ fontFamily: T.body, fontSize: 12.5, color: T.textMuted, margin: 0 }}>Notes: {invoice.notes}</p>}
         </div>
+      )}
+      {mailing && (
+        <AgentEmailModal title={`E-mail the dispute — ${mailing.description || mailing.serviceCode || "line"}`} testId="dispute-email"
+          fromText="Sent from the shipment's export office mailbox. The line stays disputed until a corrected invoice or credit note comes."
+          load={() => api.carrierInvoices.disputeEmail(mailing.id)} send={body => api.carrierInvoices.sendDisputeEmail(mailing.id, body)}
+          onClose={() => setMailing(null)} />
       )}
       {disputing && (
         <Modal title="Dispute line" onClose={() => setDisputing(null)} width={420}>

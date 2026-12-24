@@ -726,6 +726,12 @@ coverage; a port beats its country; with no billing row the booking or import of
 carrier or a port changes. The export side can pick another office for the first two, the import side for the other
 two. The booking goes to the booking office, named at its own location, with our customer number at the carrier for the
 export office's legal entity; the freight is payable at the billing office of the side that pays it.
+**Line agents** (ARCHITECTURE.md §8.77, 2026-12-23): the carrier offices are kept as line agents in Master Data → Suppliers →
+Line Agents, one profile per agency and carrier, never customers. Each has desks (Bookings, Documentation & B/L, Import & release,
+Equipment & D&D, Accounts, General as the fallback), and CargoDesk fills in the right one when it writes to the agent: the
+booking request's booking office contact, Send by e-mail by document, Freight Audit's dispute e-mail, the release request from
+the Arrival Notice page. A carrier with no DCSA connection is booked by e-mail: the BR01 goes to the booking agent's Bookings desk
+(shown, changeable), and a person records the carrier's answer on Booking & Review, which then counts as a DCSA answer.
 **The Details page** (ARCHITECTURE.md §8.54, 2026-11-18): drawn in Trade Horizon Next, like Contracts & Schedules: the
 booking card (the carrier's answer, the references, Freight Terms), then the carrier offices and the payment terms, each
 foldable (open the first time, then as the user left it, in their browser), the contract and the booking request (equipment,
@@ -1004,6 +1010,8 @@ and `loop_code_ports` (carrier service loops and their directional rotations), `
 | **Master B/L** | The carrier's own bill of lading for the shipment, drafted from the Shipping Instructions; CargoDesk reviews and approves the draft, the carrier issues it, and CargoDesk keeps it (a copy from its data, or its PDF) and where its originals or eBL are until the carrier releases the cargo (§5.12). |
 | **VGM evidence / VG01** | What a VGM declaration rests on (weighbridge ticket, weight calculation) and the printable VGM Declaration CargoDesk generates for it. |
 | **Carrier office** | One of a carrier's own offices or companies (e.g. Hapag-Lloyd's Madrid office, its Barcelona company). Per port or country it books (export), handles the arrival (import) or bills us; a shipment gets four: booking, origin billing, import office, destination billing. Replaced the "Line Agent (Export / Import)" parties in November 2026. |
+| **Line agent** | Since December 2026 the name for a carrier office in Master Data → Suppliers → Line Agents: one agency's profile for one carrier, with its desks (an address per kind of message) and the ports and countries it covers. |
+| **Desk** | One of a line agent's addresses: Bookings, Documentation & B/L, Import & release, Equipment & D&D, Accounts, General (used when the desk needed has no e-mail). |
 | **Booking escalation** | Handing a rejected, changed or unanswered booking to OCC/AY or CCL/CO (and on to Trade/AY) for an alternative, which OCC/BK then books as instructed (§5.12). |
 | **Lane steering** | The carrier order per trade lane (for everyone or one customer), shown as Where to book when a contract is assigned and tried first by escalations (§5.3, §5.12). |
 | **Where to book** | The Lane Steering line for a shipment with each option's status and free space, and the pick: the first option with space (§5.3). |

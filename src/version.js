@@ -2,12 +2,18 @@
 // Increment MAJOR.MINOR.PATCH manually before each release.
 // Add an entry to CHANGELOG with a short summary of changes.
 
-export const VERSION   = "0.91.24";
-export const BUILD     = "2026-12-20";
-export const CODENAME  = "Soundings";
-export const BUILD_FINGERPRINT = "53c32fdf";
+export const VERSION   = "0.91.25";
+export const BUILD     = "2026-12-24";
+export const CODENAME  = "Husbandry";
+export const BUILD_FINGERPRINT = "25bf7933";
 
 export const CHANGELOG = [
+  {
+    version:  "0.91.25",
+    date:     "2026-12-24",
+    codename: "Husbandry",
+    summary:  "Line agents under Suppliers, and booking by e-mail — Master Data gets a Suppliers section with Carriers and Line Agents: the carriers' local agents, one profile per agency and carrier (Same company when two share a tax number), each with desks (Bookings, Documentation & B/L, Import & release, Equipment & D&D, Accounts, General) that CargoDesk fills in when it writes to the agent, and the ports and countries it covers, edited on the profile; the carrier's profile shows who covers what. A carrier with no DCSA connection is booked by e-mail: the BR01 goes to the booking agent's Bookings desk (shown, and changeable), the carrier's answer is recorded on Booking & Review, and updates and cancellations go the same way; Freight Audit e-mails a dispute to the agent that issued the invoice, and the Arrival Notice page asks the import agent for release. The agent records old tests left in Customers are gone. Also since 0.91.24: the contract lookup on lanes without steering as one table (the best buy rate, rates per container type, the space left, the routings), Reason Codes and Charge Codes switched on and off instead of deleted, the idle sign-out ending at the timeout, the board's bugs fixed, and CI running every suite with Cypress in two jobs. Plus the pre-release audit (six findings fixed, among them the e-mail cancellation on every path that cancels a booking).",
+  },
   {
     version:  "0.91.24",
     date:     "2026-12-20",

@@ -294,7 +294,7 @@ const AllocationForm = ({ init = {}, onSave, onCancel }) => {
 
 // ─── Page: Carrier Registry ───────────────────────────────────────────────────
 
-const CarriersPage = ({ carriers, onAdd, onEdit, onDelete }) => {
+const CarriersPage = ({ carriers, onAdd, onEdit, onDelete, onOpenLineAgent }) => {
   const { canManageMdm } = useAuth();
   const [modal,          setModal]          = useState(null);
   const [confirm,        setConfirm]        = useState(null);
@@ -359,7 +359,7 @@ const CarriersPage = ({ carriers, onAdd, onEdit, onDelete }) => {
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <ActionMenu items={[
-                { icon: IconBuilding, label: "Offices & Coverage", onClick: () => setProfileCarrier(c) },
+                { icon: IconBuilding, label: "Line agents & accounts", onClick: () => setProfileCarrier(c) },
                 ...(canManageMdm ? [{ icon: IconPencil, label: "Edit", onClick: () => setModal(c) }] : []),
                 { icon: IconClipboard, label: "History", onClick: () => setHistoryCarrier(c) },
                 ...(canManageMdm ? [{ icon: IconClose, label: "Remove", variant: "danger", onClick: () => setConfirm(c.code) }] : []),
@@ -403,7 +403,7 @@ const CarriersPage = ({ carriers, onAdd, onEdit, onDelete }) => {
           onClose={() => setHistoryCarrier(null)} />
       )}
       {profileCarrier && (
-        <CarrierProfileModal carrier={profileCarrier} canEdit={canManageMdm} onClose={() => setProfileCarrier(null)} />
+        <CarrierProfileModal carrier={profileCarrier} canEdit={canManageMdm} onClose={() => setProfileCarrier(null)} onOpenLineAgent={onOpenLineAgent} />
       )}
       {groupModal && (
         <GroupMembersModal

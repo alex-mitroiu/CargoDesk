@@ -22,6 +22,7 @@ import ConnectionLine, { fmtClock } from "../../components/shared/ConnectionLine
 import { Modal } from "../../components/primitives/Modal";
 import { FoldSection, FactsPills, useFolds } from "../../components/shared/FoldSection";
 import { PillNav, GlowEdge, DotPill, frameStyle, sectionLabelStyle, ctaStyle, pillBtnStyle, fmtDate } from "./schedules/SchedulesParts";
+import { EmailBookingSend } from "../../components/shared/BookingByEmail";
 
 // ─── Carrier Booking — Details ────────────────────────────────────────────────
 // The outbound half of a booking: what we're asking the carrier for, and the Send action itself. Sibling to Review (the
@@ -68,11 +69,11 @@ const subline = ({ status, booking, bookable, connection, carrier }) => {
   if (status === "Rejected") return `Answered ${fmtDate(booking?.respondedAt)}: see the Review page.`;
   if (status === "Cancelled") return `Cancelled ${by(booking?.cancelledAt, booking?.cancelledBy)}${booking?.cancelReason ? ` · ${booking.cancelReason}` : ""}.`;
   if (!bookable) return connection
-    ? `No DCSA connection for ${carrier}, so it can't be booked from CargoDesk. Set one up under Carrier Integrations${connection.simulatorAvailable === false ? ", or turn on App Settings → Demo carrier for a demo" : ""}.`
+    ? `No DCSA connection for ${carrier}: the booking request goes by e-mail to its booking agent (below). A connection can be set up under Carrier Integrations${connection.simulatorAvailable === false ? ", or App Settings → Demo carrier for a demo" : ""}.`
     : "Checking the carrier's DCSA connection…";
   return "Check the offices, the payment terms and the equipment, then send the booking request at the bottom of the page.";
 };
-const sendBlockedWhy = ({ status, bookable }) => (!bookable ? "No DCSA connection for this carrier."
+const sendBlockedWhy = ({ status, bookable }) => (!bookable ? "No DCSA connection for this carrier: it goes by e-mail."
   : status === "Pending" ? "Sent: waiting for the carrier's answer." : status === "Confirmed" ? "Confirmed by the carrier." : "");
 
 const factLabel = () => ({ display: "block", fontFamily: HZ_MONO, fontSize: 9.5, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: HZ.textMuted, marginBottom: 2 });
@@ -296,6 +297,17 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
   const outage = !!connError?.known?.outage;
   const canSend = canEdit && bookable && (sendFailed || waitOver || (status !== "Pending" && status !== "Confirmed"));
   const outboundMessages = messages.filter(m => m.direction === "out");
+
+  // The e-mail path's own checks before it builds and sends the BR01 (§8.77): the credit hold blocks, as for a DCSA send; the space
+  // warning asks again and never blocks (S7).
+  const emailPreflight = async () => {
+    const gate = await resolveCreditGate(shipment);
+    if (gate.blocked) { setCreditHoldModal({ holds: gate.holds }); return false; }
+    if (!shipment.allocationId) return true;
+    const sc = await api.shipments.spaceCheck(shipment.id).catch(() => null);
+    if (!sc?.over) return true;
+    return new Promise(resolve => setSpaceWarn({ ...sc, resolve }));
+  };
 
   const handleSend = async ({ resendAfterTimeout = false, spaceSeen = false } = {}) => {
     if (!canSend || sending) return;
@@ -608,7 +620,11 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
               on the page, beside Send; Send waits while something is needed). */}
           {canEdit && canSend && <BeforeYouSend shipmentId={shipment.id} reloadKey={extVersion} onNeeds={setNeeds} />}
 
-          {canEdit && (
+          {/* No DCSA connection: the booking request goes by e-mail to the booking agent's Bookings desk (§8.77). */}
+          {connection && !bookable && (
+            <EmailBookingSend shipment={shipment} booking={booking} canEdit={canEdit} beforeSend={emailPreflight} onSent={load} />
+          )}
+          {canEdit && bookable && (
             <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
               <button type="button" onClick={() => handleSend()} disabled={!canSend || sending || needs > 0} data-testid="carrier-booking-send"
                 style={canSend && !needs ? ctaStyle({ disabled: sending }) : pillBtnStyle({ disabled: true })}>
@@ -651,7 +667,8 @@ const ShipmentCarrierBookingDetailsPage = ({ shipment, onBack, onRefresh }) => {
       {spaceWarn && (
         <OverageWarning carrierCode={spaceWarn.carrierCode || shipment.carrierCode} allocationId={spaceWarn.allocationId} facts={factsFromSpaceCheck(spaceWarn)}
           teu={spaceWarn.shipmentTEU} weekNumber={spaceWarn.weekNumber || null} bookLabel="Send anyway"
-          onBack={() => setSpaceWarn(null)} onBook={() => { setSpaceWarn(null); handleSend({ resendAfterTimeout: false, spaceSeen: true }); }} />
+          onBack={() => { spaceWarn.resolve?.(false); setSpaceWarn(null); }}
+          onBook={() => { const go = spaceWarn.resolve; setSpaceWarn(null); if (go) go(true); else handleSend({ resendAfterTimeout: false, spaceSeen: true }); }} />
       )}
       {creditHoldModal && (
         <CreditHoldModal holds={creditHoldModal.holds} action="sending a carrier booking request"

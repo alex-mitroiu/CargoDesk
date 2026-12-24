@@ -9,6 +9,20 @@ const roll = [{ field: "vessel", label: "Vessel / voyage", before: "MAERSK KENSI
   { field: "cutoffs", label: "Cut-offs (UTC)", before: "x", after: "y" }];
 
 describe("bookingBanner", () => {
+  it("a booking made by e-mail (no DCSA reference) gets a banner that says to record the carrier's answer (pre-release audit of 0.91.25, A5)", () => {
+    const b = { carrierCode: "HLCU", channel: "email", emailedTo: "bookings@agent.example", status: "Pending", lastResponseStatus: "emailed" };
+    const p = bookingBanner(b);
+    expect(p.tone).toBe("act");
+    expect(p.text).toContain("e-mailed to bookings@agent.example");
+    expect(p.text).toContain("record its answer below");
+    expect(p.text).not.toContain("nothing is needed");
+    expect(bookingBanner({ ...b, status: "Confirmed", lastResponseStatus: "cancellation_requested" }).text).toContain("The cancellation was e-mailed");
+    expect(bookingBanner({ ...b, status: "Confirmed", bookingRef: "HL1", lastResponseStatus: "update_emailed" }).title).toContain("an update waits for its answer");
+    // A DCSA booking keeps its words.
+    expect(bookingBanner({ ...b, channel: "", carrierBookingRequestReference: "REQ-1", lastResponseStatus: "" }).text).toContain("nothing is needed from you");
+    expect(bookingBanner({ ...b, status: "Confirmed", bookingRef: "HL1", lastResponseStatus: "update_confirmed" }).title).toBe("Confirmed by HLCU, booking HL1, by e-mail.");
+  });
+
   it("quotes the carrier's update request; its action sends the update", () => {
     const b = bookingBanner({ ...base, status: "Pending", carrierTask: "carrier_booking_update_required",
       carrierState: { bookingStatus: "PENDING_UPDATE", feedbacks: [{ severity: "WARN", code: "PROPERTY_VALUE_MUST_CHANGE", message: "Please send an update: 1 × 45R1: no temperature set point" }] } });

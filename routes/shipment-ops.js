@@ -1475,6 +1475,10 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
   app.post("/api/shipments/:id/documents/:docId/send-email", shipmentWrite, documentActionRateLimit, async (req, res) => {
     const { to, subject, message } = req.body || {};
     if (!to) return err(res, "A recipient email address is required");
+    // A Cc (2026-12-23, §8.77): a line agent's desk can carry one; each address checked.
+    const cc = String(req.body?.cc || "").split(/[,;]/).map(s => s.trim()).filter(Boolean);
+    const badCc = cc.find(e => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(e));
+    if (badCc) return err(res, `The Cc isn't a valid e-mail address: ${badCc}`);
     const [shipment] = await query("SELECT emo_office_id FROM shipments WHERE id=$1", [req.params.id]);
     if (!shipment) return err(res, "Shipment not found", 404);
     if (!shipment.emo_office_id) return err(res, "This shipment has no Export Managing Office assigned");
@@ -1489,9 +1493,10 @@ module.exports = function shipmentOpsRoutes(app, ctx) {
         to, subject: subject || doc.filename, message: message || "",
         attachmentPath: path.join(UPLOADS_DIR, doc.stored_name), attachmentFilename: doc.filename,
       });
+      if (cc.length) mailOptions.cc = cc.join(", ");
       await sendViaOffice(query, shipment.emo_office_id, mailOptions);
       await logEntityEvent('document', doc.id, 'EMAILED', null, null, null,
-        JSON.stringify({ shipmentId: req.params.id, to, subject: subject || doc.filename }));
+        JSON.stringify({ shipmentId: req.params.id, to, ...(cc.length ? { cc: cc.join(", ") } : {}), subject: subject || doc.filename }));
       // TKT-PLAVEK — a fast, denormalized "was this ever sent" signal for the Billing
       // Performance report; the full multi-channel history stays in entity_events exactly as
       // before, this never replaces it. Written once (first channel wins) — a later resend via

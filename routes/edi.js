@@ -513,6 +513,7 @@ module.exports = function ediRoutes(app, ctx) {
           cancelled_at=NULL, cancelled_by='', cancel_reason='',
           carrier_booking_request_reference='', carrier_state='', carrier_state_at=NULL, events_synced_at=NULL,
           decided_at=NULL, changed_fields='', requested_eta=$7, carrier_confirmation='', changes_accepted_at=NULL, changes_accepted_by='', drift='', confirmed_teu=NULL,
+          channel='', emailed_to='', emailed_cc='',
           updated_at=$5 WHERE id=$6
       `, [correlationId, shipment.carrier_code, now, requestedBy, now, existing.id, String(shipment.eta || "").slice(0, 10)]);
       const [fresh] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [existing.id]);
@@ -1168,7 +1169,7 @@ module.exports = function ediRoutes(app, ctx) {
     // DCSA only (2026-10-11): the carrier's own integration, or the built-in simulator where allowed.
     const integ = await carrierIntegrationFor(shipment.carrier_code, "booking");
     if (!integ)
-      return fail(400, `No DCSA connection for ${shipment.carrier_code}: set one up under Carrier Integrations (or, for a demo, turn on App Settings → Demo carrier)`);
+      return fail(400, `No DCSA connection for ${shipment.carrier_code}: send the booking request by e-mail from Carrier Booking → Details, or set up a connection under Carrier Integrations`);
 
     const [existingBooking] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
     // A request that timed out (B5, story TKT-CDKTEN): the carrier may have it. Nothing goes again while CargoDesk waits to hear
@@ -1368,6 +1369,33 @@ module.exports = function ediRoutes(app, ctx) {
     if (existing && existing.status === "Cancelled") return mapCarrierBooking(existing);
     const now = new Date().toISOString();
 
+    // Booked by e-mail (§8.77): the agent is told by e-mail, to the address the request went to, on every path that cancels (the
+    // Cancel Booking button, the shipment cancelled, an escalation's rebook, a split part put back; pre-release audit of 0.91.25,
+    // A2). If the e-mail can't go, nothing changes. A request not yet confirmed is cancelled at once; a confirmed booking waits for
+    // the carrier's answer, which a person records (applyCarrierState).
+    if (existing && existing.channel === "email" && ["Pending", "Confirmed"].includes(existing.status)) {
+      if (existing.last_response_status === "cancellation_requested") return mapCarrierBooking(existing);
+      const confirmed = existing.status === "Confirmed";
+      const words = await bookingMailText(shipment, existing, "cancel", { reason: String(reason || "").trim() });
+      try { await sendBookingMail(shipment, { to: existing.emailed_to, cc: existing.emailed_cc, subject: words.subject, text: words.text }); }
+      catch (e) { throw Object.assign(new Error(`The cancellation couldn't be e-mailed to ${existing.emailed_to}: ${e.message} Nothing was changed.`), { status: e.status || 502 }); }
+      await closeCarrierTask(existing.id, `the booking's cancellation was e-mailed${cancelledBy ? ` by ${cancelledBy}` : ""}`);
+      await query(`INSERT INTO edi_messages (id, shipment_id, carrier_code, direction, message_type, format, raw_payload, parsed_payload, status, correlation_id, is_mock, created_at)
+        VALUES ($1,$2,$3,'out','booking_email','EMAIL',$4,$4,'sent',$5,FALSE,$6)`,
+        [`EDI-${uid()}`, shipment.id, existing.carrier_code, JSON.stringify({ channel: "email", kind: "cancel", to: existing.emailed_to, cc: existing.emailed_cc, subject: words.subject, reason: reason || "" }), existing.correlation_id, now]);
+      await logEvent(shipment.id, "BOOKING_CANCEL_EMAILED", "Booking", existing.status, confirmed ? "cancellation asked" : "Cancelled",
+        JSON.stringify({ to: existing.emailed_to, reason: reason || "" }), cancelledBy || null);
+      if (confirmed) {
+        await query("UPDATE carrier_bookings SET last_response_status='cancellation_requested', cancel_reason=$1, updated_at=$2 WHERE id=$3", [reason || "", now, existing.id]);
+        await logEntityEvent('carrier_booking', existing.id, 'CANCELLATION_REQUESTED', null, null, null, JSON.stringify({ reason: reason || "", cancelledBy, channel: "email" }));
+        const [row] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [existing.id]);
+        const mapped = mapCarrierBooking(row);
+        broadcast(shipment.id, { type: "booking_status_changed", booking: mapped });
+        return mapped;
+      }
+      // An unconfirmed request: cancelled here, below, as a booking with nothing to wait for (no fee: it was never confirmed).
+    }
+
     // Sent through a carrier integration (TKT-KG4E49, decided by the user 2026-10-09): the carrier
     // is told first. If it doesn't accept the call, nothing changes here — CargoDesk never shows a
     // booking cancelled while the carrier still holds it. A booking not yet confirmed is simply
@@ -1443,6 +1471,161 @@ module.exports = function ediRoutes(app, ctx) {
   // destructured at module-load time, since this assignment hasn't happened yet when
   // routes/shipments.js's own module function first runs.
   ctx.cancelCarrierBooking = cancelCarrierBooking;
+
+  // ─── Booking by e-mail (2026-12-23, ARCHITECTURE.md §8.77; the user's point 3) ─────────────────────────────────────────────
+  // A carrier with no DCSA connection is booked by e-mail: the BR01 Carrier Booking Request (generated by the browser into the
+  // shipment's documents) goes from the export office's mailbox to the booking agent's Bookings desk (General when that desk has no
+  // e-mail), or to the address the person typed, which the booking keeps as the shipment's own from then on. The person sees the
+  // address before sending and can change it. The carrier answers by e-mail, so a person records the answer, which then runs as a
+  // DCSA answer does (applyCarrierState: space, milestones, the booking e-mails to our people, an escalation on a rejection). An
+  // update and a cancellation go to the same address the same way. Same practice as SAP TM (e-mail with the document as a PDF to the
+  // carrier's contact when no EDI is set up) and GoFreight (the carrier's booking number put on the booking record).
+  const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+  const emailList = v => String(v || "").split(/[,;]/).map(s => s.trim()).filter(Boolean);
+  const { deskFor } = require("../lib/line-agent-desks");
+  const pathMod = require("path");
+  // What the e-mail booking fills in: the shipment's booking agent, its Bookings desk, and the address kept on the booking.
+  async function emailBookingView(shipment) {
+    const integ = shipment.carrier_code ? await carrierIntegrationFor(shipment.carrier_code, "booking") : null;
+    const [b] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    const offices = await ctx.carrierOffices.view(shipment.id).catch(() => null);
+    const agent = offices?.roles?.booking?.office || null;
+    const desk = agent?.desks ? deskFor(agent.desks, "bookings") : null;
+    const kept = b?.channel === "email" ? b.emailed_to || "" : "";
+    const [mail] = shipment.emo_office_id ? await query("SELECT 1 FROM office_mail_settings WHERE office_id=$1 AND is_active=TRUE", [shipment.emo_office_id]) : [];
+    return { connected: !!integ, to: kept || desk?.email || "", cc: (b?.channel === "email" ? b.emailed_cc : "") || desk?.cc || "",
+      desk: desk ? { key: desk.key, label: desk.label, fallback: !!desk.fallback, email: desk.email, cc: desk.cc || "", person: desk.person || "", phone: desk.phone || "" } : null,
+      agent: agent?.id ? { id: agent.id, name: agent.name, unlocode: agent.unlocode } : null, changed: !!kept && kept !== (desk?.email || ""),
+      mailReady: !!mail, booking: b ? mapCarrierBooking(b) : null };
+  }
+  async function sendBookingMail(shipment, { to, cc, subject, text, documentId }) {
+    const [mail] = await query("SELECT * FROM office_mail_settings WHERE office_id=$1 AND is_active=TRUE", [shipment.emo_office_id || ""]);
+    if (!mail) throw Object.assign(new Error("Configure the e-mail settings of the shipment's export office first (Organization → Offices → Email Settings)"), { status: 400 });
+    let doc = null;
+    if (documentId) {
+      [doc] = await query("SELECT * FROM shipment_documents WHERE id=$1 AND shipment_id=$2", [documentId, shipment.id]);
+      if (!doc) throw Object.assign(new Error("The booking request document isn't on this shipment"), { status: 400 });
+      // Only the BR01 Carrier Booking Request goes with a booking e-mail (pre-release audit of 0.91.25, A3).
+      if (doc.doc_type !== "BR01") throw Object.assign(new Error(`${doc.filename} isn't a BR01 Carrier Booking Request: generate the BR01 and attach that`), { status: 400 });
+    }
+    const opts = ctx.buildMailOptions({ from: mail.from_address, fromName: mail.from_name, to, subject, message: text,
+      ...(doc ? { attachmentPath: pathMod.join(ctx.UPLOADS_DIR, doc.stored_name), attachmentFilename: doc.filename } : {}) });
+    if (cc) opts.cc = cc;
+    await ctx.sendViaOffice(query, shipment.emo_office_id, opts);
+    return { doc, from: mail.from_address };
+  }
+  const checkAddresses = (to, cc) => {
+    if (!to) return "Say where the booking request goes: the booking agent's e-mail";
+    if (!EMAIL_RE.test(to)) return `That isn't an e-mail address: ${to}`;
+    const bad = emailList(cc).find(e => !EMAIL_RE.test(e));
+    return bad ? `The Cc isn't an e-mail address: ${bad}` : "";
+  };
+  // The e-mail's words: who it's for, the shipment, the route, and what is asked.
+  async function bookingMailText(shipment, booking, kind, { greeting, reason = "" } = {}) {
+    const { pol, pod } = await seaPortsOf(shipment);
+    const carrier = shipment.carrier_code || "the carrier";
+    const ref = booking?.booking_ref || "";
+    const route = [pol, pod].filter(Boolean).join(" → ");
+    const what = kind === "cancel" ? `Please cancel ${ref ? `booking ${ref}` : `our booking request for shipment ${shipment.id}`}${reason ? ` (${reason})` : ""} and confirm the cancellation by e-mail.`
+      : kind === "update" ? `Please find attached our updated booking request for shipment ${shipment.id}${ref ? `, booking ${ref}` : ""}. Please confirm the changes by e-mail.`
+      : `Please find attached our booking request for shipment ${shipment.id}. Please confirm by e-mail with your booking number.`;
+    const subject = kind === "cancel" ? `Cancellation: ${ref ? `booking ${ref}` : `booking request ${shipment.id}`} · ${carrier}`
+      : `${kind === "update" ? "Booking update" : "Booking request"} ${ref || shipment.id} · ${carrier}${route ? ` · ${route}` : ""}${shipment.etd ? ` · ETD ${String(shipment.etd).slice(0, 10)}` : ""}`;
+    return { subject, text: `${greeting ? `Dear ${greeting},` : "Hello,"}\n\n${what}\n\n${route ? `Route: ${route}\n` : ""}${shipment.etd ? `ETD: ${String(shipment.etd).slice(0, 10)}\n` : ""}Shipment: ${shipment.id}\n` };
+  }
+
+  app.get("/api/shipments/:id/booking-request/email", auth(), async (req, res) => {
+    const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    if (!shipment) return err(res, "Shipment not found", 404);
+    ok(res, await emailBookingView(shipment));
+  });
+
+  // Send (or send again, or send an update of a confirmed booking): { documentId (the BR01), to, cc }.
+  app.post("/api/shipments/:id/booking-request/email", write, async (req, res) => {
+    const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    if (!shipment) return err(res, "Shipment not found", 404);
+    if (await blockIfWrongSide(req, res, shipment, 'export')) return;
+    if (shipment.imported_from) return err(res, ctx.importedSendError(shipment.id), 409);
+    if (!shipment.carrier_code) return err(res, "Pick the carrier first");
+    if (await carrierIntegrationFor(shipment.carrier_code, "booking"))
+      return err(res, `${shipment.carrier_code} has a DCSA connection: the booking request goes to it (Send Booking Request)`, 409);
+    const to = String(req.body?.to || "").trim(), cc = emailList(req.body?.cc).join(", ");
+    const bad = checkAddresses(to, cc);
+    if (bad) return err(res, bad);
+    if (!req.body?.documentId) return err(res, "The BR01 Carrier Booking Request goes with the e-mail: generate it first");
+    let [booking] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    if (booking?.channel === "email" && booking.last_response_status === "cancellation_requested" && booking.status !== "Cancelled")
+      return err(res, "A cancellation is waiting for the carrier's answer: record it on Booking & Review first", 409);
+    const kind = booking?.channel === "email" && booking.status === "Confirmed" ? "update" : "request";
+    if (booking && booking.status === "Confirmed" && booking.channel !== "email")
+      return err(res, `${shipment.carrier_code} confirmed this booking through DCSA: change it from Booking & Review`, 409);
+    const view = await emailBookingView(shipment);
+    const actor = req.user?.name || req.user?.email || "";
+    const words = await bookingMailText(shipment, booking, kind, { greeting: to === view.desk?.email ? view.desk?.person || `${view.desk?.label || "Bookings"} desk` : "" });
+    let sent;
+    try { sent = await sendBookingMail(shipment, { to, cc, subject: words.subject, text: words.text, documentId: req.body.documentId }); }
+    catch (e) { return err(res, e.message, e.status || 502); }
+    // A new request (or the same one again) is Pending; an update of a confirmed booking leaves it confirmed until the carrier answers.
+    if (kind === "request") booking = await upsertPendingBooking(shipment, booking?.channel === "email" && booking.status === "Pending" ? booking.correlation_id : `EML-${uid()}`, actor);
+    const now = new Date().toISOString();
+    await query("UPDATE carrier_bookings SET channel='email', emailed_to=$1, emailed_cc=$2, last_response_status=$3, updated_at=$4 WHERE id=$5",
+      [to, cc, kind === "update" ? "update_emailed" : "emailed", now, booking.id]);
+    const outId = `EDI-${uid()}`;
+    const payload = { channel: "email", kind, to, cc, subject: words.subject, documentId: req.body.documentId, filename: sent.doc?.filename || "", from: sent.from };
+    await query(`INSERT INTO edi_messages (id, shipment_id, carrier_code, direction, message_type, format, raw_payload, parsed_payload, status, correlation_id, is_mock, created_at)
+      VALUES ($1,$2,$3,'out','booking_email','EMAIL',$4,$4,'sent',$5,FALSE,$6)`, [outId, shipment.id, shipment.carrier_code, JSON.stringify(payload), booking.correlation_id, now]);
+    const [msg] = await query("SELECT * FROM edi_messages WHERE id=$1", [outId]);
+    broadcast(shipment.id, { type: "new_edi_message", message: mapEdiMessage(msg) });
+    await logEvent(shipment.id, kind === "update" ? "BOOKING_UPDATE_EMAILED" : "BOOKING_REQUEST_EMAILED", "Booking request", null, to,
+      JSON.stringify({ to, cc, documentId: req.body.documentId, agent: view.agent?.name || "", desk: to === view.desk?.email ? view.desk.key : "typed" }), actor || null);
+    if (kind === "request" && ctx.spotOffers?.markBooked) await ctx.spotOffers.markBooked(shipment).catch(() => {});
+    const [fresh] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
+    ok(res, { booking: mapCarrierBooking(fresh), message: mapEdiMessage(msg), kind }, 201);
+  });
+
+  // The carrier's answer, recorded by a person: { answer: confirmed | rejected | cancelled, carrierBookingReference, reason, note }.
+  app.post("/api/shipments/:id/booking-request/email/answer", write, async (req, res) => {
+    const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);
+    if (!shipment) return err(res, "Shipment not found", 404);
+    if (await blockIfWrongSide(req, res, shipment, 'export')) return;
+    const [booking] = await query("SELECT * FROM carrier_bookings WHERE shipment_id=$1", [shipment.id]);
+    if (!booking || booking.channel !== "email") return err(res, "This booking wasn't sent by e-mail: the carrier's answer comes through its connection", 409);
+    if (booking.status === "Cancelled") return err(res, "The booking is cancelled", 409);
+    const answer = String(req.body?.answer || "");
+    const ref = String(req.body?.carrierBookingReference || "").trim().slice(0, 36);
+    const reason = String(req.body?.reason || "").trim().slice(0, 500), note = String(req.body?.note || "").trim().slice(0, 500);
+    if (!["confirmed", "rejected", "cancelled"].includes(answer)) return err(res, "The answer is confirmed, rejected or cancelled");
+    if (answer === "confirmed" && !ref) return err(res, "Type the carrier's booking number from its confirmation");
+    if (answer === "confirmed" && ref.length > 35) return err(res, "A carrier booking number is at most 35 characters (DCSA)");
+    if (answer === "rejected" && !reason) return err(res, "Say why the carrier turned it down, as its e-mail says");
+    // The answers each state can take (pre-release audit of 0.91.25, A1): confirmed for a request or an e-mailed update, rejected for
+    // a request, cancelled for a live booking (the fee only when we asked to cancel; a carrier cancelling on its own charges none).
+    const cancelAsked = booking.last_response_status === "cancellation_requested";
+    const updateSent = booking.status === "Confirmed" && booking.last_response_status === "update_emailed";
+    if (answer === "confirmed" && !(booking.status === "Pending" || updateSent))
+      return err(res, booking.status === "Confirmed" ? "The booking is confirmed already: e-mail an update first if something changed" : `The booking is ${booking.status}: send a new request`, 409);
+    if (answer === "rejected" && booking.status !== "Pending") return err(res, booking.status === "Confirmed" ? "The booking is confirmed: to end it, cancel it" : `The booking is ${booking.status}`, 409);
+    if (answer === "cancelled" && !["Pending", "Confirmed"].includes(booking.status)) return err(res, `The booking is ${booking.status}`, 409);
+    const actor = req.user?.name || req.user?.email || "";
+    // An e-mailed update of a booking the carrier had confirmed, accepted: the booking stays confirmed, under the number it gives.
+    if (answer === "confirmed" && updateSent) {
+      const now = new Date().toISOString();
+      await query("UPDATE carrier_bookings SET booking_ref=$1, last_response_status='update_confirmed', responded_at=$2, updated_at=$2 WHERE id=$3", [ref, now, booking.id]);
+      if (ref !== (booking.booking_ref || "")) await query("UPDATE shipments SET booking_ref=$1 WHERE id=$2", [ref, shipment.id]);
+      await logEvent(shipment.id, "BOOKING_ANSWER_RECORDED", "Carrier's answer (e-mail)", booking.booking_ref || null, ref,
+        JSON.stringify({ answer: "update confirmed", carrierBookingReference: ref, note: note || undefined }), actor || null);
+      const [fresh] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
+      return ok(res, { booking: mapCarrierBooking(fresh) });
+    }
+    const state = answer === "confirmed" ? { bookingStatus: "CONFIRMED", carrierBookingReference: ref }
+      : answer === "rejected" ? { bookingStatus: "REJECTED", feedbacks: [{ severity: "ERROR", code: "EMAIL_ANSWER", message: reason }] }
+      : { bookingStatus: "CANCELLED", bookingCancellationStatus: booking.status === "Confirmed" && cancelAsked ? "CANCELLATION_CONFIRMED" : "" };
+    const result = await applyCarrierState(shipment, booking, state, { source: "answer", raw: { channel: "email", answer, carrierBookingReference: ref || null, reason, note, recordedBy: actor } });
+    await logEvent(shipment.id, "BOOKING_ANSWER_RECORDED", "Carrier's answer (e-mail)", booking.status, result?.booking?.status || null,
+      JSON.stringify({ answer, carrierBookingReference: ref || undefined, reason: reason || undefined, note: note || undefined }), actor || null);
+    const [fresh] = await query("SELECT * FROM carrier_bookings WHERE id=$1", [booking.id]);
+    ok(res, { booking: mapCarrierBooking(fresh) });
+  });
 
   app.patch("/api/shipments/:id/carrier-booking/cancel", write, async (req, res) => {
     const [shipment] = await query("SELECT * FROM shipments WHERE id=$1", [req.params.id]);

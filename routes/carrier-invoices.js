@@ -554,4 +554,50 @@ module.exports = function carrierInvoicesRoutes(app, ctx) {
     const [fresh] = await query("SELECT * FROM carrier_invoice_lines WHERE id=$1", [req.params.id]);
     ok(res, mapCarrierInvoiceLine(fresh));
   });
+
+  // ─── The dispute by e-mail (2026-12-23, §8.77) ─────────────────────────────────────────────────────────────────────────
+  // To the line agent that issued the invoice ("Issued by"): its Accounts desk, its Equipment desk for a D&D line (General when that
+  // desk has no e-mail). GET proposes the e-mail; POST sends what the person kept or changed, from the shipment's export office.
+  const agentMail = require("../lib/agent-mail")(ctx);
+  async function disputeContext(req, res) {
+    const [line] = await query("SELECT * FROM carrier_invoice_lines WHERE id=$1", [req.params.id]);
+    if (!line) { err(res, "Not found", 404); return null; }
+    const [inv] = await query("SELECT * FROM carrier_invoices WHERE id=$1", [line.invoice_id]);
+    const shipment = inv ? await loadScopedShipment(inv.shipment_id, req) : null;
+    if (!inv || !shipment) { err(res, "Not found", 404); return null; }
+    return { line, inv, shipment };
+  }
+  const isDnd = l => !!l.free_time_side || l.expected_source === "dnd_calc";
+  app.get("/api/carrier-invoice-lines/:id/dispute-email", invoiceWrite, async (req, res) => {
+    const c = await disputeContext(req, res);
+    if (!c) return;
+    const { line, inv } = c;
+    const deskKey = isDnd(line) ? "equipment" : "accounts";
+    const found = await ctx.carrierOffices.agentDesk(inv.issuing_office_id, deskKey);
+    const money = (v, cur) => (v == null ? "—" : `${Number(v).toFixed(2)} ${cur || "USD"}`);
+    const what = line.description || SERVICE_CODE_MAP[String(line.service_code || "").toUpperCase()] || line.service_code || "a charge";
+    ok(res, {
+      to: found?.desk?.email || "", cc: found?.desk?.cc || "", desk: found?.desk ? { key: found.desk.key, label: found.desk.label, fallback: !!found.desk.fallback, wanted: deskKey } : null,
+      agent: found?.agent || (inv.issuing_office_name ? { name: inv.issuing_office_name } : null), wanted: deskKey,
+      subject: `Dispute: invoice ${inv.invoice_number || inv.id}${line.container_id ? ` · ${line.container_id}` : ""} · shipment ${inv.shipment_id}`,
+      message: `Hello,\n\nWe dispute this charge on invoice ${inv.invoice_number || inv.id}${inv.invoice_date ? ` of ${String(inv.invoice_date).slice(0, 10)}` : ""} for shipment ${inv.shipment_id}:\n\n`
+        + `${what}${line.container_id ? ` (container ${line.container_id})` : ""}: invoiced ${money(line.amount, line.currency)}, expected ${money(line.expected_amount, line.expected_currency)}.\n`
+        + `${line.resolution_notes ? `\nWhy: ${line.resolution_notes}\n` : ""}\nPlease send a corrected invoice or a credit note.\n`,
+    });
+  });
+  app.post("/api/carrier-invoice-lines/:id/dispute-email", invoiceWrite, async (req, res) => {
+    const c = await disputeContext(req, res);
+    if (!c) return;
+    const { line, inv, shipment } = c;
+    if (line.status !== "disputed") return err(res, "Dispute the line first, then e-mail it", 409);
+    // An imported (QA) shipment sends nothing (§8.50; pre-release audit of 0.91.25, A4): this route isn't under its address.
+    if (shipment.imported_from) return err(res, ctx.importedSendError(shipment.id), 409);
+    const { to, cc, subject, message } = req.body || {};
+    try {
+      const sent = await agentMail.send({ officeId: shipment.emoOfficeId || shipment.emo_office_id, officeWord: "export office", to, cc, subject, text: message });
+      await logEntityEvent("carrier_invoice_line", line.id, "DISPUTE_EMAILED", null, null, sent.to,
+        JSON.stringify({ invoiceId: inv.id, to: sent.to, cc: sent.cc, subject, by: req.user?.name || req.user?.email || "" }));
+      ok(res, { sent: true, ...sent });
+    } catch (e) { err(res, e.message, e.status || 502); }
+  });
 };

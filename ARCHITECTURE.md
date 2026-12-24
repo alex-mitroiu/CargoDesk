@@ -1,10 +1,15 @@
 # CargoDesk — Architecture Reference
-**Version:** 0.91.24 "Soundings" · **Date:** 2026-12-20
+**Version:** 0.91.25 "Husbandry" · **Date:** 2026-12-24
 **Audience:** Software architects, senior engineers, technical reviewers
 **See also:** [`DFS.md`](DFS.md) — the Design & Functional Specification (data flow diagrams,
 per-domain functional scope, roles) covers *what* the system does and *how data moves through it*;
 this document covers *how it's built*.
 
+> **2026-12-24 (v0.91.25 "Husbandry") — release.** §8.75 (the contract lookup as one table), §8.76 (Reason Codes and Charge
+> Codes switched on and off) and §8.77 (line agents under Master Data → Suppliers with their desks, and booking by e-mail when a carrier
+> has no DCSA connection) are new since 0.91.24, with the board's bugs and CI running every suite; the pre-release audit TKT-MKZ0B4
+> (six findings, all fixed) is logged in §11.
+>
 > **2026-12-20 (v0.91.24 "Soundings") — release.** §8.73 (Dashboard → Steering's views: unsteered bookings, customer performance,
 > carrier count) and §8.74 (dependants, validation phase 5: problems kept with their cause, re-checked when an office, the Charge
 > Codes list or a carrier's times change, the bell's Needs a fix and the header's count) are new; the pre-release audit TKT-YDVK9J
@@ -844,7 +849,7 @@ shipments ──┬── shipment_legs               (multimodal leg records)
             ├── shipment_screenings          (sanctions-screening results)
             ├── shipment_edit_locks          (first-come-first-served whole-shipment edit lock,
             │                                 one row per currently-locked shipment, §8.22)
-            ├── edi_messages / carrier_bookings / carrier_booking_archive
+            ├── edi_messages / carrier_bookings / carrier_booking_archive   (carrier_bookings.channel 'email' = booked by e-mail, §8.77)
             │                                (booking request/response log + supersede history)
             └── booking_escalations ── booking_escalation_steps
                                              (a rejected/changed/unanswered booking's handling, §8.36)
@@ -884,12 +889,13 @@ MASTER DATA
 carriers · vessels · port_locations ── linked_ports
 regions ── countries ── country_trade_lanes · trade_lanes ── allocations
 commodities · charge_code_definitions · pack_type_definitions
-carrier_offices ──┬── carrier_office_coverage     (port or country × export/import ×
+carrier_offices ──┬── carrier_office_coverage     (a line agent's profile, one agency × one carrier, with
+                   │                                 tax_number and desks — §8.77; port or country × export/import ×
                    │                                 booking / import office / billing; a port
                    │                                 beats its country, per role — §8.53)
                    └── carrier_office_hours         (working-hours rows, day-grouped)
 carrier_account_numbers · carrier_profile_settings  (our customer number at the carrier per legal
-                                                      entity, the code list name — §8.53)
+                                                      entity, the code list name — §8.53; book_by_email — §8.77)
 facilities                                          (terminals from the SMDG Terminal Code List, depots by
                                                       hand; a haulage stop's place — §8.56; the list is
                                                       downloaded once on the first start — §8.57)
@@ -5000,6 +5006,9 @@ every invoice to every party; no settlement between offices. Recommendations tak
 
 ### 8.53 Carrier offices: booking, import and billing office per carrier and place (2026-11-16)
 
+Since 2026-12-23 the offices are **line agents** with desks, kept in Master Data → Suppliers → Line Agents, and a carrier with no
+connection is booked by e-mail (§8.77); the carrier's profile shows who covers what, read-only.
+
 The user's question (2026-11-16): does the DCSA carrier setup need changes, given that CargoWise keeps carrier addresses
 and organisations linked per location? Their example: a user in the Madrid organisation; every shipment from Spain is
 booked with Hapag-Lloyd's Madrid office, but one from ESBCN is **billed** by Hapag-Lloyd's Barcelona company. Found:
@@ -6818,6 +6827,69 @@ existed in each code's dialog (reversible, hidden); mockup https://claude.ai/art
   the refusal shown, the filter) and `MdmChargeCodeListPage.test.jsx` (+3: the row switch and filter, Other locked with no Remove,
   a refusal shown). Cypress `reason-codes-active.cy.js` (2, Edge: a code off and on, off the pickers; Other locked).
 
+### 8.77 Line agents: their own list under Suppliers, desks, and booking by e-mail (2026-12-23)
+
+The request: "let's think the best way on how to handle the line agents and their profiles". The workflow (the user): the forwarder
+works with the carrier's local line agent; the booking request names it (DCSA `carrierBookingOffice`), so it reaches the local or
+country rep rather than the carrier's head office, and the agent plans the services asked for. Line agents had been carrier offices on
+the carrier's profile since §8.53, and the Customers list still held 69 agent records left by tests of the old Carrier Agents.
+Mockup https://claude.ai/artifact/KaaUFMeFtLp7X5X9E1vZ9Y (source `mockups/line-agents.html`, the real records); points 1–8 answered,
+then "take a look at other TMS apps and use your best judgement. most important is to remove the agents from the customers list and
+have the proper configs", which settled 9–12 on the common practice (SAP TM, GoFreight, Magaya; sources on the mockup).
+
+- **One profile is one agency for one carrier** (forwarders keep separate profiles even when an agency acts for several lines). A
+  profile is still a `carrier_offices` row, so shipments, Freight Audit's "Issued by", GL Export's creditor code, screening and the
+  QA export are unchanged. New columns: `tax_number` (two profiles with the same number, spacing ignored, show "Same company", a
+  hint only, nothing shared) and `desks` (JSON). The kind (own office or agent) was drawn and dropped ("pointless").
+- **Desks** (`lib/line-agent-desks.js` = `src/utils/lineAgentDesks.js`, parity test): Bookings, Documentation & B/L, Import &
+  release, Equipment & D&D, Accounts and General, each with e-mail, Cc, person, phone and hours. `deskFor` uses General whenever
+  the desk wanted has no e-mail; `bookingContact` (Bookings, else General) is the DCSA booking office's `partyContactDetails`.
+  The old single contact is the General desk: `contact_name/phone/email` are kept as its copy, and a save that sends only the
+  old contact fields fills General (older callers and tests unchanged).
+- **Master Data → Suppliers** (`MdmSuppliersPage.jsx`, hub like Finance and Locations; sidebar: Suppliers ▸ Carriers, Carrier
+  Integrations, Line Agents). **Line Agents** (`MdmLineAgentsPage.jsx`, Trade Horizon Next): the list (carrier, based at, covers,
+  desks as letters, creditor code, the Active switch of §8.76), a row opens the profile as a page
+  (`src/components/lineAgents/LineAgentProfile.jsx`: company, desks with what the app sends to each, coverage edited here, services,
+  hours, compliance, history), the edit form (`LineAgentForm.jsx`). `#mdm-carrier-agents` opens Line Agents. Routes:
+  GET/POST /api/line-agents, GET/PUT /api/line-agents/:id, POST /api/line-agents/:id/coverage (`routes/carrier-offices.js`;
+  rules `ctx.carrierOffices`: `lineAgents`, `lineAgent`, `agentDesk`).
+- **The carrier's profile** keeps "Line agents" (who covers what, read-only, with its gaps and the route check; a name opens that
+  agent's profile), Our account numbers and Connection. Its Offices and Coverage tabs are gone (point 4).
+- **Where the app uses a desk** (point 3; it fills the address, a person presses Send): the DCSA booking office's contact (Bookings);
+  Send by e-mail fills To by document (`SEND_DESK`: BR01 → Bookings, MB01 and DG01 → Documentation, with the desk's Cc; the route
+  takes a Cc now); Freight Audit's **E-mail the dispute** on a disputed line (GET/POST /api/carrier-invoice-lines/:id/dispute-email:
+  the issuing agent's Accounts desk, its Equipment desk for a D&D line, from the export office); the Arrival Notice page's **Ask for
+  release** (GET/POST /api/shipments/:id/arrival-notice/release-request: the import agent's Import desk, from the import office,
+  History "RELEASE_REQUESTED"). Both through `lib/agent-mail.js` and `AgentEmailModal.jsx`.
+- **Booking by e-mail** (points 3, 9–11; `routes/edi.js`): a carrier with no DCSA connection is booked by e-mail. Carrier Booking →
+  Details shows `EmailBookingSend` (`src/components/shared/BookingByEmail.jsx`) in place of Send: To = the booking agent's
+  Bookings desk (General when empty), Cc, the BR01 built in the browser as the Generate dialog builds it
+  (`src/utils/bookingRequestDocument.js`) and saved to Documents, sent from the export office (credit hold and the space warning
+  first, as for a DCSA send). The address shows before sending and can be changed: `carrier_bookings.emailed_to` keeps it as the
+  shipment's own, with "Back to the Bookings desk". New columns `channel` ('' DCSA, 'email'), `emailed_to`, `emailed_cc`; the
+  message is `edi_messages` type `booking_email`, format EMAIL (apart from the DCSA `booking_request`, so Requested vs Carrier and
+  the change-since-sent check never read it). Routes: GET/POST /api/shipments/:id/booking-request/email (request, again while
+  Pending, an update once Confirmed), POST …/email/answer. **The carrier's answer is recorded by a person** on Booking & Review
+  (`EmailBookingAnswer`): Confirmed with its booking number (≤ 35, DCSA), Rejected with the reason, Cancelled; it then runs
+  through `applyCarrierState` as a DCSA answer (space, milestones, the booking e-mails to our people, an escalation on a rejection);
+  an e-mailed update of a confirmed booking is confirmed directly under the number given. **Cancelling** a booking made by e-mail
+  e-mails the same address on every path that cancels (the button, the shipment cancelled, an escalation's rebook, a split part put
+  back: `cancelCarrierBooking`, audit A2): an unconfirmed request is cancelled at once, a confirmed one waits for the answer; when the
+  e-mail can't go, nothing changes. An answer must fit the booking's state (audit A1), and only a BR01 goes as the attachment (A3).
+- **"Book by e-mail" on the carrier** (Connection tab; `carrier_profile_settings.book_by_email`, PUT /api/carriers/:code/book-by-email):
+  outside production the demo carrier answers every carrier with no connection; with this on it doesn't stand in for that carrier
+  (`carrierIntegrationFor`), so it is booked by e-mail. In production a carrier with no connection is booked by e-mail anyway.
+- **Customers clean-up** (point 7, done 2026-12-23 on the user's database after a backup): the 69 test agent records nothing used
+  were deleted; Rotterdam Cargo Services B.V. and Delta Line Agents B.V. stay customers (39 shipments name them). The committed
+  `db/cargodesk.sample-data.json` lost its 7 such records, their screenings, 3 legacy Line Agent party rows, and one test
+  contract's named account (filtered in place, never re-exported from the real database).
+- **Tests**: backend `tests/line-agents.test.js` (27: profile, desks, the old contact as General, same company, coverage on the
+  profile, the list, history, the switch), `tests/booking-by-email.test.js` (31, a fake SMTP server: Book by e-mail, the desk
+  filled in, sending with the BR01, a typed address kept, the answers, an update, the cancellation, a connected carrier refused, the
+  dispute and release e-mails), `tests/carrier-offices.test.js` (+1: the booking office's contact is the Bookings desk). Vitest
+  `lineAgentDesks.parity.test.js` (7), `MdmLineAgentsPage.test.jsx` (8), `BookingByEmail.test.jsx` (11, with the desk e-mail
+  dialog). Cypress `carrier-offices.cy.js` now adds the agent and its coverage on Line Agents and reads the carrier's profile.
+
 ## 9. Data Flow Diagrams
 
 The four diagrams in this section (shipment creation with auto-screening; contract recalculation;
@@ -7102,6 +7174,7 @@ continues; don't rewrite history once an item's checked.
 | 2026-12-04 | **Pre-release audit of 0.91.20 (TKT-90NLYC)** (the user: "perform the audit automatically"): everything since v0.91.19 (the session check, the PDF signature read by its DER length, the stale-dated tests TKT-WZ9QM1, validation phases 2a and 2c–2e of TKT-H2C02L, §8.64), read path by path against every other writer of the same data: every INSERT/UPDATE/DELETE of shipment_legs, shipment_services and containers; every screen that calls POST …/documents/generate and the data it passes to the prerequisite check; the order of each new check against the writes after it. | **One finding, fixed (In Testing).** Verified on the CI replica: backend 152/152 files, Vitest 708/708, Cypress 44/44 (325/325) in Edge. | **A1 TKT-OXFS22**: PUT `/api/shipments/:id/schedules/:scheduleId` wrote the sea legs' vessel, voyage, dates and carrier directly, so a sailing moved to leave before the pick-up arrived saved; it now runs the leg routes' save rule (400 `ROUTE_RULES`), and a call that moves no leg isn't judged (Contracts & Schedules saves the legs first). Noted, by design: the carrier's facts write legs without the rules (its version, the escalation rebook, AIS, Track & Trace); quote conversion is exempt until 2b; the template resolve route sits behind the global `/api` sign-in. Found while verifying: `vite build` failed every time from a lower-case `c:` working directory (taken for an intermittent failure, TKT-BW4XON); `vite.config.js` sets `root` with the drive letter in capitals. |
 | 2026-12-04 | **Pre-release audit of 0.91.21 (TKT-T9YOX9)** (the user: "run an audit, fix the findings, create the commit, and push it to main with a version bump"): everything since v0.91.20 (validation phase 3's rest TKT-A5T5YD, phase 4 TKT-80GV6C, Parties & Offices and Conditions in Trade Horizon Next §8.65), read path by path: the check route's scope and lock; every problem the rules report against a marked field on its page; App.jsx's address guard and idle sign-out; each editor's leave-time save against "leaving never does anything final"; the transport document card's single send; the restyle's ids and its new reads. | **One finding, fixed (In Testing).** Verified before the release run: ShipmentCheck.test.jsx 10/10, PartiesConditionsNext.test.jsx 7/7. | **A1**: a save refused for a problem it ADDS (clearing the Incoterm in Edit conditions) also turned the summary under the header into "This change can't be saved yet: fix one of these first", over an empty list when the saved shipment passes, or over its older problems, which wouldn't let that save through. Only the server's "has problems to fix first" refusal (no problem `added`) shows the list now (`refusalFrom`, ShipmentCheck.jsx; App.jsx); the toast names what the change adds. |
 | 2026-12-11 | **Pre-release audit of 0.91.22 (TKT-T391WX)** (the user: "audit before creating the commit, fix any findings, run the tests locally, then create the commit and push with a version bump"): everything since v0.91.21 (validation phase 2b TKT-VP6HMB §8.64, Test Tools by scope R6 TKT-58E1KT and R7, splitting and putting back C1 §8.67, carrier-answer e-mails C2 §8.68, copying C3 §8.69, carrier notifications one at a time per booking TKT-OM8V4W, the Charge Codes list K1 §8.70), read path by path: the four new route files' roles and sides; every new `/api/shipments/:id/…` route against the scope, lock and imported guards; split and copy against the shipment's rules, their transaction and the imported flag; the put-back's send through `ctx.sendBookingUpdate`; the notice's once-per-message claim; every K1 path that posts, bills, adjusts, reverses, puts on a statement or exports; quote conversion's fills; the webhook lane. | **Six findings, all fixed (In Testing).** tests/release-audit-0922.test.js (in the npm chain). | **A1** (low): putting a split part back on an imported shipment answered "No active booking integration" (nothing was sent: the request runs in `importedShipmentContext`); `/put-back` is on `IMPORTED_SENDING_PATHS` now → 409 IMPORTED_SHIPMENT. **A2** (medium): a BC01 that couldn't be rendered stopped the carrier-answer e-mail; it now goes without it, saying why. **A3** (low): GL Export's held-back record lived on the module, so two runs at once reported each other's; it is each run's own. **A4** (low): a charge name only a Charge Default line or a GL mapping used could be renamed, orphaning them; refused now, naming what uses it. **A5** (low): `PUT …/booking-notices` without `enabled` switched the e-mails off; it keeps the switch. **A6** (low): a recipient's name went into the To header with < > or line breaks; cleaned on save. |
+| 2026-12-24 | **Pre-release audit of 0.91.25 (TKT-MKZ0B4)** (the user: "audit first, then create the commit, and push to main with a version bump"): everything since v0.91.24 (the board bugs and CI running every suite 5451205; the contract lookup §8.75, Cypress in two jobs and the idle sign-out 5a6f08d; Reason Codes and Charge Codes on and off §8.76 acd9d3f; line agents, desks and booking by e-mail §8.77), read path by path: the new routes' roles and shipment scoping, the imported-shipment guard, every path that cancels a booking, the states an e-mailed answer can come in, what goes out by e-mail and from which mailbox, the DCSA booking office's contact, the sample-data clean-up, the screens against their banners. | **Six findings, all fixed (In Testing).** tests/release-audit-0925.test.js (19, in the npm chain), src/utils/bookingBanner.test.js (+1). Found while testing the fix: A5 was not the wrong words but no banner at all. | **A2** (high, TKT-LA93M2): cancelling the shipment, an escalation's rebook or the no-answer switch, and putting a split part back cancel through `cancelCarrierBooking`, but the e-mail to the agent lived only in the Cancel Booking route, so these paths dropped an e-mailed booking without telling the agent (a confirmed one with a cancellation fee); now in the helper, nothing changed when the e-mail can't go. **A1** (medium, TKT-6PMTF7): an e-mailed answer didn't check the booking's state (confirmed on a rejected booking, a new number with no update sent, the carrier's own cancellation charged as ours) and an update could go while a cancellation waited. **A3** (low, TKT-1YBFQ5): any document could be the booking e-mail's attachment; now only a BR01. **A4** (low, TKT-31170Q): the booking e-mail and release request weren't on IMPORTED_SENDING_PATHS, and the dispute e-mail didn't refuse an imported shipment. **A5** (low, TKT-5SP3WB): Booking & Review had no banner for an e-mailed booking (none without a DCSA reference), the answer panel above the banners. **A6** (low, TKT-2UHC15): the refusal without a connection said to set one up, not to send by e-mail. |
 | 2026-12-20 | **Pre-release audit of 0.91.24 (TKT-YDVK9J)** (the user: "run the audit, fix any problems, then create the commit and push the new version"): everything since v0.91.23 (Dashboard → Steering's views TKT-9EH01S §8.73, the dependants TKT-YQA22N §8.74), read path by path: the new routes' roles and scoping (the views through the Shipments list's access filter; space configurations are visible to every signed-in user already); every figure against the Contract Consumption and bucket rules; the carrier count against what a carrier counts; the background queue against the shutdown and the admins' re-check; the causes against the bell; the dependency map against its hooks; the sample-data export; dead code. | **Five findings, all fixed (In Testing).** tests/release-audit-0924.test.js (in the npm chain). Found on the way: two SQL lists written by a script lost their `$` placeholders (the bell's and the carrier count's), caught by the tests and fixed before the run. | **A1** (medium, TKT-8XB2IH): Carrier count was one row per space configuration, so a contract with two configurations showed its unsteered TEU twice, and its Central bookings on none of them were counted nowhere; now one row per contract, the skipped ones shown as "outside your space". **A2** (medium, TKT-NMJ6IX): a shutdown could close the database under the background re-check, and the admins' re-check ran beside the queue; now stop + drain before the database closes, and sweepNow on the queue. **A3** (low, TKT-QQ007R): a problem first kept because someone opened the shipment kept that cause and never reached the bell; now a dependency whose rules explain it takes it over. **A4** (low, TKT-LSHG0H): the bell read every kept problem each minute; now `cause_kind`, indexed. **A5** (low, TKT-3RLD1R): the contract entry listed a rule nothing reports; validation_issues would have gone into the committed sample data; the views' pure parts were untested. |
 | 2026-12-16 | **Pre-release audit of 0.91.23 (TKT-OUGJ89)** (the user: "when done, start the audit, then create the commit and push with a version bump"): everything since v0.91.22 (the space configuration form contract first TKT-9BG2J9 §8.71, steering on the shipment TKT-H1RG0U §8.72, reason codes TKT-JD3KC8, the routing pop-up's port look-up), read path by path: the new and changed routes' roles and every shipment id through the access filter (the space check, the contract match with prices, Where to book); the configuration save (the planner, overbooking, added routings, routings in use); the booking checks on POST/PUT /api/shipments; every reader of a configuration's figures against the bucket rules (Confirmed / Pending / Rejected, ended holds, partial confirmations, the week); the new `shipments` columns against split and copy; every path that changes a contract against `steering_mode`; the contract service's `applies_to`; the pegged currencies. The user found a fifth while the tests waited: stale dev instances. | **Five findings, all fixed (In Testing).** tests/release-audit-0923.test.js and tests/dev-stack.test.js (in the npm chain); A5 checked live on the replica. | **A1** (medium, TKT-XNXB4T): a shipment's own TEU was counted against it. The space check at Send and a booking's overage check took its whole TEU off the figures, which hold it only while its booking counts (a rejected booking sent again after another took the space got no warning); Where to book showed a saved shipment's own configuration full for itself. Now `allocationFigures(…, { exceptShipmentId })` gives everyone else's figures, `matchAllocations` reports `ownConfirmedTEU`/`ownPendingTEU`, and the statuses, the pick and the browser's `bookingFacts`/`configFor`/`factsFromSpaceCheck` add back only that. **A2** (low, TKT-HV8YA3): changing the overbooking didn't re-check the badges; it does. **A3** (low, TKT-SPJO1A): a copy came out "unsteered" with the first one's reason code; `steering_mode`/`steering_reason_code` are in COPY_SKIP. **A4** (low, TKT-31WYEA): booking as instructed after an escalation left the booking "unsteered"; the rebook clears it. **A5** (medium, TKT-S9K84X, found by the user: "we are ending up with stale instances again"): Shutdown Dev Server stopped the monolith only, and `concurrently` kept the seven services and Vite running (ports held, the services' pglite open); the services had no clean stop at all. Now each service closes its HTTP server and database on Ctrl+C, SIGTERM or a loopback-only `POST /internal/dev/shutdown` (`lib/db.js close()`), Vite answers `/__cargodesk/dev-shutdown`, and `lib/dev-stack.js` stops them all before the monolith (the button, `?stack=1`); the plain route still stops the monolith alone. |
 | 2026-11-24 | **Pre-release audit of 0.91.18 (TKT-T3QZ6Z)**: everything since v0.91.17 (§8.58: the booking request's six points TKT-JV1SF2 with the transport document and loading, D1 TKT-ML3GRC, the House B/L panel's screens 1–4, the SMDG leading-zeros warning). Method: the diff read path by path against every reader of the same data (each `termsOf` caller, each Freight Terms reader, the booking send and update, remote customer mode, the House B/L statement, the facilities import); live checks on the CI replica (an untouched FOB booked, a refused DG send, a Completed shipment, an off-list Freight Terms); the user's database read for the Freight Terms in use. | **5 findings (1 medium, 4 low); all fixed the same day** | A TKT-TY4AOH Freight Terms defaulted to Prepaid, so with D1 an untouched FOB booked freight Prepaid → follows the Incoterm until picked (the user: "Follow the Incoterm"); B TKT-FXZUWR a refused send saved the payment terms (pre-existing since v0.91.15) → saved only after every check; C TKT-W29BNX a locked shipment's cards offered a save → read-only; D TKT-UKAFDT any Freight Terms text accepted, readers disagreed → three values, one reader; E TKT-EYDOU0 the transport document said "sent with the booking" after it went → "goes with the next update". **Sound:** party details in remote customer mode; no key collisions in the booking body; clauses cleared when none are sent; the new route scope-, side- and lock-guarded, validated, logged. Tests: tests/release-audit-0918.test.js, paymentTerms.parity.test.js, TransportDocumentCard.test.jsx. |

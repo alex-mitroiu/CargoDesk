@@ -1398,6 +1398,47 @@ The pre-push run (2026-12-22), everything CI runs on the replica: Vitest **918/9
 order on one start; Cypress job 1 **200/200 in 5:30** and job 2 **157/157 in 4:50** on the built app in Edge (the production
 bundle, 4,079 KiB; `/api` through :5173).
 
+### 2026-12-23/24: Line agents under Suppliers, their desks, and booking by e-mail (uncommitted)
+
+The user: "let's think the best way on how to handle the line agents and their profiles", then four answers, then "take a look at
+other TMS apps and use your best judgement. most important is to remove the agents from the customers list and have the proper
+configs". Mockup https://claude.ai/artifact/KaaUFMeFtLp7X5X9E1vZ9Y (edition 2, every point decided). ARCHITECTURE.md §8.77, TC-152.
+
+| Change | What |
+|---|---|
+| Line Agents | Master Data → Suppliers (hub) → Line Agents: one profile per agency and carrier (a carrier office), tax number (Same company), six desks, coverage edited on the profile; the carrier's profile read-only |
+| Desks used | the DCSA booking office's contact; Send by e-mail by document with the desk's Cc; Freight Audit's dispute e-mail; the Arrival Notice's release request |
+| Booking by e-mail | no DCSA connection: the BR01 to the booking agent's Bookings desk (shown, changeable, kept on the booking), the carrier's answer recorded on Booking & Review, updates and cancellations by e-mail; "Book by e-mail" on the carrier stops the demo carrier standing in |
+| Customers | the 69 test agent records deleted from the user's database (backup first); 7 filtered out of the committed sample data |
+
+| Run | Result |
+|---|---|
+| `tests/line-agents.test.js` (new) | **27/27** |
+| `tests/booking-by-email.test.js` (new, a fake SMTP server) | **31/31** |
+| `tests/carrier-offices.test.js` | **70/70** (+1: the booking office's contact is the Bookings desk) |
+| Vitest `lineAgentDesks.parity` 7, `MdmLineAgentsPage` 8, `BookingByEmail` 11 (new) | all **944/944 in 94 files** |
+| Backend, every file in CI's order on one start (replica) | **189/189 files** |
+| Cypress job 1 (built app, Edge) | **200/200** |
+| Cypress job 2 | first run **155/157**: `carrier-offices.cy.js` found the profile's "Add a port or country" row too wide for its half-page frame at 1,250 px (the country list sat under Side; the second failure followed from it). Fixed (two rows of two); re-run **157/157** |
+| Edge pass on the replica, dark and light | Suppliers, Line Agents, a profile (desks, Same company, coverage), the edit dialog, the carrier's profile (read-only coverage, Connection with Book by e-mail), Carrier Booking → Details' e-mail panel (the Bookings desk and its Cc filled in): no page errors, no 404s, no sideways scroll |
+
+Outside production the demo carrier stands in for every carrier without a connection, so the e-mail path is reachable locally and in
+tests only with the carrier's "Book by e-mail" ticked (the backend test does that).
+
+### 2026-12-24: the pre-release audit of 0.91.25 (TKT-MKZ0B4) and the release run
+
+Everything since v0.91.24, read path by path (ARCHITECTURE.md §11). Six findings, all fixed: A2 (high) the e-mail cancellation in
+the shared cancel helper, so every path that cancels an e-mailed booking tells the agent; A1 an e-mailed answer must fit the
+booking's state; A3 only a BR01 attached; A4 the imported-shipment guard for the new e-mails; A5 the banner for an e-mailed booking
+(there was none); A6 the no-connection refusal names the e-mail path.
+
+| Run | Result |
+|---|---|
+| `tests/release-audit-0925.test.js` (new) | **19/19** (first run 17/19: two expectations of the test were wrong, the code right) |
+| Suites through the cancel helper | `booking-escalation-book` 23/23, `shipment-split` 37/37, `booking-by-email` 31/31, `carrier-offices` 70/70 |
+| Vitest `bookingBanner` | +1 |
+| The release run, everything CI runs (replica) | backend **190/190 files** in CI's order on one start; Vitest **945/945 in 94 files**; Cypress job 1 **200/200 in 5:13** and job 2 **157/157 in 4:26** on the built app in Edge (production bundle 4,128 KiB) |
+
 ### 2026-12-21: the pre-push run of everything CI runs (the Cypress split, the idle fix and the contract lookup together)
 
 The user: "run the tests first, then create the commit and push … better than having additional failures on github". On the CI

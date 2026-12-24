@@ -17,6 +17,38 @@ module.exports = function arrivalNoticeRoutes(app, ctx) {
     return shipment;
   };
 
+  // ─── Ask for release (2026-12-23, §8.77) ─────────────────────────────────────────────────────────────────────────────────
+  // An e-mail to the import agent's Import desk (General when that desk has no e-mail), from the shipment's import office. GET
+  // proposes it (the B/L, the containers, the vessel and its arrival); POST sends what the person kept or changed.
+  const agentMail = require("../lib/agent-mail")(ctx);
+  app.get("/api/shipments/:id/arrival-notice/release-request", auth(), async (req, res) => {
+    const shipment = await shipmentFor(req, res);
+    if (!shipment) return;
+    const eff = await ctx.carrierOffices.effective(shipment.id).catch(() => ({}));
+    const found = await ctx.carrierOffices.agentDesk(eff.import?.officeId, "import");
+    const containers = await query("SELECT container_number FROM containers WHERE shipment_id=$1 AND COALESCE(container_number,'') <> '' ORDER BY container_number", [shipment.id]).catch(() => []);
+    const bl = shipment.master_bl_number || shipment.bl_number || "";
+    const ref = shipment.booking_ref || "";
+    ok(res, {
+      to: found?.desk?.email || "", cc: found?.desk?.cc || "",
+      desk: found?.desk ? { key: found.desk.key, label: found.desk.label, fallback: !!found.desk.fallback, wanted: "import" } : null,
+      agent: found?.agent || (eff.import?.officeName ? { name: eff.import.officeName } : null), wanted: "import",
+      subject: `Release request: ${bl ? `B/L ${bl}` : ref ? `booking ${ref}` : `shipment ${shipment.id}`}${shipment.vessel ? ` · ${shipment.vessel}` : ""}`,
+      message: `Hello,\n\nPlease release the cargo of ${bl ? `B/L ${bl}` : ref ? `booking ${ref}` : `our shipment ${shipment.id}`}${shipment.vessel ? `, on ${shipment.vessel}${shipment.voyage ? ` ${shipment.voyage}` : ""}` : ""}${shipment.eta ? `, arriving ${String(shipment.eta).slice(0, 10)}` : ""}.\n`
+        + `${containers.length ? `\nContainers: ${containers.map(c => c.container_number).join(", ")}\n` : ""}\nPlease confirm the release and the delivery order.\n\nShipment: ${shipment.id}\n`,
+    });
+  });
+  app.post("/api/shipments/:id/arrival-notice/release-request", write, async (req, res) => {
+    const shipment = await shipmentFor(req, res, { forWrite: true });
+    if (!shipment) return;
+    const { to, cc, subject, message } = req.body || {};
+    try {
+      const sent = await agentMail.send({ officeId: shipment.imo_office_id || shipment.emo_office_id, officeWord: "import office", to, cc, subject, text: message });
+      await ctx.logEvent(shipment.id, "RELEASE_REQUESTED", "Release request", null, sent.to, JSON.stringify({ to: sent.to, cc: sent.cc, subject }), who(req) || null);
+      ok(res, { sent: true, ...sent });
+    } catch (e) { err(res, e.message, e.status || 502); }
+  });
+
   app.get("/api/shipments/:id/arrival-notice", auth(), async (req, res) => {
     if (!(await shipmentFor(req, res))) return;
     ok(res, await ctx.arrivalNotices.view(req.params.id));

@@ -1,9 +1,10 @@
 /**
- * Carrier Offices Suite (Master Data → Carriers → a carrier; a shipment's Contracts & Schedules) — ARCHITECTURE.md §8.53
+ * Carrier Offices Suite (Master Data → Suppliers → Line Agents and Carriers; a shipment's Contracts & Schedules) — ARCHITECTURE.md §8.53, §8.77
  *
  * The carrier profile replaced the Carrier Agents page (2026-11-16): offices of the carrier located at any UN/LOCODE,
  * coverage per port or country × direction × role, our account numbers per legal entity; a shipment shows its four
- * carrier offices and the export side picks another office on the tile. The API rules are in
+ * carrier offices and the export side picks another office on the tile. Since 2026-12-23 (§8.77) the offices are line agents with
+ * desks, added and covered on Master Data → Suppliers → Line Agents; the carrier's profile shows who covers what, read-only. The API rules are in
  * tests/carrier-offices.test.js; this drives the screens.
  *
  * Prerequisites:
@@ -63,52 +64,56 @@ describe("Carrier Offices Suite", () => {
     cy.loginSession(ADMIN_EMAIL, ADMIN_PASSWORD, { acceptLicense: true });
   });
 
-  it("the old Carrier Agents link opens Carriers", () => {
+  it("the old Carrier Agents link opens Line Agents (Master Data → Suppliers)", () => {
     cy.visit("/#mdm-carrier-agents");
     cy.dismissStartupGates();
-    cy.contains("h1", "Carrier Registry", { timeout: 15000 }).should("be.visible");
+    cy.get('[data-testid="line-agents-page"]', { timeout: 15000 }).should("be.visible");
+    cy.contains("h1", "Line Agents").should("be.visible");
   });
 
-  it("adds an office located inland, covers Spain with it, checks a route and saves our account number", () => {
-    cy.visit("/#mdm-carriers");
+  it("adds a line agent based inland with its desks, covers Spain with it, checks a route and saves our account number", () => {
+    // Master Data → Suppliers → Line Agents (2026-12-23, §8.77): the agent is added there, not on the carrier's profile.
+    cy.visit("/#mdm-line-agents");
     cy.dismissStartupGates();
+    cy.get('[data-testid="line-agents-add"]', { timeout: 15000 }).click();
+    cy.get('[data-testid="la-carrier"]').select(carrierCode);
+    cy.get("#la-name").type(madridName);
+    cy.get("#la-unlocode").type("ESMAD");
+    cy.get("#la-city").type("Madrid");
+    cy.get("#la-country").type("ES");
+    cy.get("#la-desk-bookings-email").type("es.bookings@hlag.example");
+    cy.get("#la-desk-bookings-person").type("Ana Ortiz");
+    cy.get('[data-testid="la-cap-documentation"]').check();
+    cy.get('[data-testid="line-agent-save"]').click();
+    // The new profile opens: its Bookings desk, and nothing covered yet.
+    cy.get('[data-testid="line-agent-name"]', { timeout: 10000 }).should("have.text", madridName);
+    cy.get('[data-testid="line-agent-desk-bookings"]').should("contain", "es.bookings@hlag.example").and("contain", "Ana Ortiz");
+    cy.get('[data-testid="line-agent-coverage"]').should("contain", "No ports or countries yet");
+
+    // Coverage on the profile: Spain, export, booking office.
+    cy.get('[data-testid="line-agent-coverage-open"]').click();
+    cy.get('[data-testid="la-cov-type"]').select("country");
+    cy.get('[data-testid="la-cov-country"]').select("ES");
+    cy.get('[data-testid="la-cov-direction"]').select("export");
+    cy.get('[data-testid="la-cov-role"]').select("booking");
+    cy.get('[data-testid="la-cov-add"]').click();
+    cy.get('[data-testid="line-agent-coverage-row"][data-place="ES"]', { timeout: 8000 }).should("contain", "Booking office");
+
+    // Barcelona (made through the API) bills ESBCN's exports: a port beats its country. Its profile, from the list.
+    cy.get('[data-testid="line-agent-back"]').click();
+    cy.get(`[data-testid="line-agents-row"][data-id="${barcelonaId}"]`, { timeout: 10000 }).click();
+    cy.get('[data-testid="line-agent-coverage-open"]').click();
+    cy.get('[data-testid="la-cov-port"]').type("ESBCN");
+    cy.get('[data-testid="la-cov-direction"]').select("export");
+    cy.get('[data-testid="la-cov-role"]').select("billing");
+    cy.get('[data-testid="la-cov-add"]', { timeout: 8000 }).should("not.be.disabled").click();
+    cy.get('[data-testid="line-agent-coverage-row"][data-place="ESBCN"]', { timeout: 8000 }).should("contain", "Billing office");
+
+    // The carrier's profile shows who covers what, read-only, and checks a route: ESBCN → Madrid books, Barcelona bills.
+    cy.visit("/#mdm-carriers");
     cy.get(`[data-testid="mdm-carrier-profile-${carrierCode}"]`, { timeout: 15000 }).click();
     cy.get('[data-testid="carrier-profile-modal"]').should("be.visible");
-
-    // Offices: add Madrid (ESMAD isn't a port).
-    cy.get('[data-testid="carrier-office-add"]').click();
-    cy.get("#co-name").type(madridName);
-    cy.get("#co-unlocode").type("ESMAD");
-    cy.get("#co-city").type("Madrid");
-    cy.get("#co-country").type("ES");
-    cy.get("#co-contact").type("Bookings desk");
-    cy.get("#co-email").type("es.bookings@hlag.example");
-    cy.get('[data-testid="co-cap-documentation"]').check();
-    cy.get('[data-testid="carrier-office-save"]').click();
-    cy.get('[data-testid="carrier-offices-table"]').should("contain", madridName).and("contain", "ESMAD").and("contain", "400128");
-
-    // Coverage: Spain, export, booking → Madrid.
-    cy.get('[data-testid="carrier-profile-tab-coverage"]').click();
-    cy.get("#cov-place-type").select("country");
-    cy.get('input[placeholder="Search countries…"]').type("Spain");
-    cy.contains("button", "Spain", { timeout: 8000 }).click();
-    cy.get("#cov-direction").select("export");
-    cy.get("#cov-role").select("booking");
-    cy.get("#cov-office").find("option").contains(madridName).then(o => cy.get("#cov-office").select(o.val()));
-    cy.get('[data-testid="carrier-coverage-add-btn"]').click();
-    cy.get('[data-testid="carrier-coverage-table"]').should("contain", "ES").and("contain", "Booking");
-
-    // …and Barcelona bills ESBCN's exports (a port beats its country).
-    cy.get("#cov-place-type").select("unlocode");
-    cy.get('[data-testid="carrier-coverage-add"]').find('input[placeholder^="Search ports"]').type("ESBCN");
-    cy.contains("button", "ESBCN", { timeout: 8000 }).click();
-    cy.get("#cov-direction").select("export");
-    cy.get("#cov-role").select("billing");
-    cy.get("#cov-office").select(barcelonaId);
-    cy.get('[data-testid="carrier-coverage-add-btn"]').click();
-    cy.get('[data-testid="carrier-coverage-table"]').should("contain", "ESBCN").and("contain", "Billing");
-
-    // The route check: ESBCN → Madrid books, Barcelona bills.
+    cy.get('[data-testid="carrier-coverage-table"]').should("contain", "ES").and("contain", "Booking").and("contain", "ESBCN").and("contain", "Billing").and("contain", madridName);
     cy.get('[data-testid="carrier-coverage-check"]').find('input[placeholder="ESBCN…"]').type("ESBCN");
     cy.contains("button", "ESBCN", { timeout: 8000 }).click();
     cy.get('[data-testid="carrier-coverage-check"]').should("contain", madridName).and("contain", `Hapag-Lloyd Spain Barcelona ${rand}`)
@@ -121,6 +126,11 @@ describe("Carrier Offices Suite", () => {
     cy.get('[data-testid="carrier-accounts-table"]').find("input").first().type("ES00041207");
     cy.get('[data-testid="carrier-accounts-save"]').click();
     cy.contains("Account numbers saved", { timeout: 8000 }).should("be.visible");
+
+    // A row of the read-only view opens the agent's profile on Line Agents.
+    cy.get('[data-testid="carrier-profile-tab-agents"]').click();
+    cy.get('[data-testid="carrier-coverage-table"]').contains("button", madridName).click();
+    cy.get('[data-testid="line-agent-name"]', { timeout: 10000 }).should("have.text", madridName);
   });
 
   it("shows the shipment's four carrier offices and lets the export side pick another", () => {

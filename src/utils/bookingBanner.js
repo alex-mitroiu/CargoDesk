@@ -39,6 +39,19 @@ export function bookingBanner(booking, { latestInbound = null, latestAmendment =
       text: until ? `The booking request may have reached ${carrier}: its answer is matched to this booking when it comes. Send again is possible from ${fmtWhen(until).split(", ")[1]} if ${carrier} hasn't answered.`
         : `${carrier} hasn't answered the booking request. You can send it again from the Details tab; if ${carrier} did get the first one, cancel the extra booking when it confirms them.` };
   }
+  // Booked by e-mail (§8.77): no DCSA request reference, so the banner used to show nothing; the carrier answers by e-mail, and the
+  // banner says to record its answer below (pre-release audit of 0.91.25, A5).
+  if (booking?.channel === "email") {
+    const ref = booking.bookingRef || "";
+    if (booking.lastResponseStatus === "cancellation_requested" && booking.status === "Confirmed")
+      return { tone: "act", title: `Waiting for ${carrier}'s answer by e-mail.`, text: `The cancellation was e-mailed to ${booking.emailedTo}. The booking stays confirmed until ${carrier} agrees: record its answer below.` };
+    if (booking.status === "Pending")
+      return { tone: "act", title: `Waiting for ${carrier}'s answer by e-mail.`, text: `The booking request was e-mailed to ${booking.emailedTo}. When ${carrier} answers, record its answer below.` };
+    if (booking.status === "Confirmed" && booking.lastResponseStatus === "update_emailed")
+      return { tone: "act", title: `Confirmed by ${carrier}${ref ? `, booking ${ref}` : ""}; an update waits for its answer.`, text: `The update was e-mailed to ${booking.emailedTo}. When ${carrier} confirms it, record that below.` };
+    if (booking.status === "Confirmed") return { tone: "good", title: `Confirmed by ${carrier}${ref ? `, booking ${ref}` : ""}, by e-mail.`, text: "" };
+    return null;
+  }
   if (!booking?.carrierBookingRequestReference) return null;
   const status = booking.status || "Created";
   const cs = booking.carrierState || {};

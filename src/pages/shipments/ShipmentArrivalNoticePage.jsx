@@ -8,6 +8,7 @@ import GenerateDocumentModal from "../../components/shared/GenerateDocumentModal
 import { IconMailUnread } from "../../components/primitives/Icon";
 import { canEditShipmentSide } from "../../utils/officeSide";
 import { HZ, HZ_MONO, HZ_BODY, HZ_DISPLAY, useHorizonFonts } from "./shipmentDetailTheme";
+import AgentEmailModal from "../../components/shared/AgentEmailModal";
 
 // ─── The carrier's Arrival Notice (DCSA Arrival Notice 1.0, phase 8, 2026-10-28) ─────────────────
 // Import side, under Booking & Routing. Approved mockup 1bf14417 (tab 3): the key facts first (vessel,
@@ -31,6 +32,7 @@ const ShipmentArrivalNoticePage = ({ shipment }) => {
   useHorizonFonts();
   const auth = useAuth();
   const canEdit = canEditShipmentSide(auth, shipment, "import");
+  const [releaseOpen, setReleaseOpen] = useState(false); // the release request to the import agent's Import desk (§8.77)
   const carrier = shipment.carrierCode || "the carrier";
   const [an, setAn] = useState(undefined); // undefined = loading, null = none yet
   const [picked, setPicked] = useState({});
@@ -95,6 +97,12 @@ const ShipmentArrivalNoticePage = ({ shipment }) => {
   return (
     <div id="shpan-page" style={{ maxWidth: 900, margin: "0 auto", display: "flex", flexDirection: "column", gap: 18, fontFamily: HZ_BODY }}>
       {genDocOpen && <GenerateDocumentModal shipment={shipment} defaultCode="AN01" onClose={() => setGenDocOpen(false)} onSaved={() => setGenDocOpen(false)} />}
+      {releaseOpen && (
+        <AgentEmailModal title="Ask for release" testId="release-request"
+          fromText={`Sent from ${shipment.imoOfficeName || "the import office"}'s mailbox; it goes into the shipment's History.`}
+          load={() => api.arrivalNotice.releaseRequest(shipment.id)} send={body => api.arrivalNotice.sendReleaseRequest(shipment.id, body)}
+          onClose={() => setReleaseOpen(false)} />
+      )}
       {header}
 
       <div style={{ ...card(), padding: 0 }}>
@@ -209,6 +217,7 @@ const ShipmentArrivalNoticePage = ({ shipment }) => {
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "flex-end" }}>
         {canEdit && <Btn id="shpan-refresh-btn" size="sm" variant="secondary" disabled={!!busy} onClick={refresh}>{busy === "refresh" ? "Asking…" : `Ask ${an.carrierCode || carrier} again`}</Btn>}
+        {canEdit && <Btn id="shpan-release-btn" size="sm" variant="secondary" onClick={() => setReleaseOpen(true)}>Ask for release</Btn>}
         <Btn id="shpan-an01-btn" size="sm" variant="secondary" onClick={() => setGenDocOpen(true)}>Generate AN01 from it</Btn>
       </div>
     </div>

@@ -120,6 +120,11 @@ export const api = {
     // The carrier's doors as the DCSA booking sends them (§8.55), for the printed booking request (BR01, §8.56).
     doors:   (shipmentId)          => req("GET",   `/shipments/${shipmentId}/booking-doors`),
     cancel:  (shipmentId, data={}) => req("PATCH", `/shipments/${shipmentId}/carrier-booking/cancel`, data),
+    // Booking by e-mail when the carrier has no DCSA connection (§8.77): what to fill in, send (with the BR01), and the carrier's
+    // answer recorded by a person.
+    emailView:   (shipmentId)       => req("GET",  `/shipments/${shipmentId}/booking-request/email`),
+    emailSend:   (shipmentId, data) => req("POST", `/shipments/${shipmentId}/booking-request/email`, data),
+    emailAnswer: (shipmentId, data) => req("POST", `/shipments/${shipmentId}/booking-request/email/answer`, data),
     // Sent through a carrier integration (DCSA, TKT-KG4E49): update/amend at the carrier, ask it for the status.
     sendUpdate:  (shipmentId, data = {}) => req("POST", `/shipments/${shipmentId}/carrier-booking/send-update`, data),
     // Withdraw an amendment the carrier hasn't answered (L5), and what changed since the carrier got the request (L3).
@@ -243,6 +248,9 @@ export const api = {
     refresh:    (shipmentId)         => req("POST", `/shipments/${shipmentId}/arrival-notice/refresh`, {}),
     freeTime:   (shipmentId, body)   => req("POST", `/shipments/${shipmentId}/arrival-notice/free-time`, body),
     accrue:     (shipmentId, indices) => req("POST", `/shipments/${shipmentId}/arrival-notice/accruals`, { indices }),
+    // Ask the import agent's Import desk to release (§8.77): the proposed e-mail, and sending it.
+    releaseRequest:     (shipmentId)       => req("GET",  `/shipments/${shipmentId}/arrival-notice/release-request`),
+    sendReleaseRequest: (shipmentId, body) => req("POST", `/shipments/${shipmentId}/arrival-notice/release-request`, body),
   },
   vgm: {
     // Every declaration made (DCSA VGM 1.0), newest first, each with its evidence (VG02) and VG01 document.
@@ -377,6 +385,17 @@ export const api = {
     updateCoverage:(id, data)   => req("PUT",    `/carrier-coverage/${id}`, data),
     removeCoverage:(id)         => req("DELETE", `/carrier-coverage/${id}`),
     saveAccountNumbers: (code, data) => req("PUT", `/carriers/${encodeURIComponent(code)}/account-numbers`, data),
+    setBookByEmail: (code, on) => req("PUT", `/carriers/${encodeURIComponent(code)}/book-by-email`, { on }),
+  },
+  // Line agents (§8.77): Master Data → Suppliers → Line Agents, one profile per agency and carrier (a carrier office).
+  lineAgents: {
+    list:           ()         => req("GET",    "/line-agents"),
+    get:            (id)       => req("GET",    `/line-agents/${id}`),
+    create:         (data)     => req("POST",   "/line-agents", data),
+    update:         (id, data) => req("PUT",    `/line-agents/${id}`, data),
+    remove:         (id)       => req("DELETE", `/carrier-offices/${id}`),
+    addCoverage:    (id, data) => req("POST",   `/line-agents/${id}/coverage`, data),
+    removeCoverage: (covId)    => req("DELETE", `/carrier-coverage/${covId}`),
   },
   regions: {
     list:   ()           => req("GET",    "/regions"),
@@ -659,6 +678,9 @@ export const api = {
     setIssuer: (id, issuingOfficeId) => req("PATCH", `/carrier-invoices/${id}/issuer`, { issuingOfficeId }),
     approveLine: (lineId)  => req("POST",   `/carrier-invoice-lines/${lineId}/approve`, {}),
     disputeLine: (lineId, d) => req("POST", `/carrier-invoice-lines/${lineId}/dispute`, d),
+    // E-mail a disputed line to the issuing agent's Accounts desk, or its Equipment desk for D&D (§8.77).
+    disputeEmail:     (lineId)    => req("GET",  `/carrier-invoice-lines/${lineId}/dispute-email`),
+    sendDisputeEmail: (lineId, d) => req("POST", `/carrier-invoice-lines/${lineId}/dispute-email`, d),
   },
   containerPackages: {
     list:   (shipmentId, containerId)     => req("GET",    `/shipments/${shipmentId}/containers/${containerId}/packages`),

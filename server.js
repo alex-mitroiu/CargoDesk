@@ -2213,6 +2213,10 @@ async function carrierIntegrationFor(carrierCode, capability) {
     if (adapter) return { row, adapter, config: configOf(row) };
   }
   if (!(await dcsaSimulator.allowed())) return null;
+  // "Book by e-mail" on the carrier's profile (2026-12-23, §8.77): the demo carrier doesn't stand in for this carrier, so with no
+  // connection of its own it is booked by e-mail (outside production too, where the demo carrier answers every other carrier).
+  const [byEmail] = await query("SELECT value FROM carrier_profile_settings WHERE carrier_code=$1 AND key='book_by_email'", [carrierCode]).catch(() => []);
+  if (byEmail?.value === "1") return null;
   const sim = dcsaSimulator.integration(carrierCode, capability);
   const adapter = sim ? getCarrierAdapter(sim.row.adapter_key) : null;
   return adapter ? { ...sim, adapter } : null;
@@ -2920,6 +2924,9 @@ const IMPORTED_SENDING_PATHS = [
   /^\/master-bl\/(approve|refresh|amend|amendment\/cancel)$/,
   /^\/house-bl\/(issue-ebl|approval\/send)$/,
   /^\/arrival-notice\/refresh$/,
+  // The e-mails to a line agent (§8.77; pre-release audit of 0.91.25, A4): the booking request by e-mail and the release request.
+  /^\/booking-request\/email$/,
+  /^\/arrival-notice\/release-request$/,
   /^\/vessel-times\/sync$/,
   /^\/carrier-events\/sync$/,
   // Putting a split part back sends the first shipment's booking update (C1; pre-release audit TKT-T391WX, A1).

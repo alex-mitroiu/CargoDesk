@@ -1619,6 +1619,49 @@ NLAMS → NLRTM (Carrier's Haulage, 16 Nov), as Save stored them before the fix 
 
 ---
 
+### TC-152: Line agents under Suppliers, their desks, and booking by e-mail (2026-12-23, ARCHITECTURE.md §8.77)
+**Feature:** Master Data → Suppliers (MdmSuppliersPage.jsx), → Line Agents (MdmLineAgentsPage.jsx, lineAgents/LineAgentProfile.jsx,
+LineAgentForm.jsx), lib/line-agent-desks.js, /api/line-agents*; the carrier's profile (read-only Line agents, "Book by e-mail");
+booking by e-mail (BookingByEmail.jsx, /api/shipments/:id/booking-request/email*); AgentEmailModal.jsx (dispute and release e-mails)
+**Precondition:** an admin or operator; a carrier with "Book by e-mail" ticked on its Connection tab (or, in production, with no
+connection); a line agent of it with a Bookings, Accounts, Equipment, Import and General desk, covering the shipment's port of loading
+(export, booking) and of discharge (import); a complete Central shipment of that carrier whose export and import offices have e-mail
+settings; a second profile of the same agency for another carrier, with the same tax number written differently
+**Steps:**
+1. Master Data → Suppliers: the two cards; open Line Agents; filter by the carrier, by Inactive, search the tax number
+2. Open the agent's row: the desks, the coverage, Same company; follow Same company; edit a desk with a bad e-mail, then a good one
+3. On the profile add a port (typed or looked up) and a whole country; try the same place, side and role on the other profile of
+   the same carrier
+4. Master Data → Suppliers → Carriers → the carrier: Line agents (who covers what), Check a route, click an agent's name
+5. Shipment → Carrier Booking → Details: the e-mail section; change To, then "Back to the Bookings desk"; Send booking request by
+   e-mail
+6. Booking & Review: record Confirmed without a number, then with one; on Details send an update, record its confirmation; Cancel
+   Booking, then record Cancelled
+7. Documents → Send by e-mail a BR01, then an MB01
+8. Freight Audit: an invoice issued by the agent, dispute an ocean freight line and a detention line, E-mail the dispute for each
+9. Arrival Notice → Ask for release
+
+**Expected Result:**
+- 1: Carriers and Line Agents with their counts; the list shows carrier, based at, coverage chips, desk letters, creditor code and
+  the Active switch; the filters narrow it; both profiles of the agency show SAME COMPANY
+- 2: each desk with its e-mail and what CargoDesk sends there, an empty desk "Empty: the General desk is used (…)"; Same company
+  opens the other carrier's profile; a bad e-mail disables Save with "The … desk's e-mail isn't valid", a good one saves and History
+  says the desks changed
+- 3: both rows appear ("A port beats its country"); the duplicate is refused naming the first agent
+- 4: the coverage read-only with the agents' names; the route check gives the four agents; a name opens that profile on Line Agents
+- 5: To is the Bookings desk with its Cc and "The Bookings desk of …, the shipment's booking agent"; a changed address says "Changed
+  for this shipment" with the way back; sending builds the BR01 into Documents, e-mails it from the export office, the booking is
+  Pending "e-mailed to …", History "BOOKING_REQUEST_EMAILED"
+- 6: Record waits for the number; confirmed, the booking and the shipment carry it and the milestone and booking e-mails follow;
+  the update goes by e-mail and its confirmation keeps the booking confirmed under the new number; the cancellation is e-mailed to
+  the same address and the booking stays confirmed until Cancelled is recorded
+- 7: To is the agent's Bookings desk for the BR01 and its Documentation desk (or General) for the MB01, with the desk's Cc
+- 8: the freight line proposes the Accounts desk, the detention line the Equipment desk, each with the invoice and the reason;
+  sent from the export office
+- 9: the Import desk with the booking or B/L and the containers; sent from the import office, History "RELEASE_REQUESTED"
+
+---
+
 ### TC-151: Reason Codes and Charge Codes switched on and off instead of deleted (2026-12-21, ARCHITECTURE.md §8.76)
 **Feature:** src/components/shared/ActiveSwitch.jsx, MdmReasonCodesPage.jsx, MdmChargeCodeListPage.jsx; lib/reason-codes.js (`active`,
 lastOfKind), lib/charge-codes.js (`active`, Other stays on), PUT /api/reason-codes/:code and /api/charge-codes/:code with `active`

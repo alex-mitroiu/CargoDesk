@@ -6,7 +6,7 @@ Full-stack freight management app. React 18 + Vite frontend, Express + dual-back
 `lib/db.js`) backend.
 - Path: `C:\Users\alexm\Desktop\Git-CargoDesk\CargoDesk\`
 - GitHub: github.com/alex-mitroiu/CargoDesk (public)
-- Version: **v0.91.24 "Soundings"**
+- Version: **v0.91.25 "Husbandry"**
 - First-time setup: none (2026-11-22, ARCHITECTURE.md §8.57). The server's first start creates the schema and
   loads the reference data from `data/` itself (`lib/reference-data.js`: ports, carriers, countries + lanes,
   regions, commodities, HS codes, and the mock vessels outside production), then downloads the SMDG terminal
@@ -62,7 +62,10 @@ routes/
                      Kanban/Testing Service in 'remote' mode (services/kanban/)
   testcases.js       /api/test-items/*, /api/tickets/:id/tested-by (Story↔TestCase links) —
                      same kanban_source proxy branch as kanban.js above
-  edi.js             /api/shipments/:id/edi-messages, /api/shipments/:id/edi-messages/booking-request
+  edi.js             /api/shipments/:id/edi-messages, /api/shipments/:id/edi-messages/booking-request; booking by e-mail (§8.77):
+                     GET/POST /api/shipments/:id/booking-request/email (no DCSA connection: the BR01 to the booking agent's
+                     Bookings desk; carrier_bookings.channel 'email', emailed_to kept), POST …/email/answer (the carrier's answer,
+                     recorded by a person, then applyCarrierState); the cancel route e-mails a booking made by e-mail
   customs-filing.js  /api/shipments/:id/customs-filings/*, /api/customs-filings — simulated
                      AES/EEI + ISF/AMS filing lifecycle, reuses edi_messages — Epic TKT-XW6TQK
   customers.js       /api/customers/*, /api/fx/*. Also the Customers list's table view:
@@ -80,9 +83,11 @@ routes/
                      GET /api/contracts (which other callers, e.g. SchedulesPage, still use with
                      different param semantics), filtering per-contract summaries in JS through
                      lib/tableQuery.js so local and contract_source=remote behave identically
-  carrier-offices.js /api/carriers/:code/(profile|coverage-check|offices|coverage|account-numbers), /api/carrier-offices/:id,
-                     /api/carrier-coverage/:id, /api/shipments/:id/carrier-offices(/:role) — carrier offices (§8.53); routes only
-  carrier-invoices.js /api/carrier-invoices/*, /api/carrier-invoice-lines/:id/(approve|dispute) —
+  carrier-offices.js /api/carriers/:code/(profile|coverage-check|offices|coverage|account-numbers|book-by-email), /api/carrier-offices/:id,
+                     /api/carrier-coverage/:id, /api/shipments/:id/carrier-offices(/:role) — carrier offices (§8.53); line agents (§8.77):
+                     GET/POST /api/line-agents, GET/PUT /api/line-agents/:id, POST /api/line-agents/:id/coverage; routes only
+  carrier-invoices.js /api/carrier-invoices/*, /api/carrier-invoice-lines/:id/(approve|dispute|dispute-email: the issuing agent's Accounts desk,
+                     Equipment for D&D, §8.77) —
                      Freight Audit & Payment (v0.69.0). Both tables on the page run on lib/tableQuery.js:
                      the invoice list (GET /api/carrier-invoices, changed in place, + /filter-options)
                      and the Exceptions tab (GET /exceptions/table + /exceptions/filter-options). The bare
@@ -168,7 +173,8 @@ routes/
                      amendments of the issued B/L (§8.43): GET …/amendment-preview, POST …/amend, …/amendment/cancel
   vessel-schedules.js POST /api/shipments/:id/vessel-times/sync ("Check vessel times", OVS 3.0), hourly sweep (own
                      integrations only), POST /api/vessel-times/sync-sweep
-  arrival-notices.js The Arrival Notice page's routes (§8.43): GET …/arrival-notice, POST …/refresh, …/free-time, …/accruals
+  arrival-notices.js The Arrival Notice page's routes (§8.43): GET …/arrival-notice, POST …/refresh, …/free-time, …/accruals; GET/POST
+                     …/arrival-notice/release-request (the import agent's Import desk, from the import office, §8.77)
   where-to-book.js   GET /api/where-to-book (?shipmentId= or typed values, ?containers=40HC,20DC-DG,40RF-NOR for the price), GET
                      /api/shipments/:id/space-check (S7: over its space and overbooking now? Send warns) and GET /api/reports/steering
                      — Where to book (§8.39, §8.72). Routes only: the rules are lib/where-to-book.js. Also Dashboard → Steering's
@@ -272,8 +278,15 @@ lib/
                      coverage port|country × export|import × booking|import|billing — a port beats its country, our account
                      numbers per legal entity), candidatesFor (port, country, then linked ports; two → a person picks),
                      determine/refresh (a shipment's copy, picked again only when its carrier or a sea port changes), pick,
-                     effective (the billing fallback), view, forBooking (carrierBookingOffice at its own location,
-                     identifyingCodes ZZZ, payableAt), capabilityGaps, issuerDefault (Freight Audit), migrateFromCarrierAgents
+                     effective (the billing fallback), view, forBooking (carrierBookingOffice at its own location, its contact the
+                     Bookings desk, identifyingCodes ZZZ, payableAt), capabilityGaps, issuerDefault (Freight Audit), migrateFromCarrierAgents.
+                     Line agents (§8.77): each office is one agency's profile for one carrier, with tax_number and desks; lineAgents (the
+                     list, sameCompany by tax number), lineAgent (the profile, coverage, history), agentDesk(officeId, desk), setBookByEmail
+  line-agent-desks.js A line agent's desks (§8.77, pure): DESKS (Bookings, Documentation & B/L, Import & release, Equipment & D&D, Accounts,
+                     General), cleanDesks / parseDesks, deskFor (General when the desk has no e-mail), bookingContact (DCSA), SEND_DESK
+                     (what each e-mail goes to), taxKey. Identical copy src/utils/lineAgentDesks.js (lineAgentDesks.parity.test.js)
+  agent-mail.js      E-mails to a line agent's desk (§8.77): send({ officeId, to, cc, subject, text }) from one of our offices' mailboxes,
+                     the addresses checked; Freight Audit's dispute and the Arrival Notice's release request
   test-tools-scope.js  Test Tools' demo-carrier lists filtered by the user's shipment access (audit R6, TKT-58E1KT, §8.44):
                      createTestToolsScope({ query, mapShipment, applyShipmentAccessFilter }) → visibleIds, byShipment,
                      byReference (a carrier reference looked up to its shipment), eventBooking, eventContainer; used by
@@ -810,8 +823,13 @@ src/
       MdmTradeLanesPage.jsx        Trade lanes + country assignments
       MdmVesselsPage.jsx           349 IMO vessels
       MdmCarriersPage.jsx          Carrier codes; a carrier's code opens its profile (src/components/carriers/
-                                   CarrierProfileModal.jsx: Offices, Coverage + a route check, Our account numbers,
-                                   Connection; §8.53). The Carrier Agents page is gone (#mdm-carrier-agents opens Carriers)
+                                   CarrierProfileModal.jsx: Line agents = who covers what, read-only, + a route check (a name opens the
+                                   agent on Line Agents), Our account numbers, Connection with "Book by e-mail"; §8.53, §8.77)
+      MdmSuppliersPage.jsx         Master Data → Suppliers (§8.77, hub like Finance; page mdm-suppliers, Trade Horizon Next): Carriers and
+                                   Line Agents, more suppliers later; the sidebar lists them under Suppliers
+      MdmLineAgentsPage.jsx        Master Data → Suppliers → Line Agents (§8.77; page mdm-line-agents, Next): one profile per agency and
+                                   carrier; a row opens src/components/lineAgents/LineAgentProfile.jsx as a page (company, desks and their
+                                   uses, coverage edited here, services, hours, history; LineAgentForm.jsx edits). #mdm-carrier-agents opens it
       MdmRegionsPage.jsx           Regions
       MdmReasonCodesPage.jsx       Master Data → Reason Codes (TKT-JD3KC8, §8.72; page mdm-reason-codes, under Lane Steering, Trade
                                    Horizon Next): the codes, a filter by function, the dialog (functions as ticks, needs a note,
@@ -874,6 +892,13 @@ src/
                                    room, "Not this shipment's principal". ContractPickerModal renders it; rules in src/utils/contractLookup.js
       ActiveSwitch.jsx             Master Data codes switched on and off (§8.76, 2026-12-21): ActiveSwitch (role="switch", "Inactive since …",
                                    locked = "Always on"), ActiveFilter (All · Active · Inactive with counts), byActive. Reason Codes and Charge Codes
+                                   (and Line Agents' switch, §8.77)
+      BookingByEmail.jsx           Booking by e-mail (§8.77): EmailBookingSend (Carrier Booking → Details when the carrier has no DCSA connection:
+                                   To = the booking agent's Bookings desk, changeable with a way back, Cc, the BR01 built by
+                                   src/utils/bookingRequestDocument.js, the page's credit and space checks first) and EmailBookingAnswer (Booking &
+                                   Review: Confirmed with the booking number, Rejected with the reason, Cancelled)
+      AgentEmailModal.jsx          An e-mail to a line agent's desk (§8.77), proposed by the server and changeable: Freight Audit's "E-mail the
+                                   dispute", the Arrival Notice page's "Ask for release"
       WhereToBook.jsx              Where to book (§8.39): WhereToBookPanel (Lane Steering's Check; the booking pop-up is WhereToBookDialog),
                                    steeringCheck + SteeringWarningDialog (a reason before booking against the
                                    steering), steeringChipOf (the Schedules page's verdict chip), spaceOf, allocFromOption
@@ -1000,7 +1025,7 @@ src/
       GenerateDocumentModal.jsx    "⚡ Generate Document" modal — doc type picker, calls
                                    dispatchDocBuilder (utils/documentBuilders.js), saves via
                                    api.documents.generate. Extracted from App.jsx, v0.87.0 (TKT-X14K0P)
-      SendDocumentEmailModal.jsx   Send a generated document by email, always from the shipment's EMO
+      SendDocumentEmailModal.jsx   Send a generated document by email, always from the shipment's EMO; the line agent's desk first for BR01 (Bookings), MB01/DG01 (Documentation), with a Cc (§8.77)
       SendDocumentEdiModal.jsx     Send as a formal EDI transmittal (metadata + checksum, no attachment)
       SendDocumentWebhookModal.jsx Send via the shipment's EMO office's configured webhook
       DocumentsModal.jsx           Documents readiness list + the 4 send modals above +
@@ -1123,7 +1148,7 @@ route file.
 | shipment_legs | Multimodal legs: leg_type, movement_type, pol_loc_type, pod_loc_type, movement_by. `etd_source`/`eta_source` (v0.55.1, `'manual'\|'ais'\|''`) — AIS-confirmed departure/arrival updates `etd`/`eta` in place (an estimate becoming a known fact) rather than a separate ATD/ATA pair; idempotent-confirmation guard (`source==='ais'` means already-confirmed, don't re-fire), a manual edit always overwrites an AIS-confirmed value and clears the flag. Older `atd`/`ata`/`atd_source`/`ata_source` columns (v0.55.0's original, since-superseded design) are left in place, inert. `pol_name`/`pod_name` (v0.90.1) — the resolved port/place name, mirroring `contract_legs`' own columns; the frontend (`PortCombobox`'s `onChange`) had always sent `polName`/`podName` on every leg save, this table just never had anywhere to put them. A leg saved before this shipped falls back to `useResolvedPortName`'s live `api.ports.get(code)` lookup client-side. `pol_customer_id`/`pol_customer_name` ("Pick up at", a Carrier's Haulage Pick-up from a Door) and `pod_customer_id`/`pod_customer_name` ("Deliver at", a Delivery to one), 2026-11-25, §8.59: the customer at the carrier's door when it isn't the shipper/consignee; '' = them; cleared on any other leg |
 | shipment_cost_lines | BUY/SELL cost lines per shipment with source tracking and FX. `adjusts_cost_line_id` — nullable, plain TEXT (same no-FK idiom as `shipment_documents.related_doc_id`), set only on a new `source:'adjustment'` posted line created via `POST .../cost-lines/:id/adjust`; the BUY-side equivalent of the SELL-side Invoice Reversal (v0.53.0). The entered amount is always the delta being applied, never a corrected total — the original posted line it points at is never edited. `vat_rate` applies to BOTH types (output VAT on SELL, reclaimable input VAT on BUY); `vat_treatment` is 'standard'\|'zero_rated'\|'reverse_charge'\|'exempt' — any non-standard treatment forces `vat_rate` to 0 server-side (`resolveVat()`, routes/shipment-ops.js), and a reversal copies the original's treatment |
 | carrier_invoices | Freight Audit & Payment (v0.69.0) — a carrier's own submitted invoice per shipment, header only (carrier, invoice number/date, currency, rolled-up status); `issuing_office_id`/`issuing_office_name` = the carrier office that issued it (§8.53) |
-| carrier_offices | A carrier's own offices and subsidiaries (§8.53): name, own UN/LOCODE (any, e.g. ESMAD), address, contact, `creditor_code` (GL Export's Counterparty), capabilities, `is_active`; hours in `carrier_office_hours`; never customers |
+| carrier_offices | A carrier's own offices and subsidiaries (§8.53), since 2026-12-23 a line agent's profile: one agency for one carrier (§8.77): name, own UN/LOCODE (any, e.g. ESMAD), address, `tax_number` (Same company), `desks` (JSON by desk; `contact_name/phone/email` = the General desk's copy), `creditor_code` (GL Export's Counterparty), capabilities, `is_active`; hours in `carrier_office_hours`; never customers |
 | carrier_office_coverage | Which office acts where: `place_type` unlocode/country, `direction` export/import, `role` booking (export) / import (import) / billing (both); one row per carrier, direction, role and place; a port beats its country |
 | carrier_account_numbers | Our customer number at a carrier per legal entity (branch), sent as the booking agent's DCSA identifyingCodes (ZZZ); `carrier_profile_settings` holds the code list name |
 | shipment_carrier_offices | A shipment's copy of its carrier offices (booking, billing_origin, import, billing_destination; source auto/manual/migrated, reason); `shipments.carrier_offices_for` = the carrier and sea ports they were picked for |
@@ -1390,6 +1415,31 @@ route file.
 - **Document system**: `DOC_TYPES` in App.jsx (~line 56: BL01/MB01/CI01/CI02/FR01/FR02/PL01/CO01/CD01/IC01/DG01/OT) — `MB01` (Master Bill of Lading, v0.71.0) is the vessel-operator-to-NVOCC document, a genuinely separate build from `BL01` (NVOCC-to-shipper House B/L), not a mode flag on it — a full document-tracking system with draft/confirmed status per doc type, opened via the "📄 Documents" sidebar button (App.jsx:1484/2382) → `docsOpen` modal, generates HTML docs server-uploaded through `api.documents.upload` (base64 JSON, `shipment_documents` table). (The earlier client-side-jsPDF `DocumentsMenu` component this note used to distinguish from was removed as dead code — it had zero references anywhere in the app.)
 - **Lifecycle-stage stepper precedent**: no dedicated stepper component exists yet; `MilestonePanel` (ShipmentDetailPage.jsx 1593-~1870) is the closest analog — linear progress bar (1734-1738, `width: ${progress}%`) plus per-step state coloring via `milestoneState()`/`stateColor()` (1666-1676: completed/overdue/current/upcoming) driven by `shipment_milestones` rows (`id, label, estimatedDate, note, completedAt, completedBy`, fixed step keys `booking_confirmed, si_submitted, cargo_gated_in, vessel_departed, bl_issued, vessel_arrived, customs_cleared, cargo_released, delivered`). Any new per-container lifecycle/stage UI should reuse this state-coloring pattern rather than inventing a new visual language
 - **Drawer pattern** (MessagesDrawer/EdiMessagesDrawer, ShipmentDetailPage.jsx 954-1578): fixed backdrop + fixed right panel (width 420) with header/close/list/composer; WS-subscribe-while-open with 10s polling fallback (`ws.onerror` → `setInterval(loadRef.current, 10_000)`, cleared on `ws.onclose`/unmount); trigger buttons are adjacent icon buttons in the page header (✉️/📩 messages, 📡 EDI). Reuse this exact shape for any new slide-out panel (e.g. a Tickets drawer)
+
+## Recent changes (v0.91.25 "Husbandry")
+Everything since v0.91.24: three unversioned pushes (5451205 the board's bugs and CI running every suite; 5a6f08d the contract lookup,
+Cypress in two jobs on the built app, the idle sign-out; acd9d3f Reason Codes and Charge Codes on and off) and the line agents work,
+committed with this release, plus the pre-release audit TKT-MKZ0B4 (six findings fixed, §11).
+- **Line agents (TKT-IIL321, §8.77)** — Master Data → Suppliers (hub: Carriers, Carrier Integrations, Line Agents). A carrier office is a
+  line agent's profile, one agency for one carrier: `tax_number` (Same company) and `desks` (lib/line-agent-desks.js = src/utils/
+  lineAgentDesks.js); `MdmLineAgentsPage`, `components/lineAgents/` (profile page, form), /api/line-agents*; the carrier's profile
+  read-only. Desks used: the DCSA booking office's contact, Send by e-mail by document (+ Cc), Freight Audit's dispute e-mail and the
+  Arrival Notice's release request (lib/agent-mail.js, AgentEmailModal.jsx). 69 test agent customers deleted (backup first); the
+  sample data filtered in place.
+- **Booking by e-mail (§8.77)** — no DCSA connection → `carrier_bookings.channel` 'email': the BR01 (built by
+  src/utils/bookingRequestDocument.js) to the booking agent's Bookings desk, changeable and kept (`emailed_to`); GET/POST
+  …/booking-request/email, …/email/answer (a person records the answer → applyCarrierState); cancellation by e-mail in
+  `cancelCarrierBooking` (every path, audit A2). "Book by e-mail" on the carrier (`carrier_profile_settings.book_by_email`): outside
+  production the demo carrier otherwise answers every carrier with no connection.
+- **The contract lookup (TKT-1LR1NQ, §8.75)** and **Reason Codes / Charge Codes on and off (TKT-Z5Y7NK, §8.76)** — pushed before, released here.
+- **Board and CI** — TKT-YX752L (one carrier's sailings: stored AND the carrier's), TKT-57BVA1 (role order), TKT-4PWPNA, TKT-6ZIWPB;
+  TKT-F13Z84 CI runs every suite; Cypress in two jobs on the built app (scripts/cypress-shards.cjs).
+- **Audit TKT-MKZ0B4** — A2 the e-mail cancellation in the shared helper; A1 the answers each state can take; A3 only a BR01 attached;
+  A4 the imported-shipment guard for the new e-mails; A5 the banner for an e-mailed booking; A6 the no-connection refusal names e-mail.
+  `tests/release-audit-0925.test.js`.
+- **Tests** — new tests/line-agents (27), booking-by-email (31), release-audit-0925 (19); Vitest lineAgentDesks.parity (7),
+  MdmLineAgentsPage (8), BookingByEmail (11), bookingBanner +1; Cypress carrier-offices.cy.js rewritten for Line Agents.
+- Verified: backend 190/190 files in CI's order on one start; Vitest 945/945 in 94 files; Cypress job 1 200/200 and job 2 157/157 on the built app in Edge (production bundle 4,128 KiB). Audit test 19/19 and the cancel-helper suites (Book as instructed 23, split 37) on the replica.
 
 ## Recent changes (v0.91.24 "Soundings")
 Everything built since v0.91.23, uncommitted until this release: phase 3 of the space configuration epic TKT-DSWSBQ (the Dashboard

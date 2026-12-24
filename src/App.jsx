@@ -106,6 +106,8 @@ import MdmHsCodesPage         from "./pages/mdm/MdmHsCodesPage";
 import MdmChargeCodesPage     from "./pages/mdm/MdmChargeCodesPage";
 import MdmChargeCodeListPage  from "./pages/mdm/MdmChargeCodeListPage";
 import MdmReasonCodesPage     from "./pages/mdm/MdmReasonCodesPage";
+import MdmLineAgentsPage      from "./pages/mdm/MdmLineAgentsPage";
+import MdmSuppliersPage       from "./pages/mdm/MdmSuppliersPage";
 import MdmChargeDefaultsPage  from "./pages/mdm/MdmChargeDefaultsPage";
 import MdmGlAccountMappingsPage from "./pages/mdm/MdmGlAccountMappingsPage";
 import MdmDutyRatesPage       from "./pages/mdm/MdmDutyRatesPage";
@@ -293,7 +295,7 @@ function App() {
     if (hash.startsWith("track/")) return { page: "track", selectedId: hash.slice(6) };
     if (hash.startsWith("reset-password/")) return { page: "reset-password", selectedId: hash.slice(15) };
     // Carrier Agents became the carrier's offices on its own record (§8.53): the old link opens Carriers.
-    if (hash === "mdm-carrier-agents") return { page: "mdm-carriers", selectedId: null };
+    if (hash === "mdm-carrier-agents") return { page: "mdm-line-agents", selectedId: null };
     return { page: hash, selectedId: null };
   };
 
@@ -313,6 +315,9 @@ function App() {
   // "mdm-contracts" hash back to selectedId:null (no special-case for it in parseHash), which
   // would silently clobber an id passed through that channel instead.
   const [highlightContractId, setHighlightContractId] = useState(null);
+  // A line agent to open on Master Data → Suppliers → Line Agents (from a carrier's profile, §8.77): apart from selectedId for the
+  // same reason (selectedId names a shipment: its edit lock and socket follow it).
+  const [openLineAgentId, setOpenLineAgentId] = useState(null);
   const [isDark,       setIsDark]       = useState(() => {
     const saved = localStorage.getItem("cd_theme");
     return saved !== "light"; // default dark
@@ -352,7 +357,11 @@ function App() {
   const [locationsNavOpen, setLocationsNavOpen] = useFoldState("cd_navfold_mdm_locations");
   const [customersNavOpen, setCustomersNavOpen] = useFoldState("cd_navfold_mdm_customers");
   const [contractsNavOpen, setContractsNavOpen] = useFoldState("cd_navfold_mdm_contracts");
-  const [carriersNavOpen,  setCarriersNavOpen]  = useFoldState("cd_navfold_mdm_carriers");
+  const [suppliersNavOpen, setSuppliersNavOpen] = useFoldState("cd_navfold_mdm_suppliers");
+  // On one of its pages, Suppliers opens so the page's own row shows (Carriers moved under it on 2026-12-23).
+  useEffect(() => {
+    if (["mdm-carriers", "mdm-carrier-integrations", "mdm-line-agents"].includes(page) && !suppliersNavOpen) setSuppliersNavOpen(true);
+  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loopCodesNavOpen, setLoopCodesNavOpen] = useFoldState("cd_navfold_mdm_loop_codes");
   const [portsNavOpen,     setPortsNavOpen]     = useFoldState("cd_navfold_mdm_ports");
   // Opening any page in the Financials group (a sidebar click, a bell link, a bookmark) unfolds the group, so
@@ -861,7 +870,7 @@ function App() {
   }, [authLoading, user, page, sessionUnreachable]);
 
   // kanban is top-level, not MDM
-  const MDM_PAGES = ["mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-reason-codes", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-code-list", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
+  const MDM_PAGES = ["mdm-suppliers", "mdm-line-agents", "mdm-carriers", "mdm-carrier-integrations", "mdm-ports", "mdm-linked", "mdm-facilities", "mdm-vessels", "mdm-commodities", "mdm-loop-codes", "mdm-loop-map-explorer", "mdm-tradelanes", "mdm-countries", "mdm-unlocodes", "mdm-customers", "mdm-sanctioned-customers", "mdm-contracts", "mdm-lane-steering", "mdm-reason-codes", "mdm-margin-rules", "rate-benchmark", "mdm-finance", "mdm-charge-code-list", "mdm-charge-codes", "mdm-charge-defaults", "mdm-gl-account-mappings", "mdm-duty-rates", "mdm-equipment", "mdm-pack-types", "mdm-container-types", "mdm-invoice-reason-codes", "mdm-locations", "mdm-document-templates"];
   const ORG_PAGES = ["org-country", "org-branch", "org-office", "org-bl-terms"];
   const ALL_PAGES = [...MDM_PAGES, ...ORG_PAGES, "manual"];
   const isMdmActive = MDM_PAGES.includes(page);
@@ -875,7 +884,7 @@ function App() {
     || Object.values(SHIPMENT_SUBPAGES).includes(page) || Object.values(ACCOUNTING_SUBPAGES).includes(page)
     || Object.values(CARRIER_BOOKING_SUBPAGES).includes(page) || Object.values(CUSTOMS_FILING_SUBPAGES).includes(page)
     || SERVICE_PAGE_KEYS.includes(page) || page === "mdm-facilities" || page === "mdm-carrier-integrations" || page === "test-tools"
-    || page === "mdm-charge-code-list" || page === "mdm-reason-codes");
+    || page === "mdm-charge-code-list" || page === "mdm-reason-codes" || page === "mdm-line-agents" || page === "mdm-suppliers");
   if (T.hz !== horizonPage) applyTheme(isDark, horizonPage);
   if (horizonPage) loadHorizonFonts();
 
@@ -962,6 +971,8 @@ function App() {
     "mdm-contracts":    "Master Data — Contracts",
     "mdm-lane-steering": "Master Data — Lane Steering",
     "mdm-reason-codes": "Master Data — Reason Codes",
+    "mdm-suppliers": "Master Data — Suppliers",
+    "mdm-line-agents": "Master Data — Line Agents",
     "mdm-margin-rules": "Master Data — Margin Rules",
     "rate-benchmark":   "Rate Benchmarking",
     "mdm-finance": "Master Data — Finance",
@@ -2290,11 +2301,14 @@ function App() {
                   <NavBtn pageKey="mdm-lane-steering" icon={IconRoute} label="Lane Steering" indent />
                   <NavBtn pageKey="mdm-reason-codes" icon={IconTag} label="Reason Codes" subIndent />
                   <NavBtn pageKey="mdm-margin-rules" icon={IconTag} label="Margin Rules" indent />
-                  <NavBtn pageKey="mdm-carriers" icon={IconBuilding} label="Carriers"       indent
-                    foldable open={carriersNavOpen} onToggleFold={() => setCarriersNavOpen(o => !o)} />
-                  {carriersNavOpen && (
+                  {/* Suppliers (2026-12-23, §8.77): a hub page (MdmSuppliersPage) like Finance and Locations, its lists also here. */}
+                  <NavBtn pageKey="mdm-suppliers" icon={IconBuilding} label="Suppliers" indent
+                    foldable open={suppliersNavOpen} onToggleFold={() => setSuppliersNavOpen(o => !o)} />
+                  {suppliersNavOpen && (
                     <>
+                      <NavBtn pageKey="mdm-carriers" icon={IconBuilding} label="Carriers" subIndent />
                       <NavBtn pageKey="mdm-carrier-integrations" icon={IconLink} label="Carrier Integrations" subIndent />
+                      <NavBtn pageKey="mdm-line-agents" icon={IconGroup} label="Line Agents" subIndent />
                     </>
                   )}
                   <NavBtn pageKey="mdm-vessels"      icon={IconShip} label="Vessels"         indent />
@@ -2789,7 +2803,8 @@ function App() {
             onDelete={async code => {
               await api.carriers.remove(code);
               setCarriers(p => p.filter(c => c.code !== code));
-            }} />
+            }}
+            onOpenLineAgent={id => { setOpenLineAgentId(id); navigate("mdm-line-agents"); }} />
         )}
 
         {page === "mdm-carrier-integrations" && <MdmCarrierIntegrationsPage />}
@@ -2801,6 +2816,8 @@ function App() {
         {page === "mdm-lane-steering" &&                              <MdmLaneSteeringPage />}
         {page === "mdm-margin-rules" &&                               <MdmMarginRulesPage />}
         {page === "mdm-reason-codes" &&                               <MdmReasonCodesPage />}
+        {page === "mdm-suppliers" &&                                  <MdmSuppliersPage navigate={navigate} carriers={carriers} />}
+        {page === "mdm-line-agents" &&                                <MdmLineAgentsPage carriers={carriers} openId={openLineAgentId} onOpened={() => setOpenLineAgentId(null)} />}
         {page === "mdm-loop-map-explorer" &&                          <LoopMapExplorerPage />}
         {page === "mdm-tradelanes" &&                                 <MdmTradeLanesPage />}
         {page === "mdm-countries"  &&                                 <MdmCountriesPage />}
